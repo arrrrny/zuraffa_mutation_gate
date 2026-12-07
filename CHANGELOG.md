@@ -1,3 +1,11 @@
+## [0.4.1] - 2026-12-07
+
+### Added
+
+- `--list-scope`: print the resolved scope files, one per line, and exit. The
+  sharded CI aggregators prove "the union of the shards IS the scope" against
+  this list, and each repo used to compute it with its own resolver.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

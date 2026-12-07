@@ -137,6 +137,11 @@ final class GateCommand {
           '`*.zfa.dart` are excluded — a survivor there is a generator defect '
           'and the contract suites cover them).',
     )
+    ..addFlag(
+      'list-scope',
+      negatable: false,
+      help: 'Print the resolved scope files, one per line, and exit.',
+    )
     ..addOption(
       'run',
       help:
@@ -215,6 +220,13 @@ final class GateCommand {
         'report green over an empty scope',
       );
       return 2;
+    }
+
+    if (options.flag('list-scope')) {
+      for (final file in scopeFiles) {
+        log(file);
+      }
+      return 0;
     }
 
     final weights = _weights(options.option('weights'));
