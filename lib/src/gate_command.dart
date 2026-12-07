@@ -552,13 +552,34 @@ final class GateCommand {
   List<String> _gatedLibPaths(List<String> overrides) =>
       overrides.isEmpty ? <String>['lib/'] : overrides;
 
-  /// `git diff --name-only base..head`, or null when git refuses the range.
+  /// `git diff --name-only merge-base(base, head)..head`, or null when git
+  /// refuses the range.
+  ///
+  /// The range starts at the MERGE BASE, never at the base ref's tip. Two-dot
+  /// against a branch tip makes the PR look like it reverted everything that
+  /// landed on the base branch since it forked: a gated file the base branch
+  /// changed appears in the diff even though this change never touched it, so
+  /// the gate demands evidence for someone else's work. A docs-only PR open
+  /// across a mainline lib change is the shape that breaks.
+  ///
+  /// A base that cannot be merged (no common ancestor, a shallow clone) falls
+  /// back to the ref as given — the caller named it, and refusing to diff would
+  /// trade a false positive for a silent pass.
   Future<List<String>?> _changedFiles(String base, String head) async {
     try {
+      final merged = await Process.run('git', <String>[
+        'merge-base',
+        base,
+        head,
+      ]);
+      final from =
+          merged.exitCode == 0 && (merged.stdout as String).trim().isNotEmpty
+          ? (merged.stdout as String).trim()
+          : base;
       final result = await Process.run('git', <String>[
         'diff',
         '--name-only',
-        '$base..$head',
+        '$from..$head',
       ]);
       if (result.exitCode != 0) {
         return null;

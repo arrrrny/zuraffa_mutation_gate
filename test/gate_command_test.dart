@@ -285,6 +285,55 @@ void main() {
   });
 
   test(
+    'a base branch that moved does not hand the diff its own changes',
+    () async {
+      void git(List<String> args) => Process.runSync('git', <String>[
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'user.name=t',
+        ...args,
+      ], workingDirectory: project.path);
+      git(<String>['init', '-q']);
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'base']);
+      final baseBranch = Process.runSync('git', <String>[
+        'rev-parse',
+        '--abbrev-ref',
+        'HEAD',
+      ], workingDirectory: project.path).stdout.toString().trim();
+
+      // The PR: documentation only.
+      git(<String>['checkout', '-q', '-b', 'pr']);
+      File('${project.path}/README.md').writeAsStringSync('docs\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'docs']);
+
+      // The base branch moves: a gated file lands while the PR is open.
+      git(<String>['checkout', '-q', baseBranch]);
+      File('${project.path}/lib/a.dart').writeAsStringSync('// mainline\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'feat: mainline lib change']);
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--base', 'pr', '--head', 'pr']);
+
+      expect(
+        code,
+        0,
+        reason:
+            'the diff starts at the merge base, so a lib change only the base '
+            'branch made is not this change\'s evidence to produce',
+      );
+      expect(
+        lines.join('\n'),
+        contains('touches no file in the mutation scope'),
+      );
+    },
+  );
+
+  test(
     'emits a shard manifest to a file when a path follows the spec',
     () async {
       final out = '${project.path}/shard-scope.xml';

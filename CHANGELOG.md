@@ -1,3 +1,18 @@
+## [0.5.1] - 2026-12-07
+
+### Fixed
+
+- **The diff starts at the merge base, not the base ref's tip.** `--base` was
+  diffed two-dot (`<base>..<head>`), so every commit the base branch landed since
+  the change forked read as a change of the change's own: a gated file mainline
+  edited appeared in the diff, and the gate demanded evidence for work nobody in
+  the diff did. A docs-only PR open across a mainline lib change was the shape
+  that broke — `feat/issue-808` was reported as changing
+  `contract_test_ast_emitter.dart`. `_changedFiles` now resolves
+  `git merge-base <base> <head>` and diffs from there, falling back to the ref as
+  given when no common ancestor exists (a shallow clone must not turn a false
+  positive into a silent pass).
+
 ## [0.5.0] - 2026-12-07
 
 ### Added
