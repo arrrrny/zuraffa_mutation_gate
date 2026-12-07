@@ -75,12 +75,12 @@ final class GateCommand {
       help:
           'Library tree a change must fall under to fire the gate. Repeatable.',
     )
-    ..addOption(
-      'scope-prefix',
-      defaultsTo: '',
+    ..addMultiOption(
+      'exclude',
       help:
-          'Prefix applied to every scope entry (a repo-root manifest names '
-          'package-relative paths while git reports repo-relative ones).',
+          'Repo-relative glob a changed path must not match to fire the gate. '
+          'Repeatable. This is the diff-side counterpart of the manifest: it '
+          'names the trees a change is exempt from, never the files swept.',
     )
     ..addFlag(
       'require-cover',
@@ -178,21 +178,19 @@ final class GateCommand {
       return 2;
     }
 
-    final prefix = options.option('scope-prefix')!;
-    final prefixedScope = prefix.isEmpty
-        ? scope
-        : MutationScope(
-            explicitFiles: <String>[
-              for (final file in scope.explicitFiles)
-                MutationScope.normalizePath('$prefix$file'),
-            ],
-            includePatterns: scope.includePatterns,
-            exclusions: scope.exclusions,
-          );
-
-    final scopeFiles = prefixedScope.explicitFiles.isNotEmpty
-        ? prefixedScope.resolveOnDisk()
-        : prefixedScope.resolve(_candidateFiles());
+    // The manifest is the REPORT's namespace, not the diff's: `mutation_test`
+    // writes each file's `classname` exactly as the manifest spells it, so the
+    // entries are taken verbatim and never re-rooted. A repo whose manifest
+    // names paths from the repo root (`zorphy/lib/...`) says so through
+    // `--lib-path`/`--exclude` — the diff side — and keeps the manifest in its
+    // package's own spelling. Prefixing the manifest would break the
+    // completeness pass against a report that never used the prefix.
+    final scopeFiles = scope.explicitFiles.isNotEmpty
+        ? (<String>[
+            for (final file in scope.explicitFiles)
+              if (!scope.isExcluded(file)) MutationScope.normalizePath(file),
+          ]..sort())
+        : scope.resolve(_candidateFiles());
     if (scopeFiles.isEmpty) {
       stderr.writeln(
         'mutation_gate: $configPath resolves to zero files — refusing to '
@@ -203,16 +201,26 @@ final class GateCommand {
 
     final weights = _weights(options.option('weights'));
     final shardSpec = options.option('shard');
+    final shardIndexCount = shardSpec == null ? null : _tryShardSpec(shardSpec);
+    if (shardSpec != null && shardIndexCount == null) {
+      return _usage('`$shardSpec` is not a valid `<index>/<count>` shard spec');
+    }
     final plan = ShardPlan.partition(
       files: scopeFiles,
-      count: shardSpec == null ? 1 : _parseShardSpec(shardSpec).$2,
+      count: shardIndexCount?.$2 ?? 1,
       weights: weights.byPath,
     );
 
     final emitSpec = options.option('emit-shard-config');
     if (emitSpec != null) {
       final parts = emitSpec.split(RegExp(r'\s+'));
-      final (index, count) = _parseShardSpec(parts.first);
+      final parsed = _tryShardSpec(parts.first);
+      if (parsed == null) {
+        return _usage(
+          '`${parts.first}` is not a valid `<index>/<count>` shard spec',
+        );
+      }
+      final (index, count) = parsed;
       final emitPlan = ShardPlan.partition(
         files: scopeFiles,
         count: count,
@@ -239,10 +247,17 @@ final class GateCommand {
     }
 
     // Diff scoping: a change confined to files outside the gated library trees
-    // (docs, specs, tests) needs no mutation evidence. A change that reaches
-    // them does, and a missing base ref is a configuration error — the gate
-    // cannot fail closed against an unknown diff.
+    // (docs, specs, tests) needs no mutation evidence, nor does one inside a
+    // tree but under an `--exclude` glob (the proof layer a declaration says is
+    // mutation-intractable). A change that reaches neither is exempt; a missing
+    // base ref is a configuration error — the gate cannot fail closed against
+    // an unknown diff.
     final gatedPaths = _gatedLibPaths(options.multiOption('lib-path'));
+    final diffExcludes = <RegExp>[
+      for (final glob in options.multiOption('exclude'))
+        MutationScope.globToRegExp(glob),
+    ];
+    final requireReport = options.flag('require-report');
     final base = options.option('base');
     if (base != null) {
       final head = options.option('head')!;
@@ -257,10 +272,15 @@ final class GateCommand {
       final touched =
           changed
               .where((String path) => gatedPaths.any(path.startsWith))
-              .where(scopeFiles.contains)
+              .where(
+                (String path) =>
+                    !diffExcludes.any((RegExp rx) => rx.hasMatch(path)),
+              )
               .toList()
             ..sort();
-      if (touched.isEmpty) {
+      // `--require-report` is the caller forcing verification: a diff that
+      // reaches nothing gated still has to produce the evidence it committed.
+      if (touched.isEmpty && !requireReport) {
         log(
           'mutation_gate: pass — $base..$head touches no file in the mutation '
           'scope (${gatedPaths.join(', ')})',
@@ -272,7 +292,7 @@ final class GateCommand {
     var shardFiles = scopeFiles;
     var effectiveConfig = configPath;
     if (shardSpec != null) {
-      final (index, _) = _parseShardSpec(shardSpec);
+      final (index, _) = _tryShardSpec(shardSpec)!;
       shardFiles = plan.shards[index];
       if (shardFiles.isEmpty) {
         // A slice can legitimately own nothing when the scope is smaller than
@@ -283,17 +303,15 @@ final class GateCommand {
       final shardDir = Directory(options.option('out')!)
         ..createSync(recursive: true);
       final shardConfig = File('${shardDir.path}/shard-scope.xml')
-        ..writeAsStringSync(
-          plan.emitConfig(scope: prefixedScope, shardIndex: index),
-        );
+        ..writeAsStringSync(plan.emitConfig(scope: scope, shardIndex: index));
       effectiveConfig = shardConfig.path;
     }
 
     final reportPath = options.option('report');
-    if (reportPath == null && options.flag('require-report')) {
+    if (reportPath == null && requireReport) {
       stderr.writeln(
-        'mutation_gate: FAIL — the scope changed but no mutation report was '
-        'supplied (--require-report)',
+        'mutation_gate: FAIL — no mutation report was supplied '
+        '(--require-report)',
       );
       return 1;
     }
@@ -354,10 +372,8 @@ final class GateCommand {
 
     if (evidence != null) {
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
-        final uncovered = _zeroMutantUncovered(
-          options.option('zero-mutant-evidence'),
-          scopeFiles,
-        );
+        final evidencePath = options.option('zero-mutant-evidence');
+        final uncovered = _zeroMutantUncovered(evidencePath, scopeFiles);
         if (uncovered.isEmpty) {
           log(
             'mutation_gate: pass — the scope owns only zero-mutant files, with '
@@ -370,19 +386,24 @@ final class GateCommand {
           'does not account for:',
         );
         for (final file in uncovered) {
-          stderr.writeln('    ${_stripPrefix(file, prefix)}');
+          stderr.writeln('    $file');
         }
         return 1;
       }
       if (options.flag('require-cover')) {
-        final missing = _uncoveredFiles(source, scopeFiles);
+        final missing = _uncoveredFiles(
+          source,
+          scopeFiles,
+          options.option('zero-mutant-evidence') ??
+              _siblingHtmlReport(reportPath),
+        );
         if (missing.isNotEmpty) {
           stderr.writeln(
             'mutation_gate: FAIL — the report does not include every scoped '
             'source file:',
           );
           for (final file in missing) {
-            stderr.writeln('    ${_stripPrefix(file, prefix)}');
+            stderr.writeln('    $file');
           }
           return 1;
         }
@@ -456,32 +477,84 @@ final class GateCommand {
     }
   }
 
-  static String _stripPrefix(String path, String prefix) =>
-      prefix.isNotEmpty && path.startsWith(prefix)
-      ? path.substring(prefix.length)
-      : path;
+  /// Reports a usage error and returns the CLI's exit code for one.
+  int _usage(String message) {
+    stderr.writeln('mutation_gate: $message');
+    return 2;
+  }
 
-  /// Scoped files the HTML completeness evidence does not mention.
+  /// The HTML completeness report a sweep writes beside its xunit sibling.
+  static String? _siblingHtmlReport(String? reportPath) => reportPath == null
+      ? null
+      : '${File(reportPath).parent.path}/mutation-test-report.html';
+
+  /// Scoped files the HTML completeness evidence does not account for.
+  ///
+  /// Only a `0 / 0` row is evidence: it proves the sweep covered the file and
+  /// found nothing to mutate. A row with counts means the file *was* mutated,
+  /// so the xunit report owes its mutants — HTML cannot waive that.
   List<String> _zeroMutantUncovered(String? evidencePath, List<String> files) {
     if (evidencePath == null || !File(evidencePath).existsSync()) {
       return files;
     }
-    final html = File(evidencePath).readAsStringSync();
+    final zeroRows = _zeroMutantRows(File(evidencePath).readAsStringSync());
     return <String>[
       for (final file in files)
-        if (!html.contains(file) &&
-            !html.contains(_stripPrefix(file, 'zorphy/')))
-          file,
+        if (!zeroRows.contains(file)) file,
     ];
   }
 
+  /// The file rows of a `mutation_test` HTML report that record `0 / 0`.
+  ///
+  /// Each file row spans several lines and nests its own detection-rate table,
+  /// so row depth is tracked: the nested `</tr>` must not end the file row
+  /// before its counts are read.
+  static Set<String> _zeroMutantRows(String html) {
+    final zero = <String>{};
+    String? current;
+    var depth = 0;
+    for (final line in html.split('\n')) {
+      if (line.contains('class="FileLink"')) {
+        final match = RegExp(r'<a [^>]*>(.*?)</a>').firstMatch(line);
+        current = match?.group(1);
+        depth = 1;
+        if (current != null && line.contains('0 / 0')) zero.add(current);
+        continue;
+      }
+      if (depth > 0) {
+        if (current != null && line.contains('0 / 0')) zero.add(current);
+        depth += '<tr'.allMatches(line).length;
+        depth -= '</tr>'.allMatches(line).length;
+        if (depth <= 0) {
+          depth = 0;
+          current = null;
+        }
+      }
+    }
+    return zero;
+  }
+
   /// Scoped files the report never mentions.
-  List<String> _uncoveredFiles(String source, List<String> scopeFiles) {
+  ///
+  /// A file is covered when the xunit report carries its `classname`, or when
+  /// the HTML evidence records a `0 / 0` row for it — the same pair the sweep
+  /// writes, graded the way the sweep means it.
+  List<String> _uncoveredFiles(
+    String source,
+    List<String> scopeFiles,
+    String? evidencePath,
+  ) {
     final rows = _tryRows(source);
     if (rows == null) {
       return scopeFiles;
     }
-    return rows.withScope(scopeFiles).zeroMutantFiles;
+    final zeroRows = evidencePath != null && File(evidencePath).existsSync()
+        ? _zeroMutantRows(File(evidencePath).readAsStringSync())
+        : const <String>{};
+    return <String>[
+      for (final file in rows.withScope(scopeFiles).zeroMutantFiles)
+        if (!zeroRows.contains(file)) file,
+    ];
   }
 
   /// The current HEAD sha, or null when git cannot answer.
@@ -516,7 +589,10 @@ final class GateCommand {
     return MutationWeights.parse(File(path).readAsStringSync());
   }
 
-  static (int, int) _parseShardSpec(String spec) {
+  /// Parses `<index>/<count>`, or null when the spec is malformed. A usage
+  /// error is the caller's to report and must exit 2 — never an unhandled
+  /// exception, which would surface as exit 255 and read as a gate failure.
+  static (int, int)? _tryShardSpec(String spec) {
     final parts = spec.split('/');
     final index = parts.length == 2 ? int.tryParse(parts[0]) : null;
     final count = parts.length == 2 ? int.tryParse(parts[1]) : null;
@@ -525,9 +601,7 @@ final class GateCommand {
         count < 1 ||
         index < 0 ||
         index >= count) {
-      throw FormatException(
-        '`$spec` is not a valid `<index>/<count>` shard spec',
-      );
+      return null;
     }
     return (index, count);
   }

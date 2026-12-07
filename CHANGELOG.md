@@ -1,3 +1,31 @@
+## [0.3.0] - 2026-12-07
+
+### Changed (breaking)
+
+- The scope manifest is read as the **report's** namespace and never re-rooted:
+  `mutation_test` writes each file's `classname` exactly as the manifest spells
+  it, so entries stay verbatim. `--scope-prefix` is gone — it produced a
+  manifest that could not match its own report, so every completeness pass
+  failed with a path the sweep never emitted.
+- The diff scope is exclusion-driven: a change under `--lib-path` that matches
+  an `--exclude` glob (the proof layer a declaration calls intractable) is
+  exempt; anything else fires the gate. Manifest membership no longer decides
+  it, which is what lets a repo-root manifest keep package-relative entries.
+- `MutationScope.resolveOnDisk` is removed: it silently dropped entries whose
+  path did not exist relative to the gate's cwd, turning a mis-rooted manifest
+  into a green sweep over nothing.
+
+### Fixed
+
+- A malformed `--shard` / `--emit-shard-config` spec exits 2 with a
+  `mutation_gate:` line instead of throwing an uncaught `FormatException` that
+  surfaced as exit 255 and read as a gate failure.
+- `--require-report` forces verification even when the diff reaches nothing
+  gated, so a caller that demands evidence cannot be handed the no-op pass.
+- The completeness pass accepts a `0 / 0` row in the HTML report as coverage —
+  and only `0 / 0`: a row with counts means the file was mutated and its
+  mutants are still owed by the xunit report.
+
 ## [0.2.4] - 2026-12-07
 
 ### Added
