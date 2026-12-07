@@ -5,7 +5,6 @@ description: >-
   zuraffa_codegen grade mutants the same way.
 version: 0.1.0
 repository: https://github.com/arrrrny/zuraffa_mutation_gate
-publish_to: https://pub.dev
 
 environment:
   sdk: ^3.13.0
