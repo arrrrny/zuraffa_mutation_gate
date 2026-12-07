@@ -1,3 +1,25 @@
+## [0.6.0] - 2026-12-07
+
+### Changed (breaking)
+
+- **A shard cannot be graded, only swept.** `--shard i/n` together with
+  `--report` is now a usage error that names the replacement. One scope has two
+  partitions: a sweep splits by the measured mass table (`--weights`), while a
+  grading `--shard` re-derives a round-robin slice from the scope. As soon as a
+  consumer adopted the census, the gate started demanding a report for files
+  another shard had swept, and *every* shard of `zuraffa_core` went red with
+  "the report does not include every scoped source file". Grade the config the
+  sweep actually ran (`--config`/`--scope shard-config.xml`); `--shard` keeps its
+  uses for `--run` and for `--emit-shard-config`/`--emit-shard-plan`.
+
+### Fixed
+
+- **Zero-weight files no longer stack on one shard.** The lightest-shard search
+  compared load only, and a zero-weight file adds none, so the same index won
+  every iteration: a sparse weights table put 51 of `zuraffa_core`'s 52 scoped
+  files on shard 1. Ties now break by fewest files, then index, so zero-mutant
+  files (barrels, classes with no operator to flip) spread across the shards.
+
 ## [0.5.1] - 2026-12-07
 
 ### Fixed

@@ -258,6 +258,21 @@ final class GateCommand {
     if (shardSpec != null && shardIndexCount == null) {
       return _usage('`$shardSpec` is not a valid `<index>/<count>` shard spec');
     }
+    // One scope, one partition. `--shard` re-derives the slice from the scope
+    // while a sweep partitions by the measured mass table, so the two disagree
+    // as soon as `--weights` is in play — and the gate then demands a report for
+    // files another shard swept (2026-12-07: every shard of a downstream repo
+    // red with "the report does not include every scoped source file").
+    // Grading therefore takes the config that was actually swept; `--shard`
+    // stays for sweeping a slice (`--run`) and for planning/emitting.
+    if (shardSpec != null && options.option('report') != null) {
+      return _usage(
+        '`--shard $shardSpec` cannot grade an existing report: the slice must be '
+        'the config that was swept. Pass `--scope <shard-config.xml>` — the file '
+        '`--emit-shard-config $shardSpec …` wrote — instead of re-deriving the '
+        'partition here.',
+      );
+    }
     final plan = ShardPlan.partition(
       files: scopeFiles,
       count: shardIndexCount?.$2 ?? 1,

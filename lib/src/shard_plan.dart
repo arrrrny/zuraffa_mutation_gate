@@ -57,9 +57,20 @@ final class ShardPlan {
         });
       final load = List<int>.filled(count, 0);
       for (final file in byMass) {
+        // Lightest shard first; ties break by FEWEST FILES, then by index.
+        //
+        // The tie-break is load-bearing, not cosmetic: a zero-weight file adds
+        // no load, so a search that only compares load keeps returning the same
+        // shard for every one of them and one shard ends up carrying every
+        // zero-mutant file in the scope (measured on zuraffa_core: 51 of 52
+        // files on shard 1 with a sparse weights table).
         var lightest = 0;
         for (var i = 1; i < count; i++) {
-          if (load[i] < load[lightest]) lightest = i;
+          final lighter = load[i] < load[lightest];
+          final tiedWithFewerFiles =
+              load[i] == load[lightest] &&
+              shards[i].length < shards[lightest].length;
+          if (lighter || tiedWithFewerFiles) lightest = i;
         }
         shards[lightest].add(file);
         load[lightest] += weightOf[file]!;

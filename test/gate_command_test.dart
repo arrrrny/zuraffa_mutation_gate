@@ -75,6 +75,69 @@ void main() {
     },
   );
 
+  test('refuses to GRADE a shard, because that re-partitions the scope', () async {
+    // One scope, two partitions: a sweep partitions by the measured mass table,
+    // a grading `--shard` re-derives a round-robin slice, and the gate then
+    // demands a report for files another shard swept (the 2026-12-07 outage).
+    // Grading takes the swept config itself; `--shard` stays for `--run` and for
+    // planning/emitting, so this specific pairing is a usage error.
+    final report = File('${project.path}/report.xml')
+      ..writeAsStringSync('<testsuites><testsuite/></testsuites>');
+    final code =
+        await GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async => 0,
+        ).run(<String>[
+          '--report',
+          report.path,
+          '--shard',
+          '0/2',
+          '--out',
+          '${project.path}/out',
+        ]);
+    expect(code, 2, reason: 'a usage error, not a silent re-partition');
+  });
+
+  test(
+    'grades the swept config through --config, whatever --shard said',
+    () async {
+      // The supported pairing after the split: the gate reads the config the
+      // sweep wrote, so its slice IS the swept slice.
+      final swept = File('${project.path}/shard-config.xml')
+        ..writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <commands><command group="test" expected-return="0">true</command></commands>
+</mutations>
+''');
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync('<testsuites><testsuite/></testsuites>');
+      final html = File('${project.path}/mutation-test-report.html')
+        ..writeAsStringSync(
+          '<html><body><table><tbody><tr>'
+          '<td width="60%" class="FileLink"><a href="lib/a.dart.html">lib/a.dart</a></td>'
+          '<td class="ItemReportHigh" width="10%">0 / 0</td>'
+          '<td class="ItemReportHigh" width="10%">0 / 0</td></tr></tbody></table></body></html>',
+        );
+      expect(swept.existsSync() && html.existsSync(), isTrue);
+
+      final lines = <String>[];
+      final code =
+          await GateCommand(
+            log: lines.add,
+            sweepRunner: (String config, String out, String package) async => 0,
+          ).run(<String>[
+            '--config',
+            swept.path,
+            '--report',
+            report.path,
+            '--require-cover',
+            '--allow-zero-mutants',
+          ]);
+      expect(code, 0, reason: lines.join('\n'));
+    },
+  );
+
   test('emits a shard manifest whose union covers the scope', () async {
     final captured = <String>[];
     final command = GateCommand(log: captured.add);
