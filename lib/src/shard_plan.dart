@@ -1,0 +1,112 @@
+import 'mutation_scope.dart';
+
+/// A deterministic partition of one repo's mutation scope into `count` slices.
+///
+/// Every repo runs the same model: the manifest names the files, the plan
+/// assigns each of them to exactly one shard, and the union of the shards is
+/// the scope — no file swept twice, none dropped. Mass-weighted assignment is
+/// the default when weights are known, because an index partition (`k % n`)
+/// is blind to a 400-mutant file sharing a shard with a 4-mutant one.
+final class ShardPlan {
+  /// The shards, each a sorted list of repo-relative file paths.
+  final List<List<String>> shards;
+
+  const ShardPlan(this.shards);
+
+  int get count => shards.length;
+
+  /// Every assigned file, sorted, for the "union == scope" assertion.
+  List<String> get assigned =>
+      <String>[for (final shard in shards) ...shard]..sort();
+
+  /// Partitions [files] into [count] shards.
+  ///
+  /// With [weights] the assignment is longest-processing-time: files go
+  /// heaviest-first onto the currently lightest shard, so an expensive file
+  /// cannot sit behind a cheap one in the same shard. Without weights it is a
+  /// round-robin over the sorted list, which is deterministic and stable but
+  /// says nothing about cost.
+  factory ShardPlan.partition({
+    required Iterable<String> files,
+    required int count,
+    Map<String, int> weights = const <String, int>{},
+    String Function(String file)? weightKey,
+  }) {
+    if (count < 1) {
+      throw ArgumentError.value(count, 'count', 'must be at least 1');
+    }
+    final sorted = files.map(MutationScope.normalizePath).toList()..sort();
+    final shards = List<List<String>>.generate(count, (_) => <String>[]);
+    if (sorted.isEmpty) {
+      return ShardPlan(shards);
+    }
+
+    final weightOf = <String, int>{
+      for (final file in sorted)
+        file: weights[weightKey?.call(file) ?? file] ?? 0,
+    };
+    if (weightOf.values.every((int weight) => weight == 0)) {
+      for (var i = 0; i < sorted.length; i++) {
+        shards[i % count].add(sorted[i]);
+      }
+    } else {
+      final byMass = <String>[...sorted]
+        ..sort((String a, String b) {
+          final delta = weightOf[b]! - weightOf[a]!;
+          return delta != 0 ? delta : a.compareTo(b);
+        });
+      final load = List<int>.filled(count, 0);
+      for (final file in byMass) {
+        var lightest = 0;
+        for (var i = 1; i < count; i++) {
+          if (load[i] < load[lightest]) lightest = i;
+        }
+        shards[lightest].add(file);
+        load[lightest] += weightOf[file]!;
+      }
+    }
+
+    for (final shard in shards) {
+      shard.sort();
+    }
+    return ShardPlan(shards);
+  }
+
+  /// The manifest a single shard runs against: the same `<exclude>` proofs as
+  /// the repo, and only this shard's `<file>` entries.
+  String emitConfig({required MutationScope scope, required int shardIndex}) {
+    if (shardIndex < 0 || shardIndex >= count) {
+      throw ArgumentError.value(
+        shardIndex,
+        'shardIndex',
+        'must be within 0..${count - 1}',
+      );
+    }
+    final buffer = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<mutations version="1.2">')
+      ..writeln('  <files>');
+    for (final file in shards[shardIndex]) {
+      buffer.writeln('    <file>$file</file>');
+    }
+    buffer.writeln('  </files>');
+    if (scope.exclusions.isNotEmpty) {
+      buffer.writeln('  <exclude>');
+      for (final exclusion in scope.exclusions) {
+        final dotAll = exclusion.dotAll ? ' dotAll="true"' : '';
+        buffer.writeln(
+          '    <regex pattern="${_escapeXml(exclusion.pattern)}"$dotAll/>',
+        );
+      }
+      buffer.writeln('  </exclude>');
+    }
+    buffer.writeln('</mutations>');
+    return buffer.toString();
+  }
+
+  static String _escapeXml(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+}

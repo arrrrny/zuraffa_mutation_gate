@@ -1,0 +1,22 @@
+name: zuraffa_mutation_gate
+description: >-
+  The shared 100% mutation gate for the Zuraffa v8 repos: one sharded scope
+  model over mutation_test's xunit report, so zorphy, zuraffa_core and
+  zuraffa_codegen grade mutants the same way.
+version: 0.1.0
+repository: https://github.com/arrrrny/zuraffa_mutation_gate
+publish_to: https://pub.dev
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  args: ^2.7.0
+  xml: ^6.5.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.31.1
+
+executables:
+  zmutation_gate:

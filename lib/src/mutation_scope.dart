@@ -1,0 +1,165 @@
+import 'package:xml/xml.dart';
+
+/// The sweep config a repo keeps in `mutation-scope.xml` (`mutation_test`'s
+/// own format), read as the gate needs it: an explicit `<file>` list or
+/// `<include>` globs, plus the `<exclude><regex>` equivalent-mutant proofs.
+///
+/// The manifest is the single source of truth for *what is swept*. A generated
+/// file that no kernel test can kill belongs outside it, not inside it with an
+/// exclusion proof per survivor — which is why `zuraffa_core` excludes its
+/// `*.zorphy.dart` parts here and covers them with emitted contract suites
+/// instead.
+final class MutationScope {
+  /// Files the manifest names literally.
+  final List<String> explicitFiles;
+
+  /// `<include>` globs, used when [explicitFiles] is empty.
+  final List<String> includePatterns;
+
+  /// `<exclude><regex>` patterns: an equivalent-mutant proof, or a
+  /// whole-file exclusion.
+  final List<ScopeExclusion> exclusions;
+
+  const MutationScope({
+    required this.explicitFiles,
+    required this.includePatterns,
+    required this.exclusions,
+  });
+
+  /// Parses a `mutation-scope.xml` document.
+  ///
+  /// Throws [FormatException] on a manifest that is not XML, so a malformed
+  /// config fails the gate loudly instead of sweeping nothing.
+  factory MutationScope.parse(String source) {
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(source);
+    } on XmlException catch (error) {
+      throw FormatException('mutation-scope.xml is not valid XML: $error');
+    }
+
+    final files = <String>[
+      for (final element in document.findAllElements('file'))
+        if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
+    ];
+    final includes = <String>[
+      for (final element in document.findAllElements('include'))
+        if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
+    ];
+    final exclusions = <ScopeExclusion>[
+      for (final element in document.findAllElements('regex'))
+        ScopeExclusion(
+          pattern: element.getAttribute('pattern') ?? '',
+          dotAll: element.getAttribute('dotAll') == 'true',
+        ),
+    ]..removeWhere((ScopeExclusion e) => e.pattern.isEmpty);
+
+    return MutationScope(
+      explicitFiles: files,
+      includePatterns: includes,
+      exclusions: exclusions,
+    );
+  }
+
+  /// The files a full sweep would mutate, out of [candidateFiles].
+  ///
+  /// An explicit list wins over `<include>` globs: `mutation_test` mutates
+  /// exactly what the manifest names, and a `part` file is *not* pulled in by
+  /// its library entry, so the list is authoritative.
+  List<String> resolve(Iterable<String> candidateFiles) {
+    final candidates = candidateFiles.map(normalizePath).toSet();
+    final resolved = explicitFiles.isNotEmpty
+        ? <String>[
+            for (final file in explicitFiles.map(normalizePath))
+              if (candidates.contains(file) && !isExcluded(file)) file,
+          ]
+        : <String>[
+            for (final file in candidates)
+              if (includePatterns.any((String glob) => _matches(file, glob)) &&
+                  !isExcluded(file))
+                file,
+          ];
+    resolved.sort();
+    return resolved;
+  }
+
+  /// Manifest entries that name nothing on disk, so the gate sweeps no file
+  /// and reports green over an empty slice.
+  List<String> ghostEntries(Iterable<String> existingFiles) {
+    final existing = existingFiles.map(normalizePath).toSet();
+    return <String>[
+      for (final file in explicitFiles.map(normalizePath))
+        if (!existing.contains(file)) file,
+    ]..sort();
+  }
+
+  /// `<exclude><regex>` entries that would mask no mutant in [sources].
+  ///
+  /// An exclusion is live only when it still covers the mutant it was proved
+  /// against; after the source changes shape it silently stops covering
+  /// anything, and the proof needs re-deriving or deleting.
+  List<ScopeExclusion> inertExclusions(Map<String, String> sources) {
+    final live = <ScopeExclusion>[];
+    for (final exclusion in exclusions) {
+      final regex = exclusion.compile();
+      final hitsSomething = sources.values.any(regex.hasMatch);
+      if (!hitsSomething) live.add(exclusion);
+    }
+    return live;
+  }
+
+  bool isExcluded(String path) => exclusions.any(
+    (ScopeExclusion exclusion) => exclusion.compile().hasMatch(path),
+  );
+
+  /// Normalizes a repo-relative path to forward slashes.
+  static String normalizePath(String path) =>
+      path.replaceAll(r'\', '/').replaceFirst(RegExp(r'^\.?/'), '');
+
+  static bool _matches(String path, String glob) =>
+      globToRegExp(glob).hasMatch(path);
+
+  /// Translates a manifest glob into a regexp: `**/` spans directories, `*`
+  /// stays inside one, `?` is one character.
+  static RegExp globToRegExp(String glob) {
+    final normalized = normalizePath(glob.trim());
+    final buffer = StringBuffer('^');
+    var i = 0;
+    while (i < normalized.length) {
+      if (normalized.startsWith('**/', i)) {
+        buffer.write('(?:.+/)?');
+        i += 3;
+      } else if (normalized.startsWith('**', i)) {
+        buffer.write('.*');
+        i += 2;
+      } else {
+        final char = normalized[i];
+        if (char == '*') {
+          buffer.write('[^/]*');
+        } else if (char == '?') {
+          buffer.write('[^/]');
+        } else {
+          buffer.write(RegExp.escape(char));
+        }
+        i += 1;
+      }
+    }
+    buffer.write(r'$');
+    return RegExp(buffer.toString());
+  }
+}
+
+/// One `<exclude><regex>` entry from a scope manifest.
+final class ScopeExclusion {
+  final String pattern;
+
+  /// `dotAll="true"` maps the pattern onto a multi-line mutant.
+  final bool dotAll;
+
+  const ScopeExclusion({required this.pattern, this.dotAll = false});
+
+  RegExp compile() => RegExp(pattern, dotAll: dotAll);
+
+  @override
+  String toString() => dotAll ? '$pattern (dotAll)' : pattern;
+}

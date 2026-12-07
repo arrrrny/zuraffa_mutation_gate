@@ -1,0 +1,13 @@
+/// One 100% mutation gate for the Zuraffa v8 repos.
+///
+/// `zorphy`, `zuraffa_core` and `zuraffa_codegen` each keep a
+/// `mutation-scope.xml`; this package owns everything that reads it, partitions
+/// it and grades the sweep, so the gate cannot drift into three forked
+/// implementations with three shard counts again.
+library;
+
+export 'src/gate_command.dart' show GateCommand, SweepRunner;
+export 'src/mutation_grade.dart' show MutantResult, MutationGrade;
+export 'src/mutation_scope.dart' show MutationScope, ScopeExclusion;
+export 'src/mutation_weights.dart' show MutationWeights;
+export 'src/shard_plan.dart' show ShardPlan;

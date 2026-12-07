@@ -1,0 +1,70 @@
+# zuraffa_mutation_gate
+
+The single 100% mutation gate for the Zuraffa v8 repos: `zorphy`, `zuraffa_core`
+and `zuraffa_codegen`. One scope model, one shard model, one grader.
+
+A repo keeps its `mutation-scope.xml` (the `mutation_test` format); this package
+reads it, partitions it, runs or reads the sweep, and grades the xunit report.
+The repos then differ only in their manifest and their shard count.
+
+## Install
+
+```yaml
+dev_dependencies:
+  zuraffa_mutation_gate: ^0.1.0
+```
+
+## Use
+
+```bash
+# Sweep the whole scope and gate at 100%
+dart run zuraffa_mutation_gate:zmutation_gate
+
+# Gate one slice of 12
+dart run zuraffa_mutation_gate:zmutation_gate --shard 3/12 --out mutation-out/shard-3
+
+# Print the manifest a slice would run against
+dart run zuraffa_mutation_gate:zmutation_gate --emit-shard-config 3/12
+
+# Grade an existing report (no sweep)
+dart run zuraffa_mutation_gate:zmutation_gate --report mutation-out/mutation-test.xunit.xml
+
+# Mass-weighted partition, so an expensive file cannot sit behind a cheap one
+dart run zuraffa_mutation_gate:zmutation_gate --shard 3/12 --weights mutation-weights.txt
+```
+
+Exit codes: `0` pass, `1` gate failure (a mutant survived), `2` configuration
+error (missing or malformed manifest, malformed report, or a scope that resolves
+to zero files).
+
+## What it refuses to do
+
+- **Report green over an empty scope.** A manifest that names no existing file is
+  a configuration error, not a pass. `ghostEntries` and `inertExclusions` expose
+  the two ways a manifest rots: an entry that no longer exists, and an
+  equivalent-mutant proof whose source changed shape.
+- **Hide a file that produced no mutant.** `--strict` fails on a scoped file that
+  the report never mentions — the failure mode a file-count partition hides,
+  because the shard looks clean when nothing ran.
+- **Partition by file count when mass is known.** With weights, files are placed
+  heaviest-first onto the lightest shard (LPT); without weights the partition is
+  a deterministic round-robin.
+
+## Library
+
+```dart
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+
+final scope = MutationScope.parse(File('mutation-scope.xml').readAsStringSync());
+final files = scope.resolve(candidates);
+final plan = ShardPlan.partition(files: files, count: 12);
+final grade = MutationGrade.parse(report).withScope(plan.shards[3]);
+if (!grade.passed) exit(1);
+```
+
+## Relation to the repos
+
+The gate does not decide *what* is worth mutating — the manifest does. A
+generated file that no kernel test can kill belongs outside the manifest, covered
+by the generator's own contract suite, not inside it with one exclusion proof per
+survivor.
