@@ -31,7 +31,20 @@ dart run zuraffa_mutation_gate:zmutation_gate --report mutation-out/mutation-tes
 
 # Mass-weighted partition, so an expensive file cannot sit behind a cheap one
 dart run zuraffa_mutation_gate:zmutation_gate --shard 3/12 --weights mutation-weights.txt
+
+# Survey: name every survivor and the text it changed, grading nothing
+dart run zuraffa_mutation_gate:zmutation_gate --survey --file lib/src/plugins/di/di_plugin.dart \
+  --command "dart test test/plugins/di/di_plugin_test.dart"
 ```
+
+`--survey` answers the follow-up question a red shard leaves behind: *which*
+mutants survived, and *what* did each one change. It sweeps `--file` (or the
+whole scope), prints `file:line  mutator` with the `was:`/`now:` texts from the
+report, and exits `1` when anything survived. It is the one command a
+contributor needs to turn "a shard is red" into a diff; slicing the cost with
+the file's own mirror test makes a whole-file probe cheap enough to run in a
+loop, and any mutant a mirror test kills is killed by the full scope command
+too.
 
 Exit codes: `0` pass, `1` gate failure (a mutant survived), `2` configuration
 error (missing or malformed manifest, malformed report, or a scope that resolves

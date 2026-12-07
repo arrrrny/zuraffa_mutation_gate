@@ -1,3 +1,20 @@
+## [0.7.0] - 2026-12-07
+
+### Added
+
+- **`--survey`: name the survivors instead of grading them.** `--file` (or the
+  whole scope) is swept with `--command` (or the manifest's own `<command>`),
+  and every survivor is printed as `file:line  mutator` with the `was:`/`now:`
+  texts the report carries. Exit `0` clean, `1` survivors, `2` misconfigured —
+  the same vocabulary as the gate, so a script can tell the three apart.
+
+  This is the loop that turns a red shard into a diff, and it was a shell script
+  per checkout before: build a one-file manifest, run `mutation_test`, parse the
+  xunit failure bodies by hand. Pairing a file with its own mirror test as the
+  command makes it cheap enough to run in a loop, and it is sound as a probe —
+  a mutant a mirror test kills is killed by the full scope command too, so a
+  clean survey proves the file is clean under the real command.
+
 ## [0.6.0] - 2026-12-07
 
 ### Changed (breaking)

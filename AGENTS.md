@@ -26,6 +26,7 @@ lib/src/mutation_scope.dart     mutation-scope.xml parsing, globs, exclusions
 lib/src/shard_plan.dart         deterministic partition + per-shard manifest
 lib/src/mutation_weights.dart   mutant-mass manifest
 lib/src/mutation_grade.dart     xunit report → verdict
+lib/src/mutation_survey.dart    one-off probe → named survivors
 lib/src/gate_command.dart       the CLI surface
 bin/zmutation_gate.dart         executable entry point
 ```

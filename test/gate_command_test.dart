@@ -420,4 +420,178 @@ void main() {
       expect(code, 2);
     },
   );
+
+  group('--survey', () {
+    String survivorReport() => '''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:2" name="builtin.op.and"><failure>File: lib/a.dart
+Original line: if (a &amp;&amp; b) return 1;
+Mutation: if (a || b) return 1;
+</failure></testcase>
+  <testcase classname="lib/a.dart:5" name="builtin.op.eq"/>
+</testsuite></testsuites>
+''';
+
+    test(
+      'names every survivor with the text it changed, and exits 1',
+      () async {
+        final lines = <String>[];
+        String? swept;
+        final command = GateCommand(
+          log: lines.add,
+          sweepRunner: (String config, String out, String package) async {
+            swept = File(config).readAsStringSync();
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync(survivorReport());
+            return 0;
+          },
+        );
+
+        final code = await command.run(<String>[
+          '--survey',
+          '--file',
+          'lib/a.dart',
+          '--command',
+          'dart test test/a_test.dart',
+          '--out',
+          '${project.path}/survey-out',
+        ]);
+
+        expect(code, 1);
+        expect(swept, contains('<file>lib/a.dart</file>'));
+        expect(
+          swept,
+          contains(
+            '<command group="test">dart test test/a_test.dart</command>',
+          ),
+        );
+        final out = lines.join('\n');
+        expect(out, contains('1 file(s)'));
+        expect(out, contains('2 mutant(s), 1 survivor(s)'));
+        expect(out, contains('lib/a.dart:2'));
+        expect(out, contains('was: if (a && b) return 1;'));
+        expect(out, contains('now: if (a || b) return 1;'));
+      },
+    );
+
+    test('falls back to the scope command and exits 0 when clean', () async {
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <commands>
+    <command group="test">dart test test/scoped_test.dart</command>
+  </commands>
+</mutations>
+''');
+      final lines = <String>[];
+      String? swept;
+      final command = GateCommand(
+        log: lines.add,
+        sweepRunner: (String config, String out, String package) async {
+          swept = File(config).readAsStringSync();
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync('''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:2" name="builtin.op.eq"/>
+</testsuite></testsuites>
+''');
+          return 0;
+        },
+      );
+
+      final code = await command.run(<String>[
+        '--survey',
+        '--out',
+        '${project.path}/survey-out-clean',
+      ]);
+
+      expect(code, 0);
+      expect(
+        swept,
+        contains(
+          '<command group="test">dart test test/scoped_test.dart</command>',
+        ),
+      );
+      expect(lines.join('\n'), contains('every surveyed mutant was killed'));
+    });
+
+    test('is a usage error when there is nothing to sweep', () async {
+      File('${project.path}/mutation-scope.xml').writeAsStringSync(
+        '<mutations version="1.2"><files></files>'
+        '<commands><command group="test">true</command></commands></mutations>',
+      );
+
+      final code = await GateCommand(
+        log: (String _) {},
+      ).run(<String>['--survey', '--out', '${project.path}/survey-out-empty']);
+
+      expect(code, 2);
+    });
+  });
+
+  group('--survey — nothing swept', () {
+    test('a survey that produced no mutants is a config error, not a pass', () async {
+      final lines = <String>[];
+      final command = GateCommand(
+        log: lines.add,
+        sweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite></testsuite></testsuites>',
+          );
+          return 0;
+        },
+      );
+
+      final code = await command.run(<String>[
+        '--survey',
+        '--file',
+        'lib/a.dart',
+        '--command',
+        'true',
+        '--out',
+        '${project.path}/survey-out-none',
+      ]);
+
+      // Exit 2, not 0: nothing was probed, so "every surveyed mutant was
+      // killed" would be a silent pass — and the usual cause is a consumer that
+      // does not depend on mutation_test at all.
+      expect(code, 2);
+      expect(lines.join('\n'), isNot(contains('was killed')));
+    });
+
+    test('names a surveyed file that produced no mutants', () async {
+      final lines = <String>[];
+      final command = GateCommand(
+        log: lines.add,
+        sweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync('''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:2" name="builtin.op.eq"/>
+</testsuite></testsuites>
+''');
+          return 0;
+        },
+      );
+
+      final code = await command.run(<String>[
+        '--survey',
+        '--file',
+        'lib/a.dart',
+        '--file',
+        'lib/src/b.dart',
+        '--command',
+        'true',
+        '--out',
+        '${project.path}/survey-out-partial',
+      ]);
+
+      expect(code, 0);
+      // A surveyed file with zero mutants is reported, never hidden behind the
+      // files that did mutate.
+      expect(lines.join('\n'), contains('no mutants in lib/src/b.dart'));
+    });
+  });
 }

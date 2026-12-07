@@ -6,6 +6,7 @@ import 'package:args/args.dart';
 import 'evidence_grade.dart';
 import 'mutation_grade.dart';
 import 'mutation_scope.dart';
+import 'mutation_survey.dart';
 import 'mutation_weights.dart';
 import 'shard_plan.dart';
 
@@ -163,6 +164,25 @@ final class GateCommand {
           'runner.',
     )
     ..addFlag(
+      'survey',
+      negatable: false,
+      help:
+          'Report the survivors in `--file` (or the whole scope) with the text '
+          'each mutant changed, and grade nothing. Exits 1 when any survive.',
+    )
+    ..addMultiOption(
+      'file',
+      help:
+          'A source to survey. Repeatable. Defaults to every file the scope '
+          'manifest lists.',
+    )
+    ..addOption(
+      'command',
+      help:
+          'Test command the survey runs for each mutant. Defaults to the '
+          'scope manifest\'s own `<command>`.',
+    )
+    ..addFlag(
       'strict',
       negatable: false,
       help: 'Fail on a scoped file that produced no mutant.',
@@ -240,6 +260,16 @@ final class GateCommand {
         log(file);
       }
       return 0;
+    }
+
+    if (options.flag('survey')) {
+      return _survey(
+        options.multiOption('file'),
+        options.option('command'),
+        options.option('out')!,
+        configPath,
+        scopeFiles,
+      );
     }
 
     final measure = options.option('measure-weights');
@@ -635,6 +665,105 @@ final class GateCommand {
   /// no-op command makes every mutant survive, so the report's rows are the
   /// census. Same scope, same rules, same exclusions — only the command differs,
   /// so the count matches what a real sweep would execute.
+  /// Sweeps [requested] (or the whole scope) and prints every survivor.
+  ///
+  /// Returns 0 when nothing survived, 1 when something did, 2 when the question
+  /// cannot be asked (no files, no command, no report) — the same exit
+  /// vocabulary the gate uses, so a script can tell "clean", "survivors" and
+  /// "misconfigured" apart.
+  Future<int> _survey(
+    List<String> requested,
+    String? command,
+    String sweepDir,
+    String configPath,
+    List<String> scopeFiles,
+  ) async {
+    final files = requested.isEmpty ? scopeFiles : requested;
+    if (files.isEmpty) {
+      return _usage(
+        '--survey has nothing to sweep: pass --file, or a --config that lists '
+        'files',
+      );
+    }
+    final resolved = command ?? _scopeCommand(configPath);
+    if (resolved == null) {
+      return _usage(
+        '--survey needs a test command: pass --command, or a --config whose '
+        '<commands> block names one',
+      );
+    }
+    final survey = MutationSurvey(files: files, command: resolved);
+    final config = File('$sweepDir/survey-scope.xml');
+    config.parent.createSync(recursive: true);
+    config.writeAsStringSync(survey.manifest);
+
+    final exit = await sweepRunner(config.path, sweepDir, '.');
+    final report = _findReport(sweepDir);
+    if (report == null) {
+      stderr.writeln(
+        'mutation_gate: the survey sweep exited $exit and wrote no report '
+        'under \$sweepDir',
+      );
+      return 2;
+    }
+    final grade = _tryRows(report.readAsStringSync());
+    if (grade == null) {
+      stderr.writeln(
+        'mutation_gate: ${report.path} is not a mutation_test report, so no '
+        'survivor can be named',
+      );
+      return 2;
+    }
+    // A sweep that produced no mutant at all is not a clean survey: either
+    // `mutation_test` never ran (it is a dependency of the CONSUMER, not of this
+    // package) or the question was asked of files that carry none. Reporting
+    // green here is the silent pass the gate exists to refuse.
+    if (grade.mutants.isEmpty) {
+      stderr.writeln(
+        'mutation_gate: the survey produced no mutants at all, so nothing was '
+        'probed — is `mutation_test` a dev_dependency of this package, and do '
+        'these files carry any mutable operator? (${survey.files.join(', ')})',
+      );
+      return 2;
+    }
+    final survivors = survey.render(grade);
+    final reported = grade.mutants
+        .map((MutantResult m) => MutationScope.normalizePath(m.file))
+        .toSet();
+    final unmuted = <String>[
+      for (final file in survey.files)
+        if (!reported.contains(MutationScope.normalizePath(file))) file,
+    ];
+    log(
+      'mutation_gate: surveyed ${survey.files.length} file(s) — '
+      '${grade.mutants.length} mutant(s), ${survivors.length} survivor(s)',
+    );
+    if (unmuted.isNotEmpty) {
+      log('mutation_gate: no mutants in ${unmuted.join(', ')}');
+    }
+    for (final line in survivors) {
+      log(line);
+    }
+    if (survivors.isEmpty) {
+      log('mutation_gate: pass — every surveyed mutant was killed');
+      return 0;
+    }
+    return 1;
+  }
+
+  /// The first `<command>` text a scope manifest declares, or null when it
+  /// declares none.
+  static String? _scopeCommand(String configPath) {
+    final file = File(configPath);
+    if (!file.existsSync()) return null;
+    final match = RegExp(r'<command\b[^>]*>([\s\S]*?)</command>')
+        .firstMatch(file.readAsStringSync());
+    final text = match?.group(1)?.trim() ?? '';
+    return text.isEmpty
+        ? null
+        : text.split(RegExp(r'\s*\n\s*')).join(' ').trim();
+  }
+
   Future<int> _measureWeights(
     List<String> scopeFiles,
     String outPath,
