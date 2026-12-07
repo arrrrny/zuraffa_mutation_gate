@@ -137,6 +137,19 @@ final class GateCommand {
           '`*.zfa.dart` are excluded — a survivor there is a generator defect '
           'and the contract suites cover them).',
     )
+    ..addOption(
+      'measure-weights',
+      help:
+          'Count the mutants each scoped file contributes and write the '
+          '`<path> <count>` table `--weights` reads. Runs the sweep with a no-op '
+          'test command, so it measures instead of grading.',
+    )
+    ..addOption(
+      'emit-shard-plan',
+      help:
+          'Print the files and mutant mass of one slice, as `<index>/<count>`. '
+          'Run against the same `--weights` table the shards use.',
+    )
     ..addFlag(
       'list-scope',
       negatable: false,
@@ -229,6 +242,16 @@ final class GateCommand {
       return 0;
     }
 
+    final measure = options.option('measure-weights');
+    if (measure != null) {
+      return _measureWeights(
+        scopeFiles,
+        measure,
+        options.option('out')!,
+        configPath,
+      );
+    }
+
     final weights = _weights(options.option('weights'));
     final shardSpec = options.option('shard');
     final shardIndexCount = shardSpec == null ? null : _tryShardSpec(shardSpec);
@@ -240,6 +263,36 @@ final class GateCommand {
       count: shardIndexCount?.$2 ?? 1,
       weights: weights.byPath,
     );
+
+    final planSpec = options.option('emit-shard-plan');
+    if (planSpec != null) {
+      final parsed = _tryShardSpec(planSpec);
+      if (parsed == null) {
+        return _usage(
+          '`$planSpec` is not a valid `<index>/<count>` shard spec',
+        );
+      }
+      final (index, count) = parsed;
+      final plan = ShardPlan.partition(
+        files: scopeFiles,
+        count: count,
+        weights: weights.byPath,
+      );
+      if (index >= plan.count || plan.shards[index].isEmpty) {
+        return _usage('shard $planSpec owns no scope files');
+      }
+      var mass = 0;
+      for (final file in plan.shards[index]) {
+        final weight = weights.byPath[file] ?? 0;
+        mass += weight;
+        log('$weight\t$file');
+      }
+      log(
+        'mutation_gate: shard $planSpec mass $mass across '
+        '${plan.shards[index].length} file(s)',
+      );
+      return 0;
+    }
 
     final emitSpec = options.option('emit-shard-config');
     if (emitSpec != null) {
@@ -536,6 +589,76 @@ final class GateCommand {
       if (report.path.contains('xunit')) return report;
     }
     return reports.first;
+  }
+
+  /// Counts the mutants each scoped file contributes, by sweeping with a no-op
+  /// test command and reading the rows that survive.
+  ///
+  /// A sweep that grades tells you *whether* the mutants died; this tells you
+  /// *how many there are*, which is what a mass-balanced partition needs. The
+  /// no-op command makes every mutant survive, so the report's rows are the
+  /// census. Same scope, same rules, same exclusions — only the command differs,
+  /// so the count matches what a real sweep would execute.
+  Future<int> _measureWeights(
+    List<String> scopeFiles,
+    String outPath,
+    String sweepDir,
+    String configPath,
+  ) async {
+    final configSource = File(configPath).readAsStringSync();
+    final noOp = RegExp('<commands>[\\s\\S]*?</commands>');
+    final measured = noOp.hasMatch(configSource)
+        ? configSource.replaceAll(
+            noOp,
+            '<commands><command group="test">true</command></commands>',
+          )
+        : configSource.replaceAll(
+            '</mutations>',
+            '<commands><command group="test">true</command></commands>'
+                '</mutations>',
+          );
+    final tempDir = Directory.systemTemp.createTempSync('zmg_weights_');
+    try {
+      final tempConfig = File('${tempDir.path}/weights-config.xml')
+        ..writeAsStringSync(measured);
+      final exit = await sweepRunner(tempConfig.path, sweepDir, '.');
+      final report = _findReport(sweepDir);
+      if (report == null) {
+        stderr.writeln(
+          'mutation_gate: the counting sweep exited $exit and wrote no report '
+          'under $sweepDir',
+        );
+        return 2;
+      }
+      final grade = _tryRows(report.readAsStringSync());
+      if (grade == null) {
+        stderr.writeln(
+          'mutation_gate: ${report.path} is not a mutation_test report, so no '
+          'mass can be counted',
+        );
+        return 2;
+      }
+      final counts = <String, int>{};
+      for (final mutant in grade.mutants) {
+        final file = MutationScope.normalizePath(mutant.file);
+        counts[file] = (counts[file] ?? 0) + 1;
+      }
+      // A scoped file that produced no mutant is written as `0`, so an
+      // incomplete table cannot hide behind the files that did mutate.
+      for (final file in scopeFiles) {
+        counts.putIfAbsent(file, () => 0);
+      }
+      final table = MutationWeights(counts);
+      File(outPath).writeAsStringSync(table.encode());
+      final total = counts.values.fold<int>(0, (int sum, int n) => sum + n);
+      log(
+        'mutation_gate: measured $total mutants across ${counts.length} '
+        'file(s) -> $outPath',
+      );
+      return 0;
+    } finally {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    }
   }
 
   /// Reports a usage error and returns the CLI's exit code for one.

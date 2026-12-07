@@ -1,3 +1,17 @@
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- **`--measure-weights <out>`** — the mutant *census*. It runs the scope's own
+  sweep with a no-op test command, so every mutant is reported instead of
+  graded, and writes the `<path> <count>` table `--weights` already consumes
+  (a scoped file that produces none is written as `0`, so an incomplete table
+  cannot hide behind the files that did mutate). Splitting a scope by file count
+  is what makes one shard hit a wall clock while its siblings idle; this is the
+  measurement that lets the partition be balanced by mass.
+- **`--emit-shard-plan <i>/<n>`** — the files and mutant mass a slice owns, so a
+  CI log shows whether the shard count fits the scope.
+
 ## [0.4.1] - 2026-12-07
 
 ### Added

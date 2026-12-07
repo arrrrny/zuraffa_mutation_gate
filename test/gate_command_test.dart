@@ -221,6 +221,47 @@ void main() {
     expect(code, 2);
   });
 
+  test("--emit-shard-plan prints a shard's mass and files", () async {
+    File('${project.path}/weights.txt')
+        .writeAsStringSync('lib/a.dart 10\nlib/src/b.dart 3\n');
+    final lines = <String>[];
+    final code = await GateCommand(log: lines.add)
+        .run(<String>['--weights', 'weights.txt', '--emit-shard-plan', '0/2']);
+    expect(code, 0, reason: lines.join('\n'));
+    final out = lines.join('\n');
+    expect(out, contains('mass 10'));
+    expect(out, contains('lib/a.dart'));
+    expect(out, isNot(contains('lib/src/b.dart')));
+  });
+
+  test('--measure-weights writes the table --weights reads', () async {
+    // A counting sweep: every mutant survives the no-op command, so the rows
+    // are the census. `lib/src/b.dart` produces none and must still be listed.
+    final code = await GateCommand(
+      log: (_) {},
+      sweepRunner: (String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite tests="3" failures="3" errors="0">'
+          '<testcase classname="lib/a.dart" name="builtin.op.eq"><failure/></testcase>'
+          '<testcase classname="lib/a.dart" name="builtin.and"><failure/></testcase>'
+          '<testcase classname="lib/a.dart" name="builtin.or"><failure/></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 1;
+      },
+    ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+    expect(code, 0);
+    final table = File('${project.path}/weights.txt').readAsStringSync();
+    expect(table, contains('lib/a.dart 3'));
+    expect(
+      table,
+      contains('lib/src/b.dart 0'),
+      reason: 'a scoped file with no mutants is listed as 0, not omitted',
+    );
+  });
+
   test('passes a diff that touches no scoped file', () async {
     void git(List<String> args) =>
         Process.runSync('git', args, workingDirectory: project.path);
