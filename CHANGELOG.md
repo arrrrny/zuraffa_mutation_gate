@@ -1,3 +1,16 @@
+## [0.2.2] - 2026-12-07
+
+### Added
+
+- `--scope-prefix <p>` — the repo-root spelling. A manifest that lives at the
+  repo root names package-relative paths (`lib/src/x.dart`) while git reports
+  repo-relative ones (`zorphy/lib/src/x.dart`); the prefix reconciles the two
+  without either side rewriting the manifest.
+- `--require-cover` — every scoped file must appear in the report, or the gate
+  fails listing the files it never saw.
+- `--head-marker <file>` — the recorded run marker must equal the current HEAD,
+  so a stale report cannot pass against a newer tree.
+
 ## [0.2.1] - 2026-12-07
 
 ### Added

@@ -75,6 +75,22 @@ final class GateCommand {
       help:
           'Library tree a change must fall under to fire the gate. Repeatable.',
     )
+    ..addOption(
+      'scope-prefix',
+      defaultsTo: '',
+      help:
+          'Prefix applied to every scope entry (a repo-root manifest names '
+          'package-relative paths while git reports repo-relative ones).',
+    )
+    ..addFlag(
+      'require-cover',
+      negatable: false,
+      help: 'Every scoped file must appear in the report.',
+    )
+    ..addOption(
+      'head-marker',
+      help: 'File whose contents must equal the current HEAD sha.',
+    )
     ..addFlag(
       'require-report',
       negatable: false,
@@ -151,9 +167,21 @@ final class GateCommand {
       return 2;
     }
 
-    final scopeFiles = scope.explicitFiles.isNotEmpty
-        ? (scope.resolveOnDisk())
-        : scope.resolve(_candidateFiles());
+    final prefix = options.option('scope-prefix')!;
+    final prefixedScope = prefix.isEmpty
+        ? scope
+        : MutationScope(
+            explicitFiles: <String>[
+              for (final file in scope.explicitFiles)
+                MutationScope.normalizePath('$prefix$file'),
+            ],
+            includePatterns: scope.includePatterns,
+            exclusions: scope.exclusions,
+          );
+
+    final scopeFiles = prefixedScope.explicitFiles.isNotEmpty
+        ? prefixedScope.resolveOnDisk()
+        : prefixedScope.resolve(_candidateFiles());
     if (scopeFiles.isEmpty) {
       stderr.writeln(
         'mutation_gate: $configPath resolves to zero files — refusing to '
@@ -244,7 +272,9 @@ final class GateCommand {
       final shardDir = Directory(options.option('out')!)
         ..createSync(recursive: true);
       final shardConfig = File('${shardDir.path}/shard-scope.xml')
-        ..writeAsStringSync(plan.emitConfig(scope: scope, shardIndex: index));
+        ..writeAsStringSync(
+          plan.emitConfig(scope: prefixedScope, shardIndex: index),
+        );
       effectiveConfig = shardConfig.path;
     }
 
@@ -291,7 +321,40 @@ final class GateCommand {
       evidence = null;
     }
 
+    final marker = options.option('head-marker');
+    if (marker != null) {
+      final markerFile = File(marker);
+      final expected = await _headSha();
+      if (!markerFile.existsSync()) {
+        stderr.writeln(
+          'mutation_gate: FAIL — mutation run marker is missing at $marker',
+        );
+        return 1;
+      }
+      if (expected == null ||
+          markerFile.readAsStringSync().trim() != expected) {
+        stderr.writeln(
+          'mutation_gate: FAIL — the report does not match HEAD (marker '
+          '${markerFile.readAsStringSync().trim()} vs $expected)',
+        );
+        return 1;
+      }
+    }
+
     if (evidence != null) {
+      if (options.flag('require-cover')) {
+        final missing = _uncoveredFiles(source, scopeFiles);
+        if (missing.isNotEmpty) {
+          stderr.writeln(
+            'mutation_gate: FAIL — the report does not include every scoped '
+            'source file:',
+          );
+          for (final file in missing) {
+            stderr.writeln('    $file');
+          }
+          return 1;
+        }
+      }
       if (options.flag('json')) {
         log(const JsonEncoder.withIndent('  ').convert(evidence.toJson()));
       } else {
@@ -356,6 +419,28 @@ final class GateCommand {
         for (final line in (result.stdout as String).split('\n'))
           if (line.trim().isNotEmpty) MutationScope.normalizePath(line.trim()),
       ];
+    } on ProcessException {
+      return null;
+    }
+  }
+
+  /// Scoped files the report never mentions.
+  List<String> _uncoveredFiles(String source, List<String> scopeFiles) {
+    final rows = _tryRows(source);
+    if (rows == null) {
+      return scopeFiles;
+    }
+    return rows.withScope(scopeFiles).zeroMutantFiles;
+  }
+
+  /// The current HEAD sha, or null when git cannot answer.
+  Future<String?> _headSha() async {
+    try {
+      final result = await Process.run('git', <String>['rev-parse', 'HEAD']);
+      if (result.exitCode != 0) {
+        return null;
+      }
+      return (result.stdout as String).trim();
     } on ProcessException {
       return null;
     }
