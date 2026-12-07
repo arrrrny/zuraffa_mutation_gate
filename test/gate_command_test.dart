@@ -118,6 +118,109 @@ void main() {
     },
   );
 
+  test(
+    'a generated part is out of scope by default and in with the flag',
+    () async {
+      File('${project.path}/lib/a.zorphy.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// generated\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/a.zorphy.dart</file>
+  </files>
+</mutations>
+''');
+      final report = File('${project.path}/r.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="0" failures="0" errors="0"/></testsuites>',
+        );
+      final evidence = File('${project.path}/evidence.html')
+        ..writeAsStringSync(
+          '<table><tr><td class="FileLink">'
+          '<a href="x">lib/a.dart</a>0 / 0</td></tr></table>',
+        );
+      final defaultLines = <String>[];
+      await GateCommand(log: defaultLines.add).run(<String>[
+        '--report',
+        report.path,
+        '--allow-zero-mutants',
+        '--zero-mutant-evidence',
+        evidence.path,
+      ]);
+      expect(
+        defaultLines.join('\n'),
+        contains('owns only zero-mutant files'),
+        reason: 'the generated part must not be owed a mutant',
+      );
+
+      final defaultCode = await GateCommand(log: (_) {}).run(<String>[
+        '--report',
+        report.path,
+        '--allow-zero-mutants',
+        '--zero-mutant-evidence',
+        evidence.path,
+      ]);
+      expect(
+        defaultCode,
+        0,
+        reason: 'a generated part excluded from scope is never owed a mutant',
+      );
+
+      final includedCode = await GateCommand(log: (_) {}).run(<String>[
+        '--report',
+        report.path,
+        '--require-cover',
+        '--include-generated',
+      ]);
+      expect(
+        includedCode,
+        1,
+        reason:
+            '--include-generated puts the part back in scope, so the report '
+            'owes it coverage',
+      );
+    },
+  );
+
+  test(
+    '--run sweeps with the given config and grades the report it writes',
+    () async {
+      String? sweptConfig;
+      String? sweptOut;
+      final code = await GateCommand(
+        log: (_) {},
+        sweepRunner: (String config, String out, String package) async {
+          sweptConfig = config;
+          sweptOut = out;
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="4" failures="0" errors="0"/></testsuites>',
+          );
+          return 1;
+        },
+      ).run(<String>['--run', 'mutation-config.xml']);
+
+      expect(sweptConfig, 'mutation-config.xml');
+      expect(sweptOut, isNotNull);
+      expect(
+        code,
+        0,
+        reason: 'a 100% report is the verdict, not the tool exit',
+      );
+    },
+  );
+
+  test('--run and --report together are a usage error', () async {
+    final report = File('${project.path}/r.xml')..writeAsStringSync('<x/>');
+    final code = await GateCommand(
+      log: (_) {},
+      sweepRunner: (String config, String out, String package) async => 0,
+    ).run(<String>['--run', 'c.xml', '--report', report.path]);
+    expect(code, 2);
+  });
+
   test('passes a diff that touches no scoped file', () async {
     void git(List<String> args) =>
         Process.runSync('git', args, workingDirectory: project.path);

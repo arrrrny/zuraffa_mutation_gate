@@ -22,6 +22,16 @@ final class MutationScope {
   /// whole-file exclusion.
   final List<ScopeExclusion> exclusions;
 
+  /// Whether generated outputs (`*.zorphy.dart`, `*.g.dart`, `*.zfa.dart`) are
+  /// swept too.
+  ///
+  /// Default `false`: a generated file is `build_to: source` output of a
+  /// builder, so a surviving mutant in one is a *generator* defect. Every repo
+  /// in the fleet covers those files with the contract suite the same
+  /// descriptors emit, and each used to re-implement that policy in its own
+  /// resolver — three filters, three places to forget. It is one rule here.
+  final bool includeGenerated;
+
   /// The verbatim manifest text, when the scope was parsed from a file.
   ///
   /// A shard manifest is not a re-rendering of the scope: it is the SAME
@@ -35,7 +45,34 @@ final class MutationScope {
     required this.includePatterns,
     required this.exclusions,
     this.rawSource,
+    this.includeGenerated = false,
   });
+
+  /// Suffixes a builder emits in place (`build_to: source`).
+  static const List<String> generatedSuffixes = <String>[
+    '.zorphy.dart',
+    '.g.dart',
+    '.zfa.dart',
+  ];
+
+  /// Whether [path] is generated output rather than hand-written source.
+  static bool isGenerated(String path) {
+    final normalized = normalizePath(path);
+    return generatedSuffixes.any(normalized.endsWith);
+  }
+
+  /// This scope with the generated-output policy overridden.
+  MutationScope withGenerated({required bool include}) => MutationScope(
+    explicitFiles: explicitFiles,
+    includePatterns: includePatterns,
+    exclusions: exclusions,
+    rawSource: rawSource,
+    includeGenerated: include,
+  );
+
+  /// Whether [path] is in scope: named or matched, not excluded, not generated.
+  bool admits(String path) =>
+      !isExcluded(path) && (includeGenerated || !isGenerated(path));
 
   /// Parses a `mutation-scope.xml` document.
   ///
@@ -83,12 +120,12 @@ final class MutationScope {
     final resolved = explicitFiles.isNotEmpty
         ? <String>[
             for (final file in explicitFiles.map(normalizePath))
-              if (candidates.contains(file) && !isExcluded(file)) file,
+              if (candidates.contains(file) && admits(file)) file,
           ]
         : <String>[
             for (final file in candidates)
               if (includePatterns.any((String glob) => _matches(file, glob)) &&
-                  !isExcluded(file))
+                  admits(file))
                 file,
           ];
     resolved.sort();

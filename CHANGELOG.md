@@ -1,3 +1,26 @@
+## [0.4.0] - 2026-12-07
+
+### Added
+
+- **Generated-part exclusion is a rule of the gate, not a per-repo filter.**
+  `MutationScope` refuses `*.zorphy.dart`, `*.g.dart` and `*.zfa.dart` unless
+  `--include-generated` is passed: a survivor in builder output is a *generator*
+  defect, and each repo covers those files with the contract suite the same
+  descriptors emit. Three repos used to implement that in three resolvers — the
+  third one kept generated parts out only because it filtered at runtime.
+- **`--run <config>`: the package drives `mutation_test` itself.** It sweeps the
+  given config into `--out`, finds the xunit report the tool wrote, and grades
+  it, so a repo no longer needs its own runner. The report is located rather
+  than pinned to a filename the tool owns.
+- `--run` and `--report` together are a usage error (one sweeps, the other
+  grades).
+
+### Changed
+
+- `MutationScope.resolve` and the CLI's explicit-file path share one `admits`
+  predicate, so `<exclude>` proofs and the generated-output rule cannot disagree
+  about what is in scope.
+
 ## [0.3.0] - 2026-12-07
 
 ### Changed (breaking)

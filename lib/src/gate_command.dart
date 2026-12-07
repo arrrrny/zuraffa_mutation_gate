@@ -130,6 +130,21 @@ final class GateCommand {
       help: 'Mass-weight manifest used to partition the scope.',
     )
     ..addFlag(
+      'include-generated',
+      negatable: false,
+      help:
+          'Sweep generated outputs too (default: `*.zorphy.dart`, `*.g.dart`, '
+          '`*.zfa.dart` are excluded — a survivor there is a generator defect '
+          'and the contract suites cover them).',
+    )
+    ..addOption(
+      'run',
+      help:
+          'Run `mutation_test` against this config and grade the report it '
+          'writes. The package owns the sweep, so a repo does not need its own '
+          'runner.',
+    )
+    ..addFlag(
       'strict',
       negatable: false,
       help: 'Fail on a scoped file that produced no mutant.',
@@ -170,13 +185,16 @@ final class GateCommand {
       return 2;
     }
 
-    final MutationScope scope;
+    final MutationScope parsed;
     try {
-      scope = MutationScope.parse(scopeFile.readAsStringSync());
+      parsed = MutationScope.parse(scopeFile.readAsStringSync());
     } on FormatException catch (error) {
       stderr.writeln('mutation_gate: $error');
       return 2;
     }
+    final scope = parsed.withGenerated(
+      include: options.flag('include-generated'),
+    );
 
     // The manifest is the REPORT's namespace, not the diff's: `mutation_test`
     // writes each file's `classname` exactly as the manifest spells it, so the
@@ -188,7 +206,7 @@ final class GateCommand {
     final scopeFiles = scope.explicitFiles.isNotEmpty
         ? (<String>[
             for (final file in scope.explicitFiles)
-              if (!scope.isExcluded(file)) MutationScope.normalizePath(file),
+              if (scope.admits(file)) MutationScope.normalizePath(file),
           ]..sort())
         : scope.resolve(_candidateFiles());
     if (scopeFiles.isEmpty) {
@@ -291,6 +309,15 @@ final class GateCommand {
 
     var shardFiles = scopeFiles;
     var effectiveConfig = configPath;
+    final runConfig = options.option('run');
+    if (runConfig != null) {
+      if (options.option('report') != null) {
+        return _usage(
+          '--run sweeps; --report grades an existing sweep — pass one',
+        );
+      }
+      effectiveConfig = runConfig;
+    }
     if (shardSpec != null) {
       final (index, _) = _tryShardSpec(shardSpec)!;
       shardFiles = plan.shards[index];
@@ -330,11 +357,11 @@ final class GateCommand {
     } else {
       final outDir = options.option('out')!;
       final exitCode = await sweepRunner(effectiveConfig, outDir, '.');
-      final report = File('$outDir/mutation-test.xunit.xml');
-      if (!report.existsSync()) {
+      final report = _findReport(outDir);
+      if (report == null) {
         stderr.writeln(
-          'mutation_gate: the sweep exited $exitCode and wrote no report at '
-          '${report.path}',
+          'mutation_gate: the sweep exited $exitCode and wrote no xunit report '
+          'under $outDir',
         );
         return 2;
       }
@@ -478,6 +505,25 @@ final class GateCommand {
     } on ProcessException {
       return null;
     }
+  }
+
+  /// The xunit report a sweep left in [outDir], preferring a name that says so.
+  ///
+  /// `mutation_test` names its output after the requested format and the tool
+  /// version has moved that name before, so the gate finds the report rather
+  /// than pinning a filename it does not own.
+  static File? _findReport(String outDir) {
+    final dir = Directory(outDir);
+    if (!dir.existsSync()) return null;
+    final reports = <File>[
+      for (final entity in dir.listSync())
+        if (entity is File && entity.path.endsWith('.xml')) entity,
+    ]..sort((File a, File b) => a.path.compareTo(b.path));
+    if (reports.isEmpty) return null;
+    for (final report in reports) {
+      if (report.path.contains('xunit')) return report;
+    }
+    return reports.first;
   }
 
   /// Reports a usage error and returns the CLI's exit code for one.
