@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
+import 'evidence_grade.dart';
 import 'mutation_grade.dart';
 import 'mutation_scope.dart';
 import 'mutation_weights.dart';
@@ -55,6 +56,25 @@ final class GateCommand {
       help: 'The scope manifest to sweep or partition.',
     )
     ..addOption(
+      'scope',
+      help: 'Alias for --config (the zorphy/zuraffa_core spelling).',
+    )
+    ..addOption(
+      'base',
+      help: 'Diff base ref. Gates only when the diff touches the scope.',
+    )
+    ..addOption('head', defaultsTo: 'HEAD', help: 'Diff head ref.')
+    ..addMultiOption(
+      'lib-path',
+      help:
+          'Library tree a change must fall under to fire the gate. Repeatable.',
+    )
+    ..addFlag(
+      'require-report',
+      negatable: false,
+      help: 'A report is mandatory evidence; a missing one fails the gate.',
+    )
+    ..addOption(
       'report',
       help: 'Grade an existing mutation_test xunit report instead of sweeping.',
     )
@@ -66,8 +86,11 @@ final class GateCommand {
     ..addOption('shard', help: 'Gate one slice only, as `<index>/<count>`.')
     ..addOption(
       'emit-shard-config',
-      help:
-          'Write the manifest for one slice, as `<index>/<count>`, to stdout.',
+      help: 'Emit the manifest for one slice, as `<index>/<count>`.',
+    )
+    ..addOption(
+      'emit-out',
+      help: 'Write the emitted shard manifest here instead of to stdout.',
     )
     ..addOption(
       'weights',
@@ -131,14 +154,62 @@ final class GateCommand {
 
     final emitSpec = options.option('emit-shard-config');
     if (emitSpec != null) {
-      final (index, count) = _parseShardSpec(emitSpec);
+      final parts = emitSpec.split(RegExp(r'\s+'));
+      final (index, count) = _parseShardSpec(parts.first);
       final emitPlan = ShardPlan.partition(
         files: scopeFiles,
         count: count,
         weights: weights.byPath,
       );
-      log(emitPlan.emitConfig(scope: scope, shardIndex: index));
+      if (emitPlan.shards[index].isEmpty) {
+        stderr.writeln(
+          'zmutation_gate: FAIL — shard $index/$count owns zero scope files',
+        );
+        return 1;
+      }
+      final manifest = emitPlan.emitConfig(scope: scope, shardIndex: index);
+      final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
+      if (outPath != null) {
+        File(outPath).writeAsStringSync(manifest);
+        log(
+          'zmutation_gate: shard $index/$count config written to $outPath '
+          '(${emitPlan.shards[index].length} files)',
+        );
+      } else {
+        log(manifest);
+      }
       return 0;
+    }
+
+    // Diff scoping: a change confined to files outside the gated library trees
+    // (docs, specs, tests) needs no mutation evidence. A change that reaches
+    // them does, and a missing base ref is a configuration error — the gate
+    // cannot fail closed against an unknown diff.
+    final gatedPaths = _gatedLibPaths(options.multiOption('lib-path'));
+    final base = options.option('base');
+    if (base != null) {
+      final head = options.option('head')!;
+      final changed = await _changedFiles(base, head);
+      if (changed == null) {
+        stderr.writeln(
+          'zmutation_gate: FAIL — git diff $base..$head failed (invalid base '
+          'ref?)',
+        );
+        return 2;
+      }
+      final touched =
+          changed
+              .where((String path) => gatedPaths.any(path.startsWith))
+              .where(scopeFiles.contains)
+              .toList()
+            ..sort();
+      if (touched.isEmpty) {
+        log(
+          'zmutation_gate: pass — $base..$head touches no file in the mutation '
+          'scope (${gatedPaths.join(', ')})',
+        );
+        return 0;
+      }
     }
 
     var shardFiles = scopeFiles;
@@ -159,19 +230,23 @@ final class GateCommand {
       effectiveConfig = shardConfig.path;
     }
 
-    final MutationGrade grade;
     final reportPath = options.option('report');
+    if (reportPath == null && options.flag('require-report')) {
+      stderr.writeln(
+        'zmutation_gate: FAIL — the scope changed but no mutation report was '
+        'supplied (--require-report)',
+      );
+      return 1;
+    }
+
+    String? source;
     if (reportPath != null) {
       final report = File(reportPath);
       if (!report.existsSync()) {
         stderr.writeln('zmutation_gate: no report at $reportPath');
         return 2;
       }
-      final parsed = _parseReport(report);
-      if (parsed == null) {
-        return 2;
-      }
-      grade = parsed;
+      source = report.readAsStringSync();
     } else {
       final outDir = options.option('out')!;
       final exitCode = await sweepRunner(effectiveConfig, outDir, '.');
@@ -183,13 +258,47 @@ final class GateCommand {
         );
         return 2;
       }
-      final parsed = _parseReport(report);
-      if (parsed == null) {
-        return 2;
-      }
-      grade = parsed;
+      source = report.readAsStringSync();
     }
 
+    // A mutation_test report carries suite TOTALS (`tests` / `failures` /
+    // `errors`) and is graded on them: they are the same numbers the report's
+    // own summary prints, summed across every mutator rule. A fixture report
+    // without totals is graded row by row instead, which is what the emission
+    // tests in this package use.
+    EvidenceGrade? evidence;
+    try {
+      evidence = EvidenceGrade.parse(source);
+    } on FormatException {
+      evidence = null;
+    }
+
+    if (evidence != null) {
+      if (options.flag('json')) {
+        log(const JsonEncoder.withIndent('  ').convert(evidence.toJson()));
+      } else {
+        for (final line in evidence.describe()) {
+          log(line);
+        }
+        if (!evidence.passed) {
+          final rows = _tryRows(source);
+          for (final survivor
+              in rows?.survivors.take(20) ?? const <MutantResult>[]) {
+            log('survived  $survivor');
+          }
+        }
+      }
+      return evidence.passed ? 0 : 1;
+    }
+
+    final grade = _tryRows(source);
+    if (grade == null) {
+      stderr.writeln(
+        'zmutation_gate: $reportPath is not a mutation_test report (no suite '
+        'totals and no mutant testcases)',
+      );
+      return 2;
+    }
     final graded = grade.withScope(shardFiles);
     if (options.flag('json')) {
       log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
@@ -201,15 +310,35 @@ final class GateCommand {
     return _exitCode(graded, strict: options.flag('strict'));
   }
 
-  /// Parses a report, or reports the configuration error and returns null.
-  ///
-  /// A truncated or unreadable report must exit 2 (config error), never 1
-  /// (a gate failure with survivors) and never 0.
-  MutationGrade? _parseReport(File report) {
+  /// Parses mutant rows, or null when the document is not a report at all.
+  MutationGrade? _tryRows(String source) {
     try {
-      return MutationGrade.parse(report.readAsStringSync());
-    } on FormatException catch (error) {
-      stderr.writeln('zmutation_gate: ${report.path}: ${error.message}');
+      return MutationGrade.parse(source);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// The library trees a change must fall under to fire the gate.
+  List<String> _gatedLibPaths(List<String> overrides) =>
+      overrides.isEmpty ? <String>['lib/'] : overrides;
+
+  /// `git diff --name-only base..head`, or null when git refuses the range.
+  Future<List<String>?> _changedFiles(String base, String head) async {
+    try {
+      final result = await Process.run('git', <String>[
+        'diff',
+        '--name-only',
+        '$base..$head',
+      ]);
+      if (result.exitCode != 0) {
+        return null;
+      }
+      return <String>[
+        for (final line in (result.stdout as String).split('\n'))
+          if (line.trim().isNotEmpty) MutationScope.normalizePath(line.trim()),
+      ];
+    } on ProcessException {
       return null;
     }
   }

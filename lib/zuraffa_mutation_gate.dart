@@ -6,6 +6,7 @@
 /// implementations with three shard counts again.
 library;
 
+export 'src/evidence_grade.dart' show EvidenceGrade;
 export 'src/gate_command.dart' show GateCommand, SweepRunner;
 export 'src/mutation_grade.dart' show MutantResult, MutationGrade;
 export 'src/mutation_scope.dart' show MutationScope, ScopeExclusion;

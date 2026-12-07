@@ -92,6 +92,67 @@ void main() {
     );
   });
 
+  test('grades a totals report on its summed suite attributes', () async {
+    final report = File('${project.path}/totals.xml')
+      ..writeAsStringSync('''
+<testsuites>
+  <testsuite tests="10" failures="0" errors="0"/>
+  <testsuite tests="5" failures="1" errors="0"/>
+</testsuites>
+''');
+    final lines = <String>[];
+    final code = await GateCommand(log: lines.add)
+        .run(<String>['--report', report.path]);
+
+    expect(code, 1);
+    expect(lines.join('\n'), contains('1 mutant(s) of 15 NOT killed'));
+  });
+
+  test(
+    'fails when the scope changed and --require-report has no report',
+    () async {
+      final code = await GateCommand(log: (_) {})
+          .run(const <String>['--require-report']);
+
+      expect(code, 1);
+    },
+  );
+
+  test('passes a diff that touches no scoped file', () async {
+    void git(List<String> args) =>
+        Process.runSync('git', args, workingDirectory: project.path);
+    git(<String>['init', '-q']);
+    git(<String>['add', '-A']);
+    git(<String>[
+      '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one', //
+    ]);
+    File('${project.path}/README.md').writeAsStringSync('docs\n');
+    git(<String>['add', '-A']);
+    git(<String>[
+      '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'docs', //
+    ]);
+
+    final lines = <String>[];
+    final code = await GateCommand(log: lines.add)
+        .run(<String>['--base', 'HEAD~1']);
+
+    expect(code, 0);
+    expect(lines.join('\n'), contains('touches no file in the mutation scope'));
+  });
+
+  test(
+    'emits a shard manifest to a file when a path follows the spec',
+    () async {
+      final out = '${project.path}/shard-scope.xml';
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--emit-shard-config', '0/2', '--emit-out', out, //
+      ]);
+
+      expect(code, 0);
+      expect(File(out).readAsStringSync(), contains('<file>'));
+    },
+  );
+
   test(
     'rejects a scope that resolves to nothing instead of reporting green',
     () async {

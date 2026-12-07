@@ -1,3 +1,33 @@
+## [0.2.0] - 2026-12-07
+
+Adds the evidence and diff-scoping modes the three repos' gates actually run, so
+a repo's gate can be this CLI instead of a 300-line shell script.
+
+### Added
+
+- `EvidenceGrade` — grades a committed `mutation_test -f xunit` report on its
+  summed `<testsuite tests/failures/errors>` attributes. `failures + errors` is
+  the not-killed count, a killed mutant is in neither, and the totals must be
+  summed across every mutator suite: reading only the first suite is how a gate
+  reports 100% while survivors sit in the second one. Zero mutants is a failure,
+  not a pass.
+- `--base` / `--head` / `--lib-path` — diff scoping. A change that touches no
+  file in the mutation scope under the gated library trees passes without
+  evidence; a change that reaches the scope demands it. An unreadable diff range
+  is a configuration error (exit 2), never a pass.
+- `--require-report` — a report is mandatory evidence; a missing one fails the
+  gate (exit 1) instead of silently grading nothing.
+- `--scope` — alias for `--config`, the spelling the repos use.
+- `--emit-shard-config <i>/<n> --emit-out <path>` — write a shard's manifest to
+  a file (stdout when `--emit-out` is omitted). A shard that owns no scope file
+  is a hard failure here, unlike the gating path where an empty slice is a
+  legitimate 0/0.
+
+### Changed
+
+- Report grading prefers suite totals and falls back to mutant rows, so both a
+  real `mutation_test` report and a hand-built fixture grade correctly.
+
 ## [0.1.0] - 2026-12-07
 
 First release: the shared gate extracted from the three repos' forked
