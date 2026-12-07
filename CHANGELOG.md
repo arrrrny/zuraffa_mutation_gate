@@ -1,3 +1,12 @@
+## [0.2.3] - 2026-12-07
+
+### Fixed
+
+- `xml: ^7.0.0` instead of `^6.5.0`. `mutation_test 1.8.1` pins `xml ^7.0.0`, so
+  the narrower constraint made the package and the sweep tool that every
+  consumer already depends on mutually unsatisfiable — the gate could not be
+  added to the repos that run it.
+
 ## [0.2.2] - 2026-12-07
 
 ### Added
