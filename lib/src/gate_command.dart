@@ -87,6 +87,17 @@ final class GateCommand {
       negatable: false,
       help: 'Every scoped file must appear in the report.',
     )
+    ..addFlag(
+      'allow-zero-mutants',
+      negatable: false,
+      help:
+          'A sweep that produced no mutants may pass when the evidence file '
+          'lists every scoped file (a shard of pure barrels).',
+    )
+    ..addOption(
+      'zero-mutant-evidence',
+      help: 'HTML completeness report backing --allow-zero-mutants.',
+    )
     ..addOption(
       'head-marker',
       help: 'File whose contents must equal the current HEAD sha.',
@@ -342,6 +353,27 @@ final class GateCommand {
     }
 
     if (evidence != null) {
+      if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
+        final uncovered = _zeroMutantUncovered(
+          options.option('zero-mutant-evidence'),
+          scopeFiles,
+        );
+        if (uncovered.isEmpty) {
+          log(
+            'mutation_gate: pass — the scope owns only zero-mutant files, with '
+            'completeness evidence for each',
+          );
+          return 0;
+        }
+        stderr.writeln(
+          'mutation_gate: FAIL — the report records 0 mutants and the evidence '
+          'does not account for:',
+        );
+        for (final file in uncovered) {
+          stderr.writeln('    ${_stripPrefix(file, prefix)}');
+        }
+        return 1;
+      }
       if (options.flag('require-cover')) {
         final missing = _uncoveredFiles(source, scopeFiles);
         if (missing.isNotEmpty) {
@@ -350,7 +382,7 @@ final class GateCommand {
             'source file:',
           );
           for (final file in missing) {
-            stderr.writeln('    $file');
+            stderr.writeln('    ${_stripPrefix(file, prefix)}');
           }
           return 1;
         }
@@ -422,6 +454,25 @@ final class GateCommand {
     } on ProcessException {
       return null;
     }
+  }
+
+  static String _stripPrefix(String path, String prefix) =>
+      prefix.isNotEmpty && path.startsWith(prefix)
+      ? path.substring(prefix.length)
+      : path;
+
+  /// Scoped files the HTML completeness evidence does not mention.
+  List<String> _zeroMutantUncovered(String? evidencePath, List<String> files) {
+    if (evidencePath == null || !File(evidencePath).existsSync()) {
+      return files;
+    }
+    final html = File(evidencePath).readAsStringSync();
+    return <String>[
+      for (final file in files)
+        if (!html.contains(file) &&
+            !html.contains(_stripPrefix(file, 'zorphy/')))
+          file,
+    ];
   }
 
   /// Scoped files the report never mentions.

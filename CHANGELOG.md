@@ -1,3 +1,17 @@
+## [0.2.4] - 2026-12-07
+
+### Added
+
+- `--allow-zero-mutants` + `--zero-mutant-evidence <html>` — a sweep that
+  produced no mutants may pass when the completeness report names every scoped
+  file (a shard of pure barrels). Without the evidence, zero mutants still
+  fails: an empty report is not a green.
+
+### Fixed
+
+- A missing scoped file is reported with the package-relative path the repo's
+  own tests and CI logs use, not the prefixed one.
+
 ## [0.2.3] - 2026-12-07
 
 ### Fixed
