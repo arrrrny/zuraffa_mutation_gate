@@ -320,8 +320,11 @@ final class GateCommand {
     if (reportPath != null) {
       final report = File(reportPath);
       if (!report.existsSync()) {
-        stderr.writeln('mutation_gate: no report at $reportPath');
-        return 2;
+        stderr.writeln(
+          'mutation_gate: FAIL — no mutation report at $reportPath '
+          '(the change reaches the mutation scope, so its evidence is owed).',
+        );
+        return 1;
       }
       source = report.readAsStringSync();
     } else {
@@ -373,7 +376,7 @@ final class GateCommand {
     if (evidence != null) {
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
         final evidencePath = options.option('zero-mutant-evidence');
-        final uncovered = _zeroMutantUncovered(evidencePath, scopeFiles);
+        final uncovered = _zeroMutantUncovered(evidencePath, shardFiles);
         if (uncovered.isEmpty) {
           log(
             'mutation_gate: pass — the scope owns only zero-mutant files, with '
@@ -393,7 +396,7 @@ final class GateCommand {
       if (options.flag('require-cover')) {
         final missing = _uncoveredFiles(
           source,
-          scopeFiles,
+          shardFiles,
           options.option('zero-mutant-evidence') ??
               _siblingHtmlReport(reportPath),
         );

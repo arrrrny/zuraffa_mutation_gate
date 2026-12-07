@@ -72,14 +72,34 @@ final class ShardPlan {
     return ShardPlan(shards);
   }
 
-  /// The manifest a single shard runs against: the same `<exclude>` proofs as
-  /// the repo, and only this shard's `<file>` entries.
+  /// The manifest a single shard runs against: the repo's own document with
+  /// only this shard's `<file>` entries.
+  ///
+  /// Filtering the verbatim source (rather than re-rendering the parsed model)
+  /// is what keeps the sweep runnable: `mutation_test` needs the manifest's
+  /// `<commands>` block, its version attribute and its comments, and a gate
+  /// that dropped them would hand CI a config that sweeps nothing.
   String emitConfig({required MutationScope scope, required int shardIndex}) {
     if (shardIndex < 0 || shardIndex >= count) {
       throw ArgumentError.value(
         shardIndex,
         'shardIndex',
         'must be within 0..${count - 1}',
+      );
+    }
+    final keep = shards[shardIndex].toSet();
+    final raw = scope.rawSource;
+    if (raw != null) {
+      final filtered = raw.replaceAllMapped(
+        RegExp(r'[ \t]*<file>([^<]*)</file>[ \t]*\n?'),
+        (Match match) =>
+            keep.contains((match.group(1) ?? '').trim()) ? match.group(0)! : '',
+      );
+      // A manifest that predates the schema attribute still sweeps, but the
+      // emitted copy declares what it is: the same document, pinned to 1.2.
+      return filtered.replaceFirstMapped(
+        RegExp(r'<mutations(?![^>]*\bversion=)'),
+        (Match _) => '<mutations version="1.2"',
       );
     }
     final buffer = StringBuffer()

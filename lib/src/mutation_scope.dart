@@ -22,10 +22,19 @@ final class MutationScope {
   /// whole-file exclusion.
   final List<ScopeExclusion> exclusions;
 
+  /// The verbatim manifest text, when the scope was parsed from a file.
+  ///
+  /// A shard manifest is not a re-rendering of the scope: it is the SAME
+  /// document carrying only this shard's `<file>` entries, so everything else
+  /// `mutation_test` reads — `<commands>`, the version attribute, comments —
+  /// has to ride along untouched. Synthesizing them loses the sweep command.
+  final String? rawSource;
+
   const MutationScope({
     required this.explicitFiles,
     required this.includePatterns,
     required this.exclusions,
+    this.rawSource,
   });
 
   /// Parses a `mutation-scope.xml` document.
@@ -60,6 +69,7 @@ final class MutationScope {
       explicitFiles: files,
       includePatterns: includes,
       exclusions: exclusions,
+      rawSource: source,
     );
   }
 
