@@ -1,3 +1,20 @@
+## [0.2.1] - 2026-12-07
+
+### Added
+
+- `--root <dir>` — every path (scope manifest, report, output, `git diff`) is
+  resolved against this root, and the process `chdir`s to it. A repo whose gate
+  lives at the repository root can now run this package from the package
+  directory that supplies it, which is what the shim in `zorphy` does.
+- `MutationScope.resolveOnDisk()` — an explicit `<file>` list is resolved against
+  the filesystem, not against a `lib/` scan. A repo-root manifest names
+  `zorphy/lib/...`, which a `lib/` scan from the package directory never sees.
+
+### Changed
+
+- Messages are prefixed `mutation_gate:` rather than `zmutation_gate:`: the
+  repos' CI logs and their gate tests speak that name.
+
 ## [0.2.0] - 2026-12-07
 
 Adds the evidence and diff-scoping modes the three repos' gates actually run, so

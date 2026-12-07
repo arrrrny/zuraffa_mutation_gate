@@ -51,6 +51,12 @@ final class GateCommand {
 
   ArgParser buildParser() => ArgParser()
     ..addOption(
+      'root',
+      help:
+          'Repository root every path is resolved against. Lets a package run '
+          'this gate against another checkout (its own pubspec supplies it).',
+    )
+    ..addOption(
       'config',
       defaultsTo: 'mutation-scope.xml',
       help: 'The scope manifest to sweep or partition.',
@@ -111,7 +117,7 @@ final class GateCommand {
     try {
       options = buildParser().parse(arguments);
     } on FormatException catch (error) {
-      stderr.writeln('zmutation_gate: ${error.message}');
+      stderr.writeln('mutation_gate: ${error.message}');
       stderr.writeln(buildParser().usage);
       return 2;
     }
@@ -120,10 +126,20 @@ final class GateCommand {
       return 0;
     }
 
+    final root = options.option('root');
+    if (root != null) {
+      final dir = Directory(root);
+      if (!dir.existsSync()) {
+        stderr.writeln('mutation_gate: no such root: $root');
+        return 2;
+      }
+      Directory.current = dir.absolute.path;
+    }
+
     final configPath = options.option('config')!;
     final scopeFile = File(configPath);
     if (!scopeFile.existsSync()) {
-      stderr.writeln('zmutation_gate: no scope manifest at $configPath');
+      stderr.writeln('mutation_gate: no scope manifest at $configPath');
       return 2;
     }
 
@@ -131,14 +147,16 @@ final class GateCommand {
     try {
       scope = MutationScope.parse(scopeFile.readAsStringSync());
     } on FormatException catch (error) {
-      stderr.writeln('zmutation_gate: $error');
+      stderr.writeln('mutation_gate: $error');
       return 2;
     }
 
-    final scopeFiles = scope.resolve(_candidateFiles());
+    final scopeFiles = scope.explicitFiles.isNotEmpty
+        ? (scope.resolveOnDisk())
+        : scope.resolve(_candidateFiles());
     if (scopeFiles.isEmpty) {
       stderr.writeln(
-        'zmutation_gate: $configPath resolves to zero files — refusing to '
+        'mutation_gate: $configPath resolves to zero files — refusing to '
         'report green over an empty scope',
       );
       return 2;
@@ -163,7 +181,7 @@ final class GateCommand {
       );
       if (emitPlan.shards[index].isEmpty) {
         stderr.writeln(
-          'zmutation_gate: FAIL — shard $index/$count owns zero scope files',
+          'mutation_gate: FAIL — shard $index/$count owns zero scope files',
         );
         return 1;
       }
@@ -172,7 +190,7 @@ final class GateCommand {
       if (outPath != null) {
         File(outPath).writeAsStringSync(manifest);
         log(
-          'zmutation_gate: shard $index/$count config written to $outPath '
+          'mutation_gate: shard $index/$count config written to $outPath '
           '(${emitPlan.shards[index].length} files)',
         );
       } else {
@@ -192,7 +210,7 @@ final class GateCommand {
       final changed = await _changedFiles(base, head);
       if (changed == null) {
         stderr.writeln(
-          'zmutation_gate: FAIL — git diff $base..$head failed (invalid base '
+          'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
           'ref?)',
         );
         return 2;
@@ -205,7 +223,7 @@ final class GateCommand {
             ..sort();
       if (touched.isEmpty) {
         log(
-          'zmutation_gate: pass — $base..$head touches no file in the mutation '
+          'mutation_gate: pass — $base..$head touches no file in the mutation '
           'scope (${gatedPaths.join(', ')})',
         );
         return 0;
@@ -220,7 +238,7 @@ final class GateCommand {
       if (shardFiles.isEmpty) {
         // A slice can legitimately own nothing when the scope is smaller than
         // the shard count: it passes with zero evidence, loudly.
-        log('zmutation_gate: shard $shardSpec owns no files — 0/0 evidence');
+        log('mutation_gate: shard $shardSpec owns no files — 0/0 evidence');
         return 0;
       }
       final shardDir = Directory(options.option('out')!)
@@ -233,7 +251,7 @@ final class GateCommand {
     final reportPath = options.option('report');
     if (reportPath == null && options.flag('require-report')) {
       stderr.writeln(
-        'zmutation_gate: FAIL — the scope changed but no mutation report was '
+        'mutation_gate: FAIL — the scope changed but no mutation report was '
         'supplied (--require-report)',
       );
       return 1;
@@ -243,7 +261,7 @@ final class GateCommand {
     if (reportPath != null) {
       final report = File(reportPath);
       if (!report.existsSync()) {
-        stderr.writeln('zmutation_gate: no report at $reportPath');
+        stderr.writeln('mutation_gate: no report at $reportPath');
         return 2;
       }
       source = report.readAsStringSync();
@@ -253,7 +271,7 @@ final class GateCommand {
       final report = File('$outDir/mutation-test.xunit.xml');
       if (!report.existsSync()) {
         stderr.writeln(
-          'zmutation_gate: the sweep exited $exitCode and wrote no report at '
+          'mutation_gate: the sweep exited $exitCode and wrote no report at '
           '${report.path}',
         );
         return 2;
@@ -294,7 +312,7 @@ final class GateCommand {
     final grade = _tryRows(source);
     if (grade == null) {
       stderr.writeln(
-        'zmutation_gate: $reportPath is not a mutation_test report (no suite '
+        'mutation_gate: $reportPath is not a mutation_test report (no suite '
         'totals and no mutant testcases)',
       );
       return 2;

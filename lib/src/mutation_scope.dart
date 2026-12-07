@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:xml/xml.dart';
 
 /// The sweep config a repo keeps in `mutation-scope.xml` (`mutation_test`'s
@@ -80,6 +82,19 @@ final class MutationScope {
                 file,
           ];
     resolved.sort();
+    return resolved;
+  }
+
+  /// The explicit `<file>` entries that exist on disk, sorted.
+  ///
+  /// Resolved against the filesystem rather than against a `lib/` scan, because
+  /// a repo-root manifest names paths from the repo root (`zorphy/lib/...`)
+  /// while the package that runs the gate may sit in a subdirectory.
+  List<String> resolveOnDisk() {
+    final resolved = <String>[
+      for (final file in explicitFiles.map(normalizePath))
+        if (!isExcluded(file) && File(file).existsSync()) file,
+    ]..sort();
     return resolved;
   }
 
