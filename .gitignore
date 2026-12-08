@@ -2,3 +2,4 @@
 pubspec_overrides.yaml
 coverage/
 mutation-ratchet-survivors.md
+mutation-out/

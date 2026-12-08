@@ -134,11 +134,21 @@ sed 's/^/    /' "$WORK/batch.txt"
 # manifest's own <commands>, so a batch is graded by the command the scope declares
 # rather than one this script invents.
 python3 - "$MANIFEST" "$WORK/batch.txt" "$WORK/batch.xml" <<'PY'
-import re, sys
+import os, re, sys
 manifest, batchfile, out = sys.argv[1], sys.argv[2], sys.argv[3]
 src = open(manifest).read()
 commands = re.search(r'<commands>.*?</commands>', src, re.S).group(0)
 entries = [line.strip().split('\t', 1)[1] for line in open(batchfile) if line.strip()]
+# `working-directory` is resolved against this manifest's own directory, and this
+# manifest lives in $WORK — so `.` pointed at a temp dir with no pubspec.yaml,
+# mutation_test aborted before grading ("Running the test commands failed with
+# unmodified code!"), wrote no report, and the parser read that as zero survivors.
+pkg_abs = os.getcwd()
+if re.search(r'working-directory="', commands):
+    commands = re.sub(r'working-directory="[^"]*"',
+                      'working-directory="%s"' % pkg_abs, commands)
+else:
+    commands = commands.replace('<command ', '<command working-directory="%s" ' % pkg_abs)
 with open(out, 'w') as handle:
     handle.write('<?xml version="1.0" encoding="UTF-8"?>\n<mutations version="1.2">\n  <files>\n')
     handle.write(''.join(f'    <file>{e}</file>\n' for e in entries))
@@ -167,17 +177,35 @@ done < "$WORK/batch.txt"
 
 git checkout -- lib 2>/dev/null || true
 rm -rf mutation-out
+# Re-measure BEFORE the sweep. The sweep's command is the suite that grades every
+# mutant, and that suite asserts the weights table describes the scope exactly — so
+# a promoted file with no row makes the suite fail on unmutated source, and
+# mutation_test aborts with "Running the test commands failed with unmodified
+# code!" before it grades a single mutant. The table has to describe the new scope
+# before anything runs against it.
+cp "$WEIGHTS" "$WORK/weights.bak"
+dart run bin/zmutation_gate.dart --config "$MANIFEST" \
+    --measure-weights "$WEIGHTS" --out "$WORK/reweigh" >/dev/null 2>&1 || {
+    cp "$WORK/registry.bak" "$REGISTRY"
+    cp "$WORK/manifest.bak" "$MANIFEST"
+    echo "mutation_ratchet: could not re-measure the weights — batch reverted" >&2
+    exit 1
+}
+
 # A sweep writes mutants into the real sources. It must leave none behind, which
 # is why the tree is restored before the verdict is read and again after it.
-dart run mutation_test "$WORK/batch.xml" -f all -o mutation-out >/dev/null 2>&1 || true
+# Keep the sweep's own output: "no report" is only diagnosable with the reason
+# mutation_test gave for writing none.
+sweep_status=0
+dart run mutation_test "$WORK/batch.xml" -f all -o mutation-out \
+    > "$WORK/sweep.log" 2>&1 || sweep_status=$?
 git checkout -- lib 2>/dev/null || true
 
 : > "$REPORT"
-python3 - mutation-out "$REPORT" <<'PY'
+python3 - mutation-out "$REPORT" "$sweep_status" <<'PY'
 import glob, html, os, re, sys
-outdir, report = sys.argv[1], sys.argv[2]
-candidates = glob.glob(os.path.join(outdir, 'mutation-test.xunit.xml')) or \
-    glob.glob(os.path.join(outdir, '*.xml'))
+outdir, report, status = sys.argv[1], sys.argv[2], sys.argv[3]
+candidates = sorted(glob.glob(os.path.join(outdir, '**', '*.xml'), recursive=True))
 rows = []
 for candidate in candidates:
     source = open(candidate).read()
@@ -187,6 +215,13 @@ for candidate in candidates:
         detail = re.search(r'<failure[^>]*>(.*?)</failure>', m.group(2), re.S)
         if detail:
             rows.append(html.unescape(detail.group(1)).strip())
+if not candidates:
+    rows.append(
+        'MISSING REPORT\n'
+        'File: %s\n'
+        'Line: 0\n'
+        'Mutation: the sweep wrote no report, so no mutant was graded\n'
+        'Sweep exit: %s\n' % (outdir, status))
 if rows:
     with open(report, 'a') as handle:
         for row in rows:
@@ -196,22 +231,15 @@ PY
 if [ -s "$REPORT" ]; then
     cp "$WORK/registry.bak" "$REGISTRY"
     cp "$WORK/manifest.bak" "$MANIFEST"
+    cp "$WORK/weights.bak" "$WEIGHTS"
     echo "mutation_ratchet: survivors — the batch cannot land yet:" >&2
+    if [ -f "$WORK/sweep.log" ] && ! grep -q '<testcase' "$REPORT"; then
+        echo "mutation_ratchet: the sweep said:" >&2
+        tail -5 "$WORK/sweep.log" | sed 's/^/    /' >&2 || true
+    fi
     grep -E "^File:|^Line:|^Mutation:" "$REPORT" | sed 's/^/    /' >&2 || true
     exit 1
 fi
-
-# --- 4. VERDICT -----------------------------------------------------------------
-# The table must describe the new scope, or the promoted file partitions with mass
-# 0 and the weights inventory test fails: a promotion is not finished until the
-# partition knows about it.
-dart run bin/zmutation_gate.dart --config "$MANIFEST" \
-    --measure-weights "$WEIGHTS" --out "$WORK/reweigh" >/dev/null 2>&1 || {
-    cp "$WORK/registry.bak" "$REGISTRY"
-    cp "$WORK/manifest.bak" "$MANIFEST"
-    echo "mutation_ratchet: could not re-measure the weights — batch reverted" >&2
-    exit 1
-}
 
 python3 - "$REGISTRY" "$INVENTORY" <<'PY'
 import re, sys
