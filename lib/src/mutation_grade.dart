@@ -53,8 +53,18 @@ final class MutationGrade {
   /// Parses a `mutation_test` xunit report.
   ///
   /// Tolerant on purpose: the report carries `testcase` elements whose
-  /// `classname` is the swept file and whose `name` is the mutant. A `failure`
-  /// child means survived, a `skipped` child means excluded by a proof.
+  /// `classname` is the swept file and whose `name` is the mutant. The child
+  /// element is the verdict, and `mutation_test` writes exactly three:
+  ///
+  ///   * `<failure type="undetected">` — the tests passed anyway: survived.
+  ///   * `<error type="timeout">` — the test command hung: **not** killed. A
+  ///     hung command proves nothing about the mutant, and grading it as a kill
+  ///     would make every future per-mutant timeout a silent pass.
+  ///   * `<error type="not covered by tests">` — no test executes the line: not
+  ///     killed either. This is the quieter half of the same bug: a file whose
+  ///     tests are absent from the graded command used to grade 100% killed.
+  ///
+  /// A bare `testcase` is a kill; a `skipped` child means excluded by a proof.
   factory MutationGrade.parse(String xunitXml) {
     final XmlDocument document;
     try {
@@ -71,7 +81,11 @@ final class MutationGrade {
       final className = testcase.getAttribute('classname') ?? '';
       final name = testcase.getAttribute('name') ?? '';
       final failure = testcase.findElements('failure').firstOrNull;
+      final error = testcase.findElements('error').firstOrNull;
       final skipped = testcase.findElements('skipped').isNotEmpty;
+      // A timeout or an uncovered line carries an `error`, not a `failure`, and
+      // both mean "this mutant was not shown to be killed".
+      final verdict = failure ?? error;
       final lineMatch = RegExp(r':(\d+)(?::\d+)?$').firstMatch(className);
       final file = lineMatch == null
           ? className
@@ -84,9 +98,15 @@ final class MutationGrade {
           file: file,
           mutator: name,
           line: lineMatch == null ? null : int.parse(lineMatch.group(1)!),
-          killed: failure == null && !skipped,
+          killed: verdict == null && !skipped,
           excluded: skipped,
-          detail: failure?.innerText.trim() ?? '',
+          detail: verdict == null
+              ? ''
+              : [
+                  if (verdict.getAttribute('message') case final String message)
+                    message,
+                  verdict.innerText,
+                ].join(' — ').trim(),
         ),
       );
     }

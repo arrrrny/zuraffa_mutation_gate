@@ -30,6 +30,6 @@
     <file>lib/src/mutation_survey.dart</file>
   </files>
   <commands>
-    <command group="test" expected-return="0" working-directory=".">dart test</command>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>
   </commands>
 </mutations>
