@@ -107,6 +107,11 @@ jobs:
             echo
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > /tmp/issue.md
+          # `--label mutation` fails the whole step when the label is missing, and
+          # the survivor report — the one artifact the next pass needs — is then
+          # never filed: the run is red and names nothing. Create it first.
+          gh label create mutation --repo "$GITHUB_REPOSITORY" \
+            --color B60205 --description "A mutant no test kills" --force >/dev/null 2>&1 || true
           existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
             --search "$ISSUE_TITLE in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
