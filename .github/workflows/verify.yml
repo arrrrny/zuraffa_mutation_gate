@@ -95,10 +95,15 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ env.shard_count }}
         run: |
           set -euo pipefail
+          # `--emit-out`, not a second positional: the option value is the shard
+          # spec alone, and the path is its own flag (`--emit-shard-config
+          # "0/2 /tmp/x.xml"` also works, one quoted argument, but that reads as
+          # an accident waiting to happen in a matrix).
           if dart run bin/zmutation_gate.dart \
               --config "${{ env.scope }}" \
               --weights mutation-weights.txt \
-              --emit-shard-config "$SHARD" shard-${{ matrix.shard }}.xml; then
+              --emit-shard-config "$SHARD" \
+              --emit-out "shard-${{ matrix.shard }}.xml"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             # A slice that owns no file is nothing to sweep, not a red shard.
@@ -151,7 +156,8 @@ jobs:
           for i in $(seq 0 $((${{ env.shard_count }} - 1))); do
             if dart run bin/zmutation_gate.dart --config "${{ env.scope }}" \
                 --weights mutation-weights.txt \
-                --emit-shard-config "$i/${{ env.shard_count }}" "shard-$i.xml" >/dev/null 2>&1; then
+                --emit-shard-config "$i/${{ env.shard_count }}" \
+                --emit-out "shard-$i.xml" >/dev/null 2>&1; then
               grep -o '<file>[^<]*</file>' "shard-$i.xml" \
                 | sed 's:^<file>\(.*\)</file>$:\1:' >> shard-files.txt
               count=$((count + 1))
