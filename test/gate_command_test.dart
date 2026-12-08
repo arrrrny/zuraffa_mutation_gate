@@ -594,4 +594,155 @@ Mutation: if (a || b) return 1;
       expect(lines.join('\n'), contains('no mutants in lib/src/b.dart'));
     });
   });
+
+  group('--emit-changed-config', () {
+    void git(List<String> args) => Process.runSync('git', <String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      ...args,
+    ], workingDirectory: project.path);
+
+    void commitAll(String message) {
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', message]);
+    }
+
+    setUp(() {
+      git(<String>['init', '-q']);
+      commitAll('base');
+    });
+
+    test('writes only the scoped files the diff touches', () async {
+      File('${project.path}/lib/src/b.dart').writeAsStringSync('// changed\n');
+      commitAll('touch b');
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed-scope.xml')
+          .readAsStringSync();
+      expect(emitted, contains('<file>lib/src/b.dart</file>'));
+      expect(emitted, isNot(contains('<file>lib/a.dart</file>')));
+      expect(
+        lines.join('\n'),
+        contains('1/2 scoped file(s) touched by HEAD~1..HEAD'),
+      );
+    });
+
+    test(
+      'keeps the scope command and exclusions in the emitted slice',
+      () async {
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+  </files>
+  <exclude><regex pattern="generated"/></exclude>
+  <commands>
+    <command group="test">dart test test/a_test.dart</command>
+  </commands>
+</mutations>
+''');
+        File('${project.path}/lib/a.dart').writeAsStringSync('// changed\n');
+        commitAll('touch a');
+
+        final code = await GateCommand(log: (String _) {}).run(<String>[
+          '--base',
+          'HEAD~1',
+          '--emit-changed-config',
+          'slice.xml',
+        ]);
+
+        expect(code, 0);
+        final emitted = File('${project.path}/slice.xml').readAsStringSync();
+        // A slice is the same sweep narrowed, never a second config with
+        // different rules: the command and the exclusions must survive.
+        expect(
+          emitted,
+          contains(
+            '<command group="test">dart test test/a_test.dart</command>',
+          ),
+        );
+        expect(emitted, contains('pattern="generated"'));
+        expect(emitted, contains('<file>lib/a.dart</file>'));
+        expect(emitted, isNot(contains('<file>lib/src/b.dart</file>')));
+      },
+    );
+
+    test(
+      'matches a sibling-package entry the way the diff spells it',
+      () async {
+        // The manifest is written in its package's spelling; the diff never is.
+        Directory('${project.path}/pkg').createSync(recursive: true);
+        Directory('${project.path}/other/lib').createSync(recursive: true);
+        File('${project.path}/other/lib/x.dart').writeAsStringSync('// base\n');
+        File('${project.path}/pkg/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/own.dart</file>
+    <file>../other/lib/x.dart</file>
+  </files>
+  <commands><command group="test">true</command></commands>
+</mutations>
+''');
+        File('${project.path}/pkg/lib/own.dart').parent
+            .createSync(recursive: true);
+        File('${project.path}/pkg/lib/own.dart').writeAsStringSync('// base\n');
+        commitAll('scaffold');
+
+        File('${project.path}/other/lib/x.dart')
+            .writeAsStringSync('// changed\n');
+        commitAll('touch the sibling');
+
+        final lines = <String>[];
+        final code = await GateCommand(log: lines.add).run(<String>[
+          '--config',
+          'pkg/mutation-scope.xml',
+          '--base',
+          'HEAD~1',
+          '--emit-changed-config',
+          'pkg/slice.xml',
+        ]);
+
+        expect(code, 0);
+        final emitted = File('${project.path}/pkg/slice.xml')
+            .readAsStringSync();
+        expect(emitted, contains('<file>../other/lib/x.dart</file>'));
+        expect(emitted, isNot(contains('<file>lib/own.dart</file>')));
+      },
+    );
+
+    test('says so and writes nothing when the diff misses the scope', () async {
+      File('${project.path}/NOTES.md').writeAsStringSync('docs\n');
+      commitAll('docs only');
+
+      final lines = <String>[];
+      final code = await GateCommand(
+        log: lines.add,
+      ).run(<String>['--base', 'HEAD~1', '--emit-changed-config', 'never.xml']);
+
+      expect(code, 0);
+      expect(
+        lines.join('\n'),
+        contains('touches no scoped file — nothing to sweep'),
+      );
+      expect(File('${project.path}/never.xml').existsSync(), isFalse);
+    });
+
+    test('is a usage error without a base ref', () async {
+      final code = await GateCommand(log: (String _) {})
+          .run(<String>['--emit-changed-config', 'x.xml']);
+
+      expect(code, 2);
+    });
+  });
 }

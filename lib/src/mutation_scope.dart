@@ -78,6 +78,39 @@ final class MutationScope {
   ///
   /// Throws [FormatException] on a manifest that is not XML, so a malformed
   /// config fails the gate loudly instead of sweeping nothing.
+  /// This manifest with only [keep] under `<files>`, everything else dropped.
+  ///
+  /// The commands, exclusions and comments are carried through verbatim: the
+  /// subset is the same sweep narrowed to a slice, never a second config with
+  /// different rules. When the parsed source is unavailable the files are
+  /// emitted fresh, in the caller's order.
+  String emitSubset(Iterable<String> keep) {
+    final wanted = keep.toSet();
+    final raw = rawSource;
+    if (raw == null) {
+      final buffer = StringBuffer()
+        ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+        ..writeln('<mutations version="1.2">')
+        ..writeln('  <files>');
+      for (final file in wanted) {
+        buffer.writeln('    <file>$file</file>');
+      }
+      buffer
+        ..writeln('  </files>')
+        ..writeln('</mutations>');
+      return buffer.toString();
+    }
+    final filtered = raw.replaceAllMapped(
+      RegExp(r'[ \t]*<file>([^<]*)</file>[ \t]*\n?'),
+      (Match match) =>
+          wanted.contains((match.group(1) ?? '').trim()) ? match.group(0)! : '',
+    );
+    return filtered.replaceFirstMapped(
+      RegExp(r'<mutations(?![^>]*\bversion=)'),
+      (Match _) => '<mutations version="1.2"',
+    );
+  }
+
   factory MutationScope.parse(String source) {
     final XmlDocument document;
     try {

@@ -15,6 +15,16 @@
   a mutant a mirror test kills is killed by the full scope command too, so a
   clean survey proves the file is clean under the real command.
 
+- **`--emit-changed-config`: a push sweeps the diff, not the scope.**
+  `--base`/`--head` plus a path writes the same manifest with only the scoped
+  files the diff touches, commands and exclusions intact. `zorphy`'s post-merge
+  sweep ran the whole 60-file scope serially and was cancelled by GitHub's
+  six-hour per-job cap at exactly 6h00m14s; a diff-scoped sweep finishes in
+  minutes and grades the same commit. The manifest is written in its package's
+  spelling while a diff is repo-relative, so each entry is re-rooted through the
+  config's own directory before the intersection — otherwise the slice is empty
+  and a push silently sweeps nothing.
+
 ## [0.6.0] - 2026-12-07
 
 ### Changed (breaking)

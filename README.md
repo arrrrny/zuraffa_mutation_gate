@@ -37,6 +37,16 @@ dart run zuraffa_mutation_gate:zmutation_gate --survey --file lib/src/plugins/di
   --command "dart test test/plugins/di/di_plugin_test.dart"
 ```
 
+# Sweep only what a push touched, instead of the whole scope
+dart run zuraffa_mutation_gate:zmutation_gate --base "$BEFORE" --head "$AFTER" \
+  --emit-changed-config changed-scope.xml
+dart run mutation_test -f all -o mutation-out changed-scope.xml
+
+`--emit-changed-config` writes the same manifest with only the scoped files the
+diff touches, commands and exclusions carried through. A post-merge sweep costs
+the diff then, not the scope — which is the difference between minutes and
+running into GitHub's six-hour per-job cap on a wide scope.
+
 `--survey` answers the follow-up question a red shard leaves behind: *which*
 mutants survived, and *what* did each one change. It sweeps `--file` (or the
 whole scope), prints `file:line  mutator` with the `was:`/`now:` texts from the

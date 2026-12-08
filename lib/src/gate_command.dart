@@ -163,6 +163,12 @@ final class GateCommand {
           'writes. The package owns the sweep, so a repo does not need its own '
           'runner.',
     )
+    ..addOption(
+      'emit-changed-config',
+      help:
+          'Write a manifest of the scoped files the `--base`/`--head` diff '
+          'touches, and exit. A push sweep then costs the diff, not the scope.',
+    )
     ..addFlag(
       'survey',
       negatable: false,
@@ -259,6 +265,43 @@ final class GateCommand {
       for (final file in scopeFiles) {
         log(file);
       }
+      return 0;
+    }
+
+    final changedOut = options.option('emit-changed-config');
+    if (changedOut != null) {
+      final base = options.option('base');
+      if (base == null) {
+        return _usage('--emit-changed-config needs --base (and --head)');
+      }
+      final head = options.option('head')!;
+      final changed = await _changedFiles(base, head);
+      if (changed == null) {
+        stderr.writeln(
+          'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
+          'ref?), so the slice is unknown',
+        );
+        return 2;
+      }
+      final changedSet = changed.map(MutationScope.normalizePath).toSet();
+      final names = _diffNames(configPath, scopeFiles);
+      final touched = <String>[
+        for (final entry in names.entries)
+          if (changedSet.contains(entry.key)) entry.value,
+      ]..sort();
+      if (touched.isEmpty) {
+        log(
+          'mutation_gate: $base..$head touches no scoped file — nothing to '
+          'sweep',
+        );
+        return 0;
+      }
+      final out = File(changedOut)..parent.createSync(recursive: true);
+      out.writeAsStringSync(scope.emitSubset(touched));
+      log(
+        'mutation_gate: ${touched.length}/${scopeFiles.length} scoped file(s) '
+        'touched by $base..$head -> $changedOut',
+      );
       return 0;
     }
 
@@ -665,6 +708,43 @@ final class GateCommand {
   /// no-op command makes every mutant survive, so the report's rows are the
   /// census. Same scope, same rules, same exclusions — only the command differs,
   /// so the count matches what a real sweep would execute.
+  /// Each scoped file under the name the DIFF uses.
+  ///
+  /// The manifest is written in its package's spelling (`lib/src/a.dart`, or
+  /// `../zorphy_annotation/lib/src/a.dart` from a sibling package), while a diff
+  /// is repo-relative. Re-rooting each entry through the config's own directory
+  /// is what makes the two comparable; without it the intersection is empty and
+  /// a push silently sweeps nothing.
+  Map<String, String> _diffNames(String configPath, List<String> scopeFiles) {
+    final directory = _dirOf(MutationScope.normalizePath(configPath));
+    return <String, String>{
+      for (final file in scopeFiles) _resolveUnder(directory, file): file,
+    };
+  }
+
+  static String _dirOf(String path) {
+    final cut = path.lastIndexOf('/');
+    return cut < 0 ? '' : path.substring(0, cut);
+  }
+
+  /// `..`-folding join of [directory] and [file], posix-only.
+  ///
+  /// Written out rather than taken from `package:path`: this is the one place
+  /// the gate needs it, and the package has exactly two dependencies by
+  /// design.
+  static String _resolveUnder(String directory, String file) {
+    final parts = <String>[];
+    for (final segment in '$directory/$file'.split('/')) {
+      if (segment.isEmpty || segment == '.') continue;
+      if (segment == '..') {
+        if (parts.isNotEmpty) parts.removeLast();
+        continue;
+      }
+      parts.add(segment);
+    }
+    return parts.join('/');
+  }
+
   /// Sweeps [requested] (or the whole scope) and prints every survivor.
   ///
   /// Returns 0 when nothing survived, 1 when something did, 2 when the question
