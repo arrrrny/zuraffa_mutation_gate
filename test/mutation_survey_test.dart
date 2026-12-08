@@ -6,7 +6,7 @@ void main() {
     test('emits the files sorted and deduplicated, one command line', () {
       final survey = MutationSurvey(
         files: <String>['lib/b.dart', 'lib/a.dart', 'lib/b.dart'],
-        command: 'dart test test/a_test.dart',
+        commands: <String>['dart test test/a_test.dart'],
       );
 
       expect(survey.files, <String>['lib/a.dart', 'lib/b.dart']);
@@ -23,11 +23,38 @@ void main() {
 ''');
     });
 
+    test('emits every laddered command, in the order given', () {
+      // A scope may ladder a cheap leg ahead of the expensive suites and
+      // mutation_test grades a mutant against each leg in turn. A survey that
+      // emitted only the first leg would grade against the cheap suite alone
+      // and report the rest as survivors — a false finding about the tests.
+      final survey = MutationSurvey(
+        files: <String>['lib/a.dart'],
+        commands: <String>[
+          'bash ../scripts/mutation_test_command.sh',
+          'dart test -j 2 test/parser/bare_identifier_test.dart',
+        ],
+      );
+
+      expect(survey.commands, hasLength(2));
+      expect(survey.manifest, '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test">bash ../scripts/mutation_test_command.sh</command>
+    <command group="test">dart test -j 2 test/parser/bare_identifier_test.dart</command>
+  </commands>
+</mutations>
+''');
+    });
+
     test('is byte-identical for the same input in any order', () {
       // The manifest is written to disk and diffed; map/set iteration order must
       // never reach it.
       String manifestOf(List<String> files) =>
-          MutationSurvey(files: files, command: 'x').manifest;
+          MutationSurvey(files: files, commands: <String>['x']).manifest;
 
       expect(
         manifestOf(<String>['lib/c.dart', 'lib/a.dart', 'lib/b.dart']),
@@ -104,7 +131,7 @@ void main() {
 
       final lines = MutationSurvey(
         files: const <String>['lib/a.dart', 'lib/b.dart'],
-        command: 'x',
+        commands: const <String>['x'],
       ).render(grade);
 
       expect(lines, hasLength(2));

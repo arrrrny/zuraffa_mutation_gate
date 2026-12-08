@@ -182,11 +182,12 @@ final class GateCommand {
           'A source to survey. Repeatable. Defaults to every file the scope '
           'manifest lists.',
     )
-    ..addOption(
+    ..addMultiOption(
       'command',
       help:
-          'Test command the survey runs for each mutant. Defaults to the '
-          'scope manifest\'s own `<command>`.',
+          'Test command the survey runs for each mutant. Repeatable, and run in '
+          'the order given. Defaults to every `<command>` the scope manifest '
+          'declares, in the same order.',
     )
     ..addFlag(
       'strict',
@@ -308,7 +309,7 @@ final class GateCommand {
     if (options.flag('survey')) {
       return _survey(
         options.multiOption('file'),
-        options.option('command'),
+        options.multiOption('command'),
         options.option('out')!,
         configPath,
         scopeFiles,
@@ -753,7 +754,7 @@ final class GateCommand {
   /// "misconfigured" apart.
   Future<int> _survey(
     List<String> requested,
-    String? command,
+    List<String> requestedCommands,
     String sweepDir,
     String configPath,
     List<String> scopeFiles,
@@ -765,14 +766,16 @@ final class GateCommand {
         'files',
       );
     }
-    final resolved = command ?? _scopeCommand(configPath);
-    if (resolved == null) {
+    final resolved = requestedCommands.isNotEmpty
+        ? requestedCommands
+        : _scopeCommands(configPath);
+    if (resolved.isEmpty) {
       return _usage(
         '--survey needs a test command: pass --command, or a --config whose '
         '<commands> block names one',
       );
     }
-    final survey = MutationSurvey(files: files, command: resolved);
+    final survey = MutationSurvey(files: files, commands: resolved);
     final config = File('$sweepDir/survey-scope.xml');
     config.parent.createSync(recursive: true);
     config.writeAsStringSync(survey.manifest);
@@ -833,15 +836,23 @@ final class GateCommand {
 
   /// The first `<command>` text a scope manifest declares, or null when it
   /// declares none.
-  static String? _scopeCommand(String configPath) {
+  /// Every `<command>` the scope manifest declares, in document order.
+  ///
+  /// Read as a list, not as "the" command: a manifest may ladder a cheap suite
+  /// ahead of the expensive ones, and `mutation_test` grades a mutant against
+  /// each leg in turn until one fails. Taking only the first match grades the
+  /// ladder's cheapest leg and calls every mutant it misses a survivor — a
+  /// false finding about the tests, which rule 14 says is never the answer.
+  static List<String> _scopeCommands(String configPath) {
     final file = File(configPath);
-    if (!file.existsSync()) return null;
-    final match = RegExp(r'<command\b[^>]*>([\s\S]*?)</command>')
-        .firstMatch(file.readAsStringSync());
-    final text = match?.group(1)?.trim() ?? '';
-    return text.isEmpty
-        ? null
-        : text.split(RegExp(r'\s*\n\s*')).join(' ').trim();
+    if (!file.existsSync()) return const <String>[];
+    return <String>[
+      for (final match in RegExp(
+        r'<command\b[^>]*>([\s\S]*?)</command>',
+      ).allMatches(file.readAsStringSync()))
+        if (match.group(1)!.trim().isNotEmpty)
+          match.group(1)!.trim().split(RegExp(r'\s*\n\s*')).join(' ').trim(),
+    ];
   }
 
   Future<int> _measureWeights(

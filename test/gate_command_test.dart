@@ -516,6 +516,62 @@ Mutation: if (a || b) return 1;
       expect(lines.join('\n'), contains('every surveyed mutant was killed'));
     });
 
+    test('carries every scope command into the survey, so a ladder is not cut '
+        'to its first leg', () async {
+      // `mutation_test` grades a mutant against each `<command>` in turn. A
+      // survey that kept only the first leg would grade against the cheap suite
+      // alone and report the survivors of a suite that never ran.
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <commands>
+    <command group="test">bash ../scripts/mutation_test_command.sh</command>
+    <command group="test">dart test test/parser/a_test.dart</command>
+  </commands>
+</mutations>
+''');
+      String? swept;
+      final command = GateCommand(
+        log: (String _) {},
+        sweepRunner: (String config, String out, String package) async {
+          swept = File(config).readAsStringSync();
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync('''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:2" name="builtin.op.eq"/>
+</testsuite></testsuites>
+''');
+          return 0;
+        },
+      );
+
+      final code = await command.run(<String>[
+        '--survey',
+        '--out',
+        '${project.path}/survey-out-ladder',
+      ]);
+
+      expect(code, 0);
+      expect(
+        swept,
+        contains(
+          '<command group="test">bash ../scripts/mutation_test_command.sh'
+          '</command>',
+        ),
+      );
+      expect(
+        swept,
+        contains(
+          '<command group="test">dart test test/parser/a_test.dart</command>',
+        ),
+      );
+      // Document order, not sorted: the ladder's cheap leg must stay first.
+      expect(
+        swept!.indexOf('mutation_test_command.sh'),
+        lessThan(swept!.indexOf('test/parser/a_test.dart')),
+      );
+    });
+
     test('is a usage error when there is nothing to sweep', () async {
       File('${project.path}/mutation-scope.xml').writeAsStringSync(
         '<mutations version="1.2"><files></files>'

@@ -1,3 +1,24 @@
+## [0.8.0] - 2026-12-08
+
+### Changed
+
+- **`--survey` runs the whole `<commands>` ladder, not its first leg.**
+  `MutationSurvey` takes a `commands` list and emits one `<command>` per entry,
+  in document order, and `--command` is repeatable. The old field held a single
+  command, and the resolver read it with `firstMatch` — so on a manifest that
+  ladders a cheap suite ahead of the expensive one, the survey graded every
+  mutant against the cheap leg alone and printed the rest as survivors. zorphy
+  #826 hit exactly that: `hierarchy_resolver.dart` was reported with twelve
+  survivors, six of them killed by tests in the second leg
+  (`dart test test/parser/... test/emission/issue_823_...`), which the survey
+  never ran. A survivor list that names mutants the scope's own suite kills is a
+  false finding about the tests, and rule 14 says the answer to a survivor is
+  never the scope.
+
+  `mutation_test` itself has always ladders correctly — it runs each `<command>`
+  and stops at the first that fails — so this was an instrument-only defect: the
+  gate was reporting on a suite it had decided not to run.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added

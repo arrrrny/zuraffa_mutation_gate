@@ -18,14 +18,26 @@ final class MutationSurvey {
   /// deterministic for the same input.
   final List<String> files;
 
-  /// The test command every mutant is verified against.
+  /// The test commands every mutant is verified against, in ladder order.
   ///
-  /// Emitted verbatim on ONE line: `mutation_test` runs a `<command>` through a
-  /// shell, so a second line is executed as a second, bogus command.
-  final String command;
+  /// `mutation_test` runs the `<command>` elements in document order and stops
+  /// at the first one that fails, so this is a *sequence*: a cheap suite that
+  /// kills most mutants first, then the suites the scope declares. Collapsing
+  /// the ladder into one leg — which the earlier single-`command` field did —
+  /// makes a survey grade a mutant against a suite that never exercises it and
+  /// report it as a survivor. That is a false finding about the tests, which is
+  /// the one thing a survey must never print.
+  ///
+  /// Each entry is emitted verbatim on its own line: `mutation_test` runs a
+  /// `<command>` through a shell, so a command containing a newline would be
+  /// executed as several, bogus, commands.
+  final List<String> commands;
 
-  MutationSurvey({required Iterable<String> files, required this.command})
-    : files = List<String>.unmodifiable(files.toSet().toList()..sort());
+  MutationSurvey({
+    required Iterable<String> files,
+    required Iterable<String> commands,
+  }) : files = List<String>.unmodifiable(files.toSet().toList()..sort()),
+       commands = List<String>.unmodifiable(commands.toList());
 
   /// The manifest this survey sweeps.
   String get manifest =>
@@ -34,7 +46,7 @@ final class MutationSurvey {
       '${files.map((String file) => '    <file>$file</file>\n').join()}'
       '  </files>\n'
       '  <commands>\n'
-      '    <command group="test">$command</command>\n'
+      '${commands.map((String command) => '    <command group="test">$command</command>\n').join()}'
       '  </commands>\n'
       '</mutations>\n';
 
