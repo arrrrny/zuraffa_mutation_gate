@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:test/test.dart';
 
+String? _cachedRoot;
+
 /// Every hand-written source is swept or declared, never neither and never both.
 ///
 /// The gate's own gate is a widening: `mutation-scope.xml` lists the files whose
@@ -13,6 +15,14 @@ import 'package:test/test.dart';
 /// ungraded part and no job says so.
 ///
 /// The same shape `zorphy` and `zuraffa_codegen` enforce over their own trees.
+/// The ceiling the ratchet lowers, one clean batch at a time.
+///
+/// `scripts/mutation_ratchet.sh` promotes backlog files into `mutation-scope.xml`
+/// and rewrites this constant in the same commit. It is a ceiling, not a target:
+/// the backlog may shrink below it and can never grow back over it, which is what
+/// stops a promotion from being quietly undone by the next unrelated change.
+const int mutationBacklogBudget = 5;
+
 void main() {
   group('the gate is swept or declared', () {
     late String root;
@@ -78,6 +88,21 @@ void main() {
               'mutant count',
         );
       }
+    });
+
+    test('the backlog never grows past the budget the ratchet lowered', () {
+      late String root;
+      root = _cachedRoot ??= Directory.current.resolveSymbolicLinksSync();
+      final rows = _backlogRows(File('$root/mutation-sweep-backlog.txt'))
+          .length;
+      expect(
+        rows,
+        lessThanOrEqualTo(mutationBacklogBudget),
+        reason:
+            'the backlog is at $rows entries and the budget is '
+            '$mutationBacklogBudget — a row was added without a promotion, so '
+            'lower the scope instead of raising the ceiling',
+      );
     });
 
     test('the weights table describes exactly the scoped files', () {

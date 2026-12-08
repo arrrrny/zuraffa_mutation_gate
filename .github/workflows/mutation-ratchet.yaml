@@ -1,0 +1,178 @@
+# The mutation ratchet, for the gate itself.
+#
+# The backlog (`mutation-sweep-backlog.txt`) is a to-do list of sources this
+# package does not grade yet. `scripts/mutation_ratchet.sh` promotes the cheapest
+# measured batch into `mutation-scope.xml`, sweeps only that batch, and lowers the
+# budget constant in the inventory test when it comes back clean.
+#
+# This was the last repository with no self-completing path. zorphy and
+# zuraffa_codegen walk their backlogs down every four hours; the package that
+# grades both of them did not, so its five backlog files — 500 mutants, and 366 of
+# them in one file — sat waiting for a human to burn an hour of local wall clock.
+#
+# Every four hours at :37, offset from zorphy's :17 and codegen's :47 so the three
+# censuses never measure weights at the same time, and so the promotion PRs do not
+# arrive together. The cadence only works because the job stands down while a
+# promotion PR is open: a faster clock would just rewrite the diff under review.
+#
+# The batch stays small (default budget 60 mutants, two files): a promotion is the
+# atomic unit of review, and it has to fit the job that produces it.
+name: Mutation ratchet
+
+on:
+  schedule:
+    - cron: '37 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      budget:
+        description: 'Mutants allowed in this batch (~4s per mutant here, so 60 is a few minutes)'
+        required: false
+        default: '60'
+      max_files:
+        description: 'Files allowed in this batch'
+        required: false
+        default: '2'
+
+concurrency:
+  group: mutation-ratchet
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+env:
+  BUDGET: ${{ github.event.inputs.budget || '60' }}
+  MAX_FILES: ${{ github.event.inputs.max_files || '2' }}
+  RATCHET_BRANCH: mutation-ratchet/auto
+  ISSUE_TITLE: 'mutation ratchet: survivors in the promoted batch'
+
+jobs:
+  ratchet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Resolve dependencies
+        run: dart pub get
+
+      # A promotion is a PR to review, and a second run force-pushes a different
+      # batch over it. Stand down while one is open and let it be merged first.
+      - name: Stand down while a promotion PR is open
+        id: gate
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$RATCHET_BRANCH" \
+            --state open --json number --jq '.[0].number // empty')"
+          echo "open=$open" >> "$GITHUB_OUTPUT"
+          if [ -n "$open" ]; then
+            echo "promotion PR #$open is open — nothing to do until it is merged"
+          fi
+
+      - name: Pick and sweep one batch
+        id: batch
+        if: steps.gate.outputs.open == ''
+        continue-on-error: true
+        run: scripts/mutation_ratchet.sh --budget "$BUDGET" --max-files "$MAX_FILES"
+
+      # Survivors: report them, change nothing. A batch that cannot land is a
+      # finding about the tests, never a reason to weaken the scope.
+      - name: Report survivors
+        if: steps.batch.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          body="$(cat mutation-ratchet-survivors.md 2>/dev/null || echo 'The ratchet failed before it could sweep a batch.')"
+          {
+            echo 'The ratchet promoted the cheapest measured batch into the scope and the sweep came back with survivors, so it reverted the promotion. Each block below is a mutant no test kills — a missing assertion or a source shape that hides the change, **never** a new backlog entry.'
+            echo
+            echo '```'
+            echo "$body"
+            echo '```'
+            echo
+            echo 'Note: `mutation-sweep-backlog.txt` rows for these files stay as they are; the batch will be chosen again, cheapest first, and will keep landing on the same file until its survivors are killed.'
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > /tmp/issue.md
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "$ISSUE_TITLE in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file /tmp/issue.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" \
+              --body-file /tmp/issue.md --label mutation
+          fi
+          exit 1
+
+      - name: Open the promotion PR
+        if: steps.batch.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo 'ratchet: nothing to promote — the backlog is at its floor'
+            exit 0
+          fi
+          git config user.name 'zuraffa-review[bot]'
+          git config user.email '326983185+zuraffa-review[bot]@users.noreply.github.com'
+          git switch -c "$RATCHET_BRANCH" 2>/dev/null || git switch "$RATCHET_BRANCH"
+          files="$(git diff --name-only | tr '\n' ' ')"
+
+          {
+            echo 'chore(mutation): ratchet the backlog down by one measured batch'
+            echo
+            echo "Promoted by scripts/mutation_ratchet.sh (budget $BUDGET mutants,"
+            echo "$MAX_FILES files). Every promoted file is now graded by the sweep,"
+            echo 'mutation-weights.txt was re-measured for the wider scope, and'
+            echo 'mutationBacklogBudget was lowered to the new entry count in the same'
+            echo 'commit — the budget is a ceiling, so it only ever goes down here.'
+            echo
+            echo "Touched: $files"
+            echo
+            echo 'Generated by Mistral Vibe.'
+            echo 'Co-Authored-By: Mistral Vibe <vibe@mistral.ai>'
+          } > /tmp/commit-msg.txt
+
+          {
+            echo 'Automated by .github/workflows/mutation-ratchet.yaml.'
+            echo
+            echo 'Each file in this diff moved from `mutation-sweep-backlog.txt` into'
+            echo '`mutation-scope.xml`; `mutation-weights.txt` was re-measured so the'
+            echo 'partition knows the new mass, and `mutationBacklogBudget` in'
+            echo '`test/mutation_scope_inventory_test.dart` was lowered to the new'
+            echo 'count.'
+            echo
+            echo 'The batch was swept clean before this PR was opened: zero survivors'
+            echo 'across the promoted files.'
+            echo
+            echo "Touched: $files"
+          } > /tmp/pr-body.txt
+
+          git add -A
+          git commit -F /tmp/commit-msg.txt
+          git push -f origin "$RATCHET_BRANCH"
+          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$RATCHET_BRANCH" \
+            --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$pr" ]; then
+            gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" \
+              --body "Ratchet batch refreshed: budget $BUDGET mutants, $MAX_FILES files. $files"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base master \
+              --head "$RATCHET_BRANCH" \
+              --title 'chore(mutation): ratchet the sweep backlog down one batch' \
+              --body-file /tmp/pr-body.txt
+          fi
