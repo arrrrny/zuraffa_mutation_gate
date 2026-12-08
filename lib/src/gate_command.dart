@@ -25,30 +25,69 @@ typedef SweepRunner = Future<int> Function(
 /// this lives in one published package instead of three forked scripts.
 final class GateCommand {
   final SweepRunner sweepRunner;
+
+  /// The census sweep: `mutation_test -d/--dry`, which counts every mutant
+  /// without running a test command or writing a mutated source.
+  ///
+  /// A separate seam from [sweepRunner] on purpose — a counting run that graded
+  /// would be a gate with no verdict, and a gate that counted would grade
+  /// nothing, so the two invocations are never interchangeable.
+  final SweepRunner drySweepRunner;
   final void Function(String line) log;
 
-  GateCommand({SweepRunner? sweepRunner, void Function(String line)? log})
-    : sweepRunner = sweepRunner ?? _runMutationTest,
-      log = log ?? stdout.writeln;
+  GateCommand({
+    SweepRunner? sweepRunner,
+    SweepRunner? drySweepRunner,
+    void Function(String line)? log,
+  }) : sweepRunner = sweepRunner ?? _runMutationTest,
+       drySweepRunner = drySweepRunner ?? _runDryMutationTest,
+       log = log ?? stdout.writeln;
 
   static Future<int> _runMutationTest(
     String configPath,
     String outputDir,
     String packageDir,
-  ) async {
+  ) => _sweep(configPath, outputDir, packageDir);
+
+  static Future<int> _runDryMutationTest(
+    String configPath,
+    String outputDir,
+    String packageDir,
+  ) => _sweep(configPath, outputDir, packageDir, dry: true);
+
+  static Future<int> _sweep(
+    String configPath,
+    String outputDir,
+    String packageDir, {
+    bool dry = false,
+  }) async {
     final result = await Process.run(Platform.resolvedExecutable, <String>[
-      'run',
-      'mutation_test',
-      '-f',
-      'all',
-      '-o',
-      outputDir,
-      configPath,
+      ...sweepArguments(configPath, outputDir, dry: dry),
     ], workingDirectory: packageDir);
     stdout.write(result.stdout);
     stderr.write(result.stderr);
     return result.exitCode;
   }
+
+  /// The `mutation_test` argv a sweep runs, with `-d` for the census.
+  ///
+  /// Named and separate so the one thing that makes a census a census — the
+  /// flag, not a substituted command — is asserted by a test rather than only
+  /// reached through a real process.
+  static List<String> sweepArguments(
+    String configPath,
+    String outputDir, {
+    bool dry = false,
+  }) => <String>[
+    'run',
+    'mutation_test',
+    if (dry) '-d',
+    '-f',
+    'all',
+    '-o',
+    outputDir,
+    configPath,
+  ];
 
   ArgParser buildParser() => ArgParser()
     ..addOption(
@@ -142,8 +181,9 @@ final class GateCommand {
       'measure-weights',
       help:
           'Count the mutants each scoped file contributes and write the '
-          '`<path> <count>` table `--weights` reads. Runs the sweep with a no-op '
-          'test command, so it measures instead of grading.',
+          '`<path> <count>` table `--weights` reads. Sweeps with '
+          '`mutation_test --dry`, so it counts instead of grading: no test '
+          'process runs and no mutated source is written.',
     )
     ..addOption(
       'emit-shard-plan',
@@ -701,14 +741,6 @@ final class GateCommand {
     return reports.first;
   }
 
-  /// Counts the mutants each scoped file contributes, by sweeping with a no-op
-  /// test command and reading the rows that survive.
-  ///
-  /// A sweep that grades tells you *whether* the mutants died; this tells you
-  /// *how many there are*, which is what a mass-balanced partition needs. The
-  /// no-op command makes every mutant survive, so the report's rows are the
-  /// census. Same scope, same rules, same exclusions — only the command differs,
-  /// so the count matches what a real sweep would execute.
   /// Each scoped file under the name the DIFF uses.
   ///
   /// The manifest is written in its package's spelling (`lib/src/a.dart`, or
@@ -855,66 +887,62 @@ final class GateCommand {
     ];
   }
 
+  /// Counts the mutants each scoped file contributes, with `mutation_test`'s own
+  /// `-d/--dry`.
+  ///
+  /// A sweep that grades tells you *whether* the mutants died; this tells you
+  /// *how many there are*, which is what a mass-balanced partition needs. `--dry`
+  /// is that census exactly: it records every mutant as `Undetected`
+  /// (`_runTest` returns before `system.writeFile`, so no mutated source ever
+  /// reaches the tree) and runs no test command at all (`checkTests` returns on
+  /// dry), while `createReport` still runs — so `-f xunit` writes the same
+  /// per-file rows this reads.
+  ///
+  /// The config is swept **as written**. Substituting a `true` test command for
+  /// the real one measured a document nobody runs, and bought those rows for one
+  /// process and one in-place source rewrite per mutant — a counting run that
+  /// died half-way left a mutated source in the working tree (issue #130).
   Future<int> _measureWeights(
     List<String> scopeFiles,
     String outPath,
     String sweepDir,
     String configPath,
   ) async {
-    final configSource = File(configPath).readAsStringSync();
-    final noOp = RegExp('<commands>[\\s\\S]*?</commands>');
-    final measured = noOp.hasMatch(configSource)
-        ? configSource.replaceAll(
-            noOp,
-            '<commands><command group="test">true</command></commands>',
-          )
-        : configSource.replaceAll(
-            '</mutations>',
-            '<commands><command group="test">true</command></commands>'
-                '</mutations>',
-          );
-    final tempDir = Directory.systemTemp.createTempSync('zmg_weights_');
-    try {
-      final tempConfig = File('${tempDir.path}/weights-config.xml')
-        ..writeAsStringSync(measured);
-      final exit = await sweepRunner(tempConfig.path, sweepDir, '.');
-      final report = _findReport(sweepDir);
-      if (report == null) {
-        stderr.writeln(
-          'mutation_gate: the counting sweep exited $exit and wrote no report '
-          'under $sweepDir',
-        );
-        return 2;
-      }
-      final grade = _tryRows(report.readAsStringSync());
-      if (grade == null) {
-        stderr.writeln(
-          'mutation_gate: ${report.path} is not a mutation_test report, so no '
-          'mass can be counted',
-        );
-        return 2;
-      }
-      final counts = <String, int>{};
-      for (final mutant in grade.mutants) {
-        final file = MutationScope.normalizePath(mutant.file);
-        counts[file] = (counts[file] ?? 0) + 1;
-      }
-      // A scoped file that produced no mutant is written as `0`, so an
-      // incomplete table cannot hide behind the files that did mutate.
-      for (final file in scopeFiles) {
-        counts.putIfAbsent(file, () => 0);
-      }
-      final table = MutationWeights(counts);
-      File(outPath).writeAsStringSync(table.encode());
-      final total = counts.values.fold<int>(0, (int sum, int n) => sum + n);
-      log(
-        'mutation_gate: measured $total mutants across ${counts.length} '
-        'file(s) -> $outPath',
+    final exit = await drySweepRunner(configPath, sweepDir, '.');
+    final report = _findReport(sweepDir);
+    if (report == null) {
+      stderr.writeln(
+        'mutation_gate: the counting sweep exited $exit and wrote no report '
+        'under $sweepDir',
       );
-      return 0;
-    } finally {
-      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      return 2;
     }
+    final grade = _tryRows(report.readAsStringSync());
+    if (grade == null) {
+      stderr.writeln(
+        'mutation_gate: ${report.path} is not a mutation_test report, so no '
+        'mass can be counted',
+      );
+      return 2;
+    }
+    final counts = <String, int>{};
+    for (final mutant in grade.mutants) {
+      final file = MutationScope.normalizePath(mutant.file);
+      counts[file] = (counts[file] ?? 0) + 1;
+    }
+    // A scoped file that produced no mutant is written as `0`, so an
+    // incomplete table cannot hide behind the files that did mutate.
+    for (final file in scopeFiles) {
+      counts.putIfAbsent(file, () => 0);
+    }
+    final table = MutationWeights(counts);
+    File(outPath).writeAsStringSync(table.encode());
+    final total = counts.values.fold<int>(0, (int sum, int n) => sum + n);
+    log(
+      'mutation_gate: measured $total mutants across ${counts.length} '
+      'file(s) -> $outPath',
+    );
+    return 0;
   }
 
   /// Reports a usage error and returns the CLI's exit code for one.
