@@ -14,10 +14,12 @@ on:
 
 env:
   scope: mutation-scope.xml
-  # Two, because two files are clean and scoped: 19 and 12 mutants. The other five
+  # Three, because four files are clean and scoped: 19, 27, 12 and 22 mutants —
+  # 80 in all. Two shards would leave the heaviest slice at 41; three bring it
+  # to 31, about two minutes at the ~4 s per mutant below. The other three
   # sources are measured and declared in `mutation-sweep-backlog.txt`, and this
   # count grows with the scope as the widening proceeds.
-  shard_count: "2"
+  shard_count: "3"
 
 jobs:
   verify:
@@ -73,14 +75,14 @@ jobs:
     needs: mutation-scope-check
     if: needs.mutation-scope-check.outputs.sweep == 'true'
     runs-on: ubuntu-latest
-    # 20: the heaviest slice is 19 mutants at ~4 s per `dart test` run — about 90
-    # seconds. Sized to the work and stated, like the other three repositories: a
+    # 20: the heaviest slice is 31 mutants at ~4 s per `dart test` run — about two
+    # minutes. Sized to the work and stated, like the other three repositories: a
     # ceiling that cancels yields no verdict at all.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
         with:

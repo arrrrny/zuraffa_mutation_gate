@@ -11,9 +11,10 @@
   zorphy, zuraffa_core and zuraffa_codegen at once.
 
   WIDENING, not baseline: a file enters <files> only when its sweep is clean at
-  100%. `evidence_grade.dart` (19 mutants) and `mutation_survey.dart` (12) are
-  clean and scoped here; the rest are measured and declared in
-  `mutation-sweep-backlog.txt`, which `test/mutation_scope_inventory_test.dart`
+  100%. `evidence_grade.dart` (19 mutants), `mutation_survey.dart` (12),
+  `mutation_weights.dart` (22) and `mutation_grade.dart` (27) are clean and
+  scoped here — 80 mutants across four files. The rest are measured and declared
+  in `mutation-sweep-backlog.txt`, which `test/mutation_scope_inventory_test.dart`
   holds against this list — every hand-written source is swept or declared,
   never neither, and never both. Removing a backlog row means adding its file
   here and killing every survivor it brings in.
@@ -27,9 +28,9 @@
 <mutations version="1.2">
   <files>
     <file>lib/src/evidence_grade.dart</file>
+    <file>lib/src/mutation_grade.dart</file>
     <file>lib/src/mutation_survey.dart</file>
     <file>lib/src/mutation_weights.dart</file>
-    <file>lib/src/mutation_grade.dart</file>
   </files>
   <commands>
     <command group="test" expected-return="0" working-directory=".">dart test</command>
