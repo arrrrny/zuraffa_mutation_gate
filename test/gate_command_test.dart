@@ -371,10 +371,42 @@ void main() {
     );
   });
 
+  test('--measure-weights refuses a report a previous census left', () async {
+    // `-d` makes every mutant Undetected, so `mutation_test` exits non-zero on a
+    // *successful* census and the exit code cannot say which run wrote the
+    // report. A sweep that aborts before `createReport` leaves the previous
+    // census's xunit file in the out dir, and reading it would write a mass
+    // table that no longer describes the scope — the silent mis-partition
+    // `MutationWeights` exists to prevent.
+    Directory('count-out').createSync(recursive: true);
+    File('count-out/mutation-test.xunit.xml').writeAsStringSync(
+      '<testsuites><testsuite tests="1" failures="1" errors="0">'
+      '<testcase classname="lib/a.dart" name="builtin.op.eq"><failure/></testcase>'
+      '</testsuite></testsuites>',
+    );
+    final lines = <String>[];
+    final code = await GateCommand(
+      log: lines.add,
+      drySweepRunner: (String config, String out, String package) async => 255,
+    ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+    expect(code, 2, reason: lines.join('\n'));
+    expect(
+      File('${project.path}/weights.txt').existsSync(),
+      isFalse,
+      reason: 'a stale report must not become this run\'s mass table',
+    );
+  });
+
   test('the census argv is a dry sweep and the grading argv is not', () {
     final census = GateCommand.sweepArguments('scope.xml', 'out', dry: true);
     final grading = GateCommand.sweepArguments('scope.xml', 'out');
 
+    expect(
+      GateCommand(log: (_) {}).drySweepRunner,
+      isNot(same(GateCommand(log: (_) {}).sweepRunner)),
+      reason: 'the census must never be wired to the grading sweep',
+    );
     expect(census, contains('-d'));
     expect(grading, isNot(contains('-d')));
     expect(census.where((String a) => a != '-d'), grading);

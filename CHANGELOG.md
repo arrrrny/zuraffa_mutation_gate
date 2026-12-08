@@ -1,5 +1,24 @@
 ## [0.8.0] - 2026-12-08
 
+### Fixed
+
+- **The mutant census does not grade.** `--measure-weights` used to rewrite the
+  scope's `<commands>` to `true` and run a real sweep — one process per mutant
+  and one in-place rewrite of each scoped source per mutant, so a counting run
+  that died half-way left a mutated source in the tree and measured a document
+  nobody runs. It now sweeps `mutation_test -d/--dry`: no test command runs
+  (`checkTests` returns on dry), every mutant is recorded `Undetected` before
+  `system.writeFile`, and `createReport` still writes the per-file rows the
+  table is counted from. The two invocations are separate seams
+  (`drySweepRunner` / `sweepRunner`) and the argv is named
+  (`GateCommand.sweepArguments`), so the `-d` is asserted instead of reached.
+
+  A census also clears every `*.xml` out of its out dir before it sweeps, so a
+  run that aborts before `createReport` cannot leave the previous census's
+  report to be counted as this one's mass table. The exit code is deliberately
+  not the guard: `-d` records every mutant `Undetected`, so `mutation_test` exits
+  non-zero on a *successful* census.
+
 ### Changed
 
 - **`--survey` runs the whole `<commands>` ladder, not its first leg.**
@@ -119,6 +138,9 @@
   cannot hide behind the files that did mutate). Splitting a scope by file count
   is what makes one shard hit a wall clock while its siblings idle; this is the
   measurement that lets the partition be balanced by mass.
+
+  *Superseded in 0.8.0:* the census no longer substitutes a command.
+
 - **`--emit-shard-plan <i>/<n>`** — the files and mutant mass a slice owns, so a
   CI log shows whether the shard count fits the scope.
 
