@@ -3,8 +3,6 @@ import 'dart:isolate';
 
 import 'package:test/test.dart';
 
-String? _cachedRoot;
-
 /// Every hand-written source is swept or declared, never neither and never both.
 ///
 /// The gate's own gate is a widening: `mutation-scope.xml` lists the files whose
@@ -21,7 +19,7 @@ String? _cachedRoot;
 /// and rewrites this constant in the same commit. It is a ceiling, not a target:
 /// the backlog may shrink below it and can never grow back over it, which is what
 /// stops a promotion from being quietly undone by the next unrelated change.
-const int mutationBacklogBudget = 5;
+const int mutationBacklogBudget = 3;
 
 void main() {
   group('the gate is swept or declared', () {
@@ -91,8 +89,6 @@ void main() {
     });
 
     test('the backlog never grows past the budget the ratchet lowered', () {
-      late String root;
-      root = _cachedRoot ??= Directory.current.resolveSymbolicLinksSync();
       final rows = _backlogRows(File('$root/mutation-sweep-backlog.txt'))
           .length;
       expect(

@@ -28,6 +28,8 @@
   <files>
     <file>lib/src/evidence_grade.dart</file>
     <file>lib/src/mutation_survey.dart</file>
+    <file>lib/src/mutation_weights.dart</file>
+    <file>lib/src/mutation_grade.dart</file>
   </files>
   <commands>
     <command group="test" expected-return="0" working-directory=".">dart test</command>
