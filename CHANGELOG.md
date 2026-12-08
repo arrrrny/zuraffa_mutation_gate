@@ -2,6 +2,31 @@
 
 ### Added
 
+- **The gate is now gated by itself.** `mutation-scope.xml` scopes the two
+  sources whose sweeps are clean — `evidence_grade.dart` (19 mutants) and
+  `mutation_survey.dart` (12) — and `verify.yml` sweeps them in two mass-weighted
+  shards, grades the xunit report and checks that the shard union covers the
+  manifest exactly. The other five sources are measured and declared in
+  `mutation-sweep-backlog.txt`, which `test/mutation_scope_inventory_test.dart`
+  holds against the scope: every hand-written source is swept or declared, never
+  neither and never both.
+
+  This was the one hole none of the three consuming repositories could cover. A
+  survivor here is not a defect in a downstream project — it is a defect in the
+  instrument every downstream verdict rests on. `evidence_grade.dart` had eight:
+  three of them (`failures +=` → `=`, `errors +=` → `=`) would have made a report
+  with survivors in an earlier suite grade as clean. They are killed now, with
+  the summary arithmetic (`tests - notKilled`) and the two exact message texts the
+  callers read.
+
+- **`scripts/mutation_scope_delta.sh`, byte-identical in all four repositories.**
+  It answers "does this diff change anything the sweep judges?" once: any `lib/`
+  tree, the registries, the gate scripts, and manifests judged by the file set and
+  test command they declare. `--gated-prefix` names the trees a lane owns, so
+  zorphy's two gates do not fire on each other's changes; with no manifest named
+  it judges every manifest the tree actually has.
+
+
 - **`--survey`: name the survivors instead of grading them.** `--file` (or the
   whole scope) is swept with `--command` (or the manifest's own `<command>`),
   and every survivor is printed as `file:line  mutator` with the `was:`/`now:`

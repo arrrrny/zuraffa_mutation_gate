@@ -1,0 +1,19 @@
+# mutation-sweep-backlog.txt — hand-written sources that are NOT swept yet, by declaration.
+#
+# The complement of `mutation-scope.xml`: a file is either swept there or declared
+# here with its measured reason, never both and never neither. Enforced by
+# `test/mutation_scope_inventory_test.dart`.
+#
+# Every row is a measurement, not a guess: the mutant count comes from
+#   dart run bin/zmutation_gate.dart --measure-weights <table>
+# and the survivor count from
+#   dart run bin/zmutation_gate.dart --survey --file <path> --out <dir>
+# Removing a row means adding its file to the scope manifest and killing every
+# survivor it brings in — that is the widening this package still owes itself.
+#
+# Format: <path><TAB><reason>. Sorted.
+lib/src/gate_command.dart	widening backlog: 366 measured mutants, survivors not yet enumerated — the CLI surface is two thirds of the package's mutant mass (#5)
+lib/src/mutation_grade.dart	widening backlog: 27 measured mutants, 5 survivors — report grading paths need assertions on the verdict text and the not-killed arithmetic (#5)
+lib/src/mutation_scope.dart	widening backlog: 38 measured mutants, survivors not yet enumerated (the survey did not finish inside a local run) (#5)
+lib/src/mutation_weights.dart	widening backlog: 22 measured mutants, 8 survivors — the accumulator, the two FormatException texts and the encode header need their own test file; none exists today (#5)
+lib/src/shard_plan.dart	widening backlog: 47 measured mutants, survivors not yet enumerated (#5)

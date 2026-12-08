@@ -1,9 +1,23 @@
 name: verify
 
+# Every repository in the fleet is graded by this package. This workflow grades
+# the package itself, with the same instrument: a scope manifest, a mass-weighted
+# partition, per-shard sweeps and a graded xunit report. A survivor here is a
+# defect in the instrument — a partition that drops the heaviest file, a scope
+# resolver that re-roots a path wrongly — and every downstream verdict inherits
+# it.
+
 on:
   push:
     branches: [master]
   pull_request:
+
+env:
+  scope: mutation-scope.xml
+  # Two, because two files are clean and scoped: 19 and 12 mutants. The other five
+  # sources are measured and declared in `mutation-sweep-backlog.txt`, and this
+  # count grows with the scope as the widening proceeds.
+  shard_count: "2"
 
 jobs:
   verify:
@@ -22,3 +36,129 @@ jobs:
         run: dart test
       - name: Publish dry run
         run: dart pub publish --dry-run
+
+  # Does this diff change anything the sweep judges? One authority, shared with
+  # the fleet: `scripts/mutation_scope_delta.sh` is byte-identical here and in
+  # zorphy, zuraffa_core and zuraffa_codegen.
+  mutation-scope-check:
+    runs-on: ubuntu-latest
+    outputs:
+      sweep: ${{ steps.scope.outputs.sweep }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        name: Does the diff change anything the sweep judges?
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="origin/${{ github.base_ref }}"
+          else
+            base="${{ github.event.before }}"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+              || ! git rev-parse --verify -q "$base" >/dev/null; then
+              base="HEAD~1"
+            fi
+          fi
+          delta="$(bash scripts/mutation_scope_delta.sh "$base")"
+          if printf '%s\n' "$delta" | grep -qx 'required=true'; then
+            echo "sweep=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "sweep=false" >> "$GITHUB_OUTPUT"
+            echo "mutation sweep not required: the diff changes nothing the sweep judges"
+          fi
+
+  mutation-scope-shards:
+    needs: mutation-scope-check
+    if: needs.mutation-scope-check.outputs.sweep == 'true'
+    runs-on: ubuntu-latest
+    # 20: the heaviest slice is 19 mutants at ~4 s per `dart test` run — about 90
+    # seconds. Sized to the work and stated, like the other three repositories: a
+    # ceiling that cancels yields no verdict at all.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - name: Emit this shard's scope manifest
+        id: emit
+        env:
+          SHARD: ${{ matrix.shard }}/${{ env.shard_count }}
+        run: |
+          set -euo pipefail
+          if dart run bin/zmutation_gate.dart \
+              --config "${{ env.scope }}" \
+              --weights mutation-weights.txt \
+              --emit-shard-config "$SHARD" shard-${{ matrix.shard }}.xml; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            # A slice that owns no file is nothing to sweep, not a red shard.
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Scoped mutation sweep (shard ${{ matrix.shard }}/${{ env.shard_count }})
+        if: steps.emit.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          rm -rf shard-out
+          dart run mutation_test -f all -o shard-out shard-${{ matrix.shard }}.xml
+          git rev-parse HEAD > shard-out/mutation-run.head
+      - name: 100% mutation gate (shard ${{ matrix.shard }}/${{ env.shard_count }})
+        if: steps.emit.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref }}"
+          if [ -z "${{ github.base_ref }}" ]; then base="HEAD~1"; fi
+          # Grade the config the sweep ran, never a re-derived slice.
+          dart run bin/zmutation_gate.dart \
+            --config shard-${{ matrix.shard }}.xml \
+            --base "$base" --head HEAD \
+            --report shard-out/mutation-test.xunit.xml \
+            --require-report
+      - name: Upload shard manifest
+        if: always() && steps.emit.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: shard-out
+
+  mutation-gate:
+    needs: [mutation-scope-check, mutation-scope-shards]
+    if: always() && needs.mutation-scope-check.outputs.sweep == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every scoped file is covered by exactly one shard
+        run: |
+          set -euo pipefail
+          # The union check the fleet runs: the shard evidence must cover the
+          # scope exactly, or the "100%" is a claim about a smaller scope than the
+          # manifest declares.
+          dart pub get >/dev/null
+          grep -o '<file>[^<]*</file>' "${{ env.scope }}" \
+            | sed 's:^<file>\(.*\)</file>$:\1:' | LC_ALL=C sort > scope-files.txt
+          : > shard-files.txt
+          count=0
+          for i in $(seq 0 $((${{ env.shard_count }} - 1))); do
+            if dart run bin/zmutation_gate.dart --config "${{ env.scope }}" \
+                --weights mutation-weights.txt \
+                --emit-shard-config "$i/${{ env.shard_count }}" "shard-$i.xml" >/dev/null 2>&1; then
+              grep -o '<file>[^<]*</file>' "shard-$i.xml" \
+                | sed 's:^<file>\(.*\)</file>$:\1:' >> shard-files.txt
+              count=$((count + 1))
+            fi
+          done
+          [ "$count" -ge 1 ] || { echo "no shard owns a file"; exit 1; }
+          LC_ALL=C sort shard-files.txt > shard-union.txt
+          diff scope-files.txt shard-union.txt \
+            || { echo "shard union does not cover the scope manifest exactly"; exit 1; }
+          echo "mutation_gate: $count shard(s) cover all $(wc -l < scope-files.txt) scoped files"

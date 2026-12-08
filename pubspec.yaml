@@ -16,6 +16,10 @@ dependencies:
 dev_dependencies:
   lints: ^6.0.0
   test: ^1.31.1
+  # The gate's own gate: the package that grades every other repository's
+  # mutants is graded by the same engine it drives, so a mutant in the
+  # partition, the scope resolver or the grader cannot ship silently.
+  mutation_test: ^1.8.1
 
 executables:
   zmutation_gate:

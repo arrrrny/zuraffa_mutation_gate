@@ -18,10 +18,25 @@ The shared 100% mutation gate for the Zuraffa v8 repos.
    anything.
 5. `dart analyze --fatal-infos` clean, `dart format --set-exit-if-changed`
    clean, `dart test` green on every commit.
+6. **This package is mutation-gated by itself.** `mutation-scope.xml` names
+   every hand-written source under `lib/src/`, `.github/workflows/verify.yml`
+   sweeps it in six mass-weighted shards, and the gate grades the xunit
+   report it produced. A survivor here is not a defect in a downstream
+   project: it is a defect in the instrument every downstream verdict rests
+   on — a `ShardPlan.partition` mutant that drops the heaviest file, or a
+   `MutationScope` mutant that re-roots a path wrongly, mis-sweeps zorphy,
+   zuraffa_core and zuraffa_codegen at once. Adding a source under `lib/src/`
+   without adding it to the manifest is the violation; the inventory test
+   (`test/mutation_weights_inventory_test.dart`) and the manifest check both
+   fail on it.
 
 ## Layout
 
 ```
+mutation-scope.xml              the package's own scope (rule 6)
+mutation-weights.txt            committed mutant mass, the partition table
+scripts/mutation_scope_delta.sh does this diff change what the sweep judges?
+                                (byte-identical in zorphy, zuraffa_core, codegen)
 lib/src/mutation_scope.dart     mutation-scope.xml parsing, globs, exclusions
 lib/src/shard_plan.dart         deterministic partition + per-shard manifest
 lib/src/mutation_weights.dart   mutant-mass manifest

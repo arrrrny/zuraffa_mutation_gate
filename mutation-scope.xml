@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mutation-scope.xml — the gate's own gate.
+
+  This package grades every other repository's mutants: it resolves the scope
+  from a manifest, partitions it into shards by measured mass, runs the sweep and
+  reads the xunit report that comes back. A survivor here is not a defect in a
+  downstream project — it is a defect in the instrument every downstream verdict
+  rests on. A `ShardPlan.partition` mutant that drops the heaviest file, or a
+  `MutationScope` mutant that re-roots a path wrongly, silently mis-sweeps
+  zorphy, zuraffa_core and zuraffa_codegen at once.
+
+  WIDENING, not baseline: a file enters <files> only when its sweep is clean at
+  100%. `evidence_grade.dart` (19 mutants) and `mutation_survey.dart` (12) are
+  clean and scoped here; the rest are measured and declared in
+  `mutation-sweep-backlog.txt`, which `test/mutation_scope_inventory_test.dart`
+  holds against this list — every hand-written source is swept or declared,
+  never neither, and never both. Removing a backlog row means adding its file
+  here and killing every survivor it brings in.
+
+  Not listed, by declaration:
+    * `lib/zuraffa_mutation_gate.dart` — an export-only barrel; it declares no
+      behaviour for a mutant to flip.
+    * `bin/zmutation_gate.dart` — three statements of process glue (`run`,
+      `exit`). Its behaviour is `GateCommand().run`, which is swept.
+-->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/evidence_grade.dart</file>
+    <file>lib/src/mutation_survey.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory=".">dart test</command>
+  </commands>
+</mutations>

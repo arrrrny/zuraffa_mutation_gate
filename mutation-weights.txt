@@ -1,0 +1,4 @@
+# Mutant-mass weights for zmutation_gate
+# <repo-relative path> <mutant count>
+lib/src/evidence_grade.dart 19
+lib/src/mutation_survey.dart 12
