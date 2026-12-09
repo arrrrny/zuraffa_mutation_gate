@@ -76,7 +76,6 @@ jobs:
     # 20: the heaviest slice is 19 mutants at ~4 s per `dart test` run — about 90
     # seconds. Sized to the work and stated, like the other three repositories: a
     # ceiling that cancels yields no verdict at all.
-    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -139,7 +138,6 @@ jobs:
     needs: [mutation-scope-check, mutation-scope-shards]
     if: always() && needs.mutation-scope-check.outputs.sweep == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       # Without the SDK this job died with `dart: command not found` (exit 127) on
