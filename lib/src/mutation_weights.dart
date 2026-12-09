@@ -34,7 +34,9 @@ final class MutationWeights {
         continue;
       }
       final separator = line.lastIndexOf(' ');
-      if (separator <= 0) {
+      // `lastIndexOf` answers -1 when there is no space; a trimmed line can
+      // never carry one at index 0, so the only negative is "no separator".
+      if (separator < 0) {
         throw FormatException(
           'weights line ${index + 1} is not "<path> <count>": $line',
         );
