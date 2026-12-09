@@ -73,9 +73,8 @@ jobs:
     needs: mutation-scope-check
     if: needs.mutation-scope-check.outputs.sweep == 'true'
     runs-on: ubuntu-latest
-    # 20: the heaviest slice is 19 mutants at ~4 s per `dart test` run — about 90
-    # seconds. Sized to the work and stated, like the other three repositories: a
-    # ceiling that cancels yields no verdict at all.
+    # No job-level cap: a ceiling that cancels yields no verdict at all;
+    # GitHub's 360-minute default bounds the job.
     strategy:
       fail-fast: false
       matrix:
