@@ -66,7 +66,12 @@ cp "$REGISTRY" "$WORK/registry.bak"
 cp "$MANIFEST" "$WORK/manifest.bak"
 
 # --- 1. CENSUS -----------------------------------------------------------------
-# One no-op sweep over every backlog file: counts mutants without grading them.
+# One census sweep over every backlog file: counts mutants without grading them.
+# The census runs `mutation_test -d/--dry`, which records every mutant Undetected
+# and executes no test command at all — so the `<commands>` leg below is never
+# reached and rewrites nothing. It is here only because mutation_test rejects a
+# config with no verification command; do not "restore" a `true` substitution to
+# explain it, there is no substitution left to explain (issue #130).
 # On zero backlog rows there is nothing to ratchet and this exits cleanly, so the
 # scheduled job is a no-op the day the backlog reaches its floor.
 mapfile -t BACKLOG < <(grep -vE '^\s*(#|$)' "$REGISTRY" | cut -f1 | sort -u)
@@ -183,6 +188,10 @@ rm -rf mutation-out
 # mutation_test aborts with "Running the test commands failed with unmodified
 # code!" before it grades a single mutant. The table has to describe the new scope
 # before anything runs against it.
+#
+# The re-measure runs against the real `$MANIFEST` and it is still a census, so it
+# runs no command either: the table lands before the graded sweep starts, not
+# because the census itself would trip the suite's assertion.
 cp "$WEIGHTS" "$WORK/weights.bak"
 dart run bin/zmutation_gate.dart --config "$MANIFEST" \
     --measure-weights "$WEIGHTS" --out "$WORK/reweigh" >/dev/null 2>&1 || {
