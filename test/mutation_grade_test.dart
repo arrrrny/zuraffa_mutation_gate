@@ -108,5 +108,73 @@ void main() {
       expect(grade.survivorMassByFile.first.value, 2);
       expect(grade.toJson()['survived'], 3);
     });
+
+    test('a classname carrying line and column keeps the line, not the column', () {
+      // mutation_test writes `file:line:column` for some mutators. The file is
+      // everything before that suffix and the line is the FIRST number: reading
+      // the column as the line would move a survivor to a line it never
+      // touched.
+      const withColumn = '''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:14:7" name="builtin.op.leq"><failure/></testcase>
+</testsuite></testsuites>
+''';
+      final mutant = MutationGrade.parse(withColumn).mutants.single;
+
+      expect(mutant.file, 'lib/a.dart');
+      expect(mutant.line, 14);
+    });
+
+    test('orders mutants by file first, then by line', () {
+      // Two files interleaved by line: the file order must win, or a report
+      // looks sorted while it alternates between files.
+      const interleaved = '''
+<testsuites><testsuite>
+  <testcase classname="lib/b.dart:1" name="m1"><failure/></testcase>
+  <testcase classname="lib/a.dart:2" name="m2"><failure/></testcase>
+</testsuite></testsuites>
+''';
+      final grade = MutationGrade.parse(interleaved);
+
+      expect(grade.mutants.map((MutantResult m) => m.file), <String>[
+        'lib/a.dart',
+        'lib/b.dart',
+      ]);
+    });
+
+    test('ranks the heavier file first even when its path sorts later', () {
+      // The mass is the primary key; the path is only the tie-break.
+      const heavyZ = '''
+<testsuites><testsuite>
+  <testcase classname="lib/z.dart:1" name="m1"><failure/></testcase>
+  <testcase classname="lib/z.dart:2" name="m2"><failure/></testcase>
+  <testcase classname="lib/a.dart:1" name="m3"><failure/></testcase>
+</testsuite></testsuites>
+''';
+      final grade = MutationGrade.parse(heavyZ);
+
+      expect(grade.survivorMassByFile.first.key, 'lib/z.dart');
+    });
+
+    test('describe opens with the mutant tally', () {
+      final grade = MutationGrade.parse(_report);
+
+      expect(
+        grade.describe().first,
+        'mutants: 3 (1 killed, 1 excluded by proof, 1 survived)',
+      );
+    });
+
+    test('toJson names every survivor with its file, line and mutator', () {
+      final grade = MutationGrade.parse(_report);
+
+      expect(grade.toJson()['survivors'], <Map<String, Object?>>[
+        <String, Object?>{
+          'file': 'lib/a.dart',
+          'line': 14,
+          'mutator': 'builtin.arith.add',
+        },
+      ]);
+    });
   });
 }
