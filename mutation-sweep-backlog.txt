@@ -13,7 +13,5 @@
 #
 # Format: <path><TAB><reason>. Sorted.
 lib/src/gate_command.dart	widening backlog: 366 measured mutants, survivors not yet enumerated — the CLI surface is two thirds of the package's mutant mass (#5)
-lib/src/mutation_grade.dart	widening backlog: 27 measured mutants, 5 survivors — report grading paths need assertions on the verdict text and the not-killed arithmetic (#5)
 lib/src/mutation_scope.dart	widening backlog: 38 measured mutants, survivors not yet enumerated (the survey did not finish inside a local run) (#5)
-lib/src/mutation_weights.dart	widening backlog: 22 measured mutants, 8 survivors — the accumulator, the two FormatException texts and the encode header need their own test file; none exists today (#5)
 lib/src/shard_plan.dart	widening backlog: 47 measured mutants, survivors not yet enumerated (#5)
