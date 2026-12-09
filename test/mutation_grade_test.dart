@@ -126,20 +126,24 @@ void main() {
     });
 
     test('orders mutants by file first, then by line', () {
-      // Two files interleaved by line: the file order must win, or a report
-      // looks sorted while it alternates between files.
+      // Two files interleaved by line, and two mutants in the same file out of
+      // line order: the file order must win over the line, and within a file
+      // the line must win over the report order.
       const interleaved = '''
 <testsuites><testsuite>
   <testcase classname="lib/b.dart:1" name="m1"><failure/></testcase>
-  <testcase classname="lib/a.dart:2" name="m2"><failure/></testcase>
+  <testcase classname="lib/a.dart:9" name="m2"><failure/></testcase>
+  <testcase classname="lib/a.dart:2" name="m3"><failure/></testcase>
 </testsuite></testsuites>
 ''';
       final grade = MutationGrade.parse(interleaved);
 
       expect(grade.mutants.map((MutantResult m) => m.file), <String>[
         'lib/a.dart',
+        'lib/a.dart',
         'lib/b.dart',
       ]);
+      expect(grade.mutants.map((MutantResult m) => m.line), <int?>[2, 9, 1]);
     });
 
     test('ranks the heavier file first even when its path sorts later', () {
@@ -154,6 +158,33 @@ void main() {
       final grade = MutationGrade.parse(heavyZ);
 
       expect(grade.survivorMassByFile.first.key, 'lib/z.dart');
+    });
+
+    test('equal-mass files fall back to path order', () {
+      // Built out of path order on purpose: parse() always sorts by file, so a
+      // parsed report can never show the tie-break. A comparator that returns
+      // the mass delta alone keeps this input order.
+      final grade = MutationGrade(
+        mutants: const <MutantResult>[
+          MutantResult(
+            file: 'lib/z.dart',
+            mutator: 'm1',
+            line: 1,
+            killed: false,
+          ),
+          MutantResult(
+            file: 'lib/a.dart',
+            mutator: 'm2',
+            line: 1,
+            killed: false,
+          ),
+        ],
+      );
+
+      expect(
+        grade.survivorMassByFile.map((MapEntry<String, int> e) => e.key),
+        <String>['lib/a.dart', 'lib/z.dart'],
+      );
     });
 
     test('describe opens with the mutant tally', () {
