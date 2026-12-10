@@ -19,7 +19,7 @@ import 'package:test/test.dart';
 /// and rewrites this constant in the same commit. It is a ceiling, not a target:
 /// the backlog may shrink below it and can never grow back over it, which is what
 /// stops a promotion from being quietly undone by the next unrelated change.
-const int mutationBacklogBudget = 5;
+const int mutationBacklogBudget = 3;
 
 void main() {
   group('the gate is swept or declared', () {
