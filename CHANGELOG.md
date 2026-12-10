@@ -1,3 +1,23 @@
+## [0.9.0] - 2026-12-10
+
+### Changed
+
+- **No job caps its own wall clock.** Every `timeout-minutes` in this
+  repository's workflows is gone; each job inherits GitHub's 360-minute ceiling.
+  A job-level cap cannot tell a slow sweep from a hung one, and when it guesses
+  wrong the job is killed half-done: a mutation shard loses every mutant it had
+  already proved, and the run reports "not killed" for a file whose tests never
+  ran — a cancel wearing a verdict. Work that cannot finish inside six hours is
+  a signal that the unit is too wide (a shard-count or batch-size question), not
+  a reason to re-add a cap.
+
+### Note
+
+This release changes CI policy only. The library surface — `mutation_test`
+invocation, scope parsing, shard partition, report grading — is unchanged from
+0.8.0, so a consumer pinned to `^0.8.0` gains nothing functionally by moving.
+The bump pins the wall-clock rule for the three repositories that consume it.
+
 ## [0.8.0] - 2026-12-08
 
 ### Fixed
