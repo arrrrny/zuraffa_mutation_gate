@@ -158,6 +158,14 @@ final class GateCommand {
     )
     ..addOption('shard', help: 'Gate one slice only, as `<index>/<count>`.')
     ..addOption(
+      'command-timeout',
+      help:
+          'Bound the test command a mutant runs to this many seconds in the '
+          'manifest this run emits. Defaults to the timeout the scope manifest '
+          'itself declares, and falls back to \$MUTATION_COMMAND_TIMEOUT when '
+          'the flag is absent.',
+    )
+    ..addOption(
       'emit-shard-config',
       help: 'Emit the manifest for one slice, as `<index>/<count>`.',
     )
@@ -302,6 +310,25 @@ final class GateCommand {
       return 2;
     }
 
+    // The scope manifest owns the default: with neither the flag nor the
+    // variable set, nothing is rewritten and each `<command>` keeps its own
+    // `timeout` (zuraffa_core ships 900). Overriding it is what a machine
+    // running several sweeps at once needs, because one mutant under contention
+    // is not one mutant on an idle box.
+    final timeoutRaw =
+        options.option('command-timeout') ??
+        Platform.environment['MUTATION_COMMAND_TIMEOUT'];
+    int? commandTimeout;
+    if (timeoutRaw != null && timeoutRaw.trim().isNotEmpty) {
+      commandTimeout = int.tryParse(timeoutRaw.trim());
+      if (commandTimeout == null || commandTimeout < 1) {
+        return _usage(
+          '--command-timeout needs a positive number of seconds, not '
+          '"$timeoutRaw"',
+        );
+      }
+    }
+
     if (options.flag('list-scope')) {
       for (final file in scopeFiles) {
         log(file);
@@ -444,7 +471,11 @@ final class GateCommand {
         );
         return 1;
       }
-      final manifest = emitPlan.emitConfig(scope: scope, shardIndex: index);
+      final manifest = emitPlan.emitConfig(
+        scope: scope,
+        shardIndex: index,
+        commandTimeout: commandTimeout,
+      );
       final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
       if (outPath != null) {
         File(outPath).writeAsStringSync(manifest);
@@ -511,6 +542,24 @@ final class GateCommand {
         );
       }
       effectiveConfig = runConfig;
+      if (commandTimeout != null) {
+        // The caller supplied a manifest; honour the bound on a copy rather
+        // than editing a file this run does not own.
+        final outDir = options.option('out') ?? 'mutation-out';
+        final patched = File('$outDir/command-timeout-scope.xml')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(
+            ShardPlan.withCommandTimeout(
+              File(runConfig).readAsStringSync(),
+              commandTimeout,
+            ),
+          );
+        effectiveConfig = patched.path;
+        log(
+          'mutation_gate: command timeout ${commandTimeout}s applied to '
+          '${patched.path}',
+        );
+      }
     }
     if (shardSpec != null) {
       final (index, _) = _tryShardSpec(shardSpec)!;
@@ -524,7 +573,13 @@ final class GateCommand {
       final shardDir = Directory(options.option('out')!)
         ..createSync(recursive: true);
       final shardConfig = File('${shardDir.path}/shard-scope.xml')
-        ..writeAsStringSync(plan.emitConfig(scope: scope, shardIndex: index));
+        ..writeAsStringSync(
+          plan.emitConfig(
+            scope: scope,
+            shardIndex: index,
+            commandTimeout: commandTimeout,
+          ),
+        );
       effectiveConfig = shardConfig.path;
     }
 

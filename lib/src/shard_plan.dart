@@ -90,7 +90,11 @@ final class ShardPlan {
   /// is what keeps the sweep runnable: `mutation_test` needs the manifest's
   /// `<commands>` block, its version attribute and its comments, and a gate
   /// that dropped them would hand CI a config that sweeps nothing.
-  String emitConfig({required MutationScope scope, required int shardIndex}) {
+  String emitConfig({
+    required MutationScope scope,
+    required int shardIndex,
+    int? commandTimeout,
+  }) {
     if (shardIndex < 0 || shardIndex >= count) {
       throw ArgumentError.value(
         shardIndex,
@@ -108,10 +112,13 @@ final class ShardPlan {
       );
       // A manifest that predates the schema attribute still sweeps, but the
       // emitted copy declares what it is: the same document, pinned to 1.2.
-      return filtered.replaceFirstMapped(
+      final pinned = filtered.replaceFirstMapped(
         RegExp(r'<mutations(?![^>]*\bversion=)'),
         (Match _) => '<mutations version="1.2"',
       );
+      return commandTimeout == null
+          ? pinned
+          : withCommandTimeout(pinned, commandTimeout);
     }
     final buffer = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
@@ -134,6 +141,24 @@ final class ShardPlan {
     buffer.writeln('</mutations>');
     return buffer.toString();
   }
+
+  /// Rewrites every `<command>` element's `timeout` attribute on an emitted
+  /// manifest, leaving the source scope file untouched.
+  ///
+  /// The scope's own `timeout` stays authoritative by default; this only runs
+  /// when a caller asks for a different bound, which a machine running several
+  /// sweeps at once needs because one mutant under contention is not one mutant
+  /// on an idle box. `<commands>` is not matched: `d` and `s` are both word
+  /// characters, so `<command\b` cannot reach the container element.
+  static String withCommandTimeout(String xml, int seconds) =>
+      xml.replaceAllMapped(RegExp(r'<command\b[^>]*>'), (Match match) {
+        final element = match.group(0)!;
+        final existing = RegExp(r'\btimeout="[^"]*"');
+        if (existing.hasMatch(element)) {
+          return element.replaceFirst(existing, 'timeout="$seconds"');
+        }
+        return element.replaceFirst('<command', '<command timeout="$seconds"');
+      });
 
   static String _escapeXml(String value) => value
       .replaceAll('&', '&amp;')

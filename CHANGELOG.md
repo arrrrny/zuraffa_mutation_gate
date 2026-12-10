@@ -1,3 +1,23 @@
+## [0.10.0] - 2026-12-10
+
+### Added
+
+- **`--command-timeout SECONDS` bounds each mutant's test command in the
+  manifest this run emits**, with `MUTATION_COMMAND_TIMEOUT` as the fallback so
+  a local run needs no workflow change. The scope file is never edited: the
+  rewrite happens on the copy a shard or a diff sweep runs against, and the
+  default resolves from the manifest itself rather than a constant here -
+  `zuraffa_core` declares `timeout="900"`, so 900 stays the answer when nobody
+  asks for another. Measured: default `900`, `--command-timeout 1800` writes
+  1800, `MUTATION_COMMAND_TIMEOUT=2400` writes 2400, and the source scope file
+  still reads 900 in all three cases.
+
+  It exists because a bound that is generous for one sweep is tight for eight:
+  the same 900 seconds covers a 25-second mutant on an idle machine and a
+  25-second mutant competed for by eight shards on eight cores. `--run` honours
+  it too, on a copy written under `--out`, rather than taking a flag and
+  discarding it.
+
 ## [0.9.0] - 2026-12-10
 
 ### Changed

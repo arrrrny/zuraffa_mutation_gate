@@ -76,6 +76,63 @@ void main() {
       expect(manifest, contains('<mutations version="1.2">'));
     });
 
+    test('a caller-supplied command timeout rewrites every command element', () {
+      final scope = MutationScope.parse('''
+<mutations>
+  <files><file>lib/a.dart</file><file>lib/b.dart</file></files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>
+    <command group="analyze" expected-return="0">dart analyze</command>
+  </commands>
+</mutations>
+''');
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart'],
+        count: 2,
+      );
+
+      final manifest = plan.emitConfig(
+        scope: scope,
+        shardIndex: 0,
+        commandTimeout: 1800,
+      );
+
+      expect(manifest, contains('timeout="1800"'));
+      expect(manifest, isNot(contains('timeout="900"')));
+      // A command declaring no bound gets one rather than being left unlimited.
+      // `<command\s` keeps the count off the `<commands>` container: `[^>]*`
+      // on its own happily consumes the `s`.
+      final elements = RegExp(r'<command\s[^>]*>').allMatches(manifest);
+      expect(elements.length, 2);
+      for (final element in elements) {
+        expect(element.group(0), contains('timeout="1800"'));
+      }
+      // The container element keeps its own spelling.
+      expect(manifest, contains('<commands>'));
+    });
+
+    test(
+      'with no override each command keeps the bound the scope declared',
+      () {
+        final scope = MutationScope.parse('''
+<mutations>
+  <files><file>lib/a.dart</file></files>
+  <commands>
+    <command group="test" expected-return="0" timeout="900">dart test</command>
+  </commands>
+</mutations>
+''');
+        final plan = ShardPlan.partition(
+          files: <String>['lib/a.dart'],
+          count: 1,
+        );
+
+        final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+        expect(manifest, contains('timeout="900"'));
+      },
+    );
+
     test('zero-weight files spread instead of stacking on one shard', () {
       // A weights table is sparse by nature: a barrel or a class with no
       // operator to flip carries no mutants. Every one of those used to land on

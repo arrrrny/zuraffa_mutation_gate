@@ -56,6 +56,20 @@ the file's own mirror test makes a whole-file probe cheap enough to run in a
 loop, and any mutant a mirror test kills is killed by the full scope command
 too.
 
+`--command-timeout SECONDS` (or `MUTATION_COMMAND_TIMEOUT`) bounds the test
+command each mutant runs **in the manifest this run emits**, so the scope file
+itself is never edited. With neither set, nothing is rewritten and every
+`<command>` keeps the `timeout` its own scope declares — `zuraffa_core` ships
+`timeout="900"`, so the default is that 900, resolved from the manifest rather
+than hard-coded here. A command declaring no bound gets the requested one rather
+than being left unlimited.
+
+Raising it is what a machine running several sweeps at once needs: one mutant
+under contention is not one mutant on an idle box, and a bound that is generous
+alone turns verdicts into timeouts when eight shards share eight cores. Lowering
+it is the complement — fail fast on a command that hangs instead of holding a
+shard for fifteen minutes.
+
 Exit codes: `0` pass, `1` gate failure (a mutant survived), `2` configuration
 error (missing or malformed manifest, malformed report, or a scope that resolves
 to zero files).
