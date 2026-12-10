@@ -759,6 +759,87 @@ Mutation: if (a || b) return 1;
       commitAll('base');
     });
 
+    test('a promotion sweeps the file the manifest just scoped', () async {
+      // arrrrny/zorphy#978 promoted `lib/src/c.dart` by editing the manifest
+      // only. The path diff sees the manifest, not the source, so this command
+      // answered "touches no scoped file — nothing to sweep": the push twin
+      // skipped and the promoted file's mutants were graded by nobody
+      // (zorphy#981). A newly scoped file's first sweep is the one that decides
+      // whether its assertions exist at all.
+      //
+      // The file has to exist BEFORE the promotion commit, or the path diff
+      // finds it as an added source and this case proves nothing.
+      File('${project.path}/lib/src/c.dart').writeAsStringSync('// scoped\n');
+      commitAll('add an unscoped source');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+    <file>lib/src/c.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('promote c');
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed-scope.xml')
+          .readAsStringSync();
+      expect(
+        emitted,
+        contains('<file>lib/src/c.dart</file>'),
+        reason:
+            'a promotion is a change to what the sweep judges, so the newly '
+            'scoped file must be swept:\n$emitted',
+      );
+      expect(
+        emitted,
+        isNot(contains('<file>lib/a.dart</file>')),
+        reason: 'an untouched scoped file stays out of the slice',
+      );
+    });
+
+    test('a manifest that did not exist at the base sweeps nothing', () async {
+      // A NEW manifest is a new scope, not a promotion: sweeping the whole tree
+      // because somebody created the file is not what this gate is for.
+      File('${project.path}/mutation-scope.xml').deleteSync();
+      File('${project.path}/lib/a.dart').writeAsStringSync('// changed\n');
+      commitAll('drop the manifest');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('recreate the manifest');
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/changed-scope.xml').existsSync(),
+        isFalse,
+        reason: 'the base carries no manifest, so nothing was promoted',
+      );
+      expect(lines.join('\n'), contains('touches no scoped file'));
+    });
+
     test('writes only the scoped files the diff touches', () async {
       File('${project.path}/lib/src/b.dart').writeAsStringSync('// changed\n');
       commitAll('touch b');

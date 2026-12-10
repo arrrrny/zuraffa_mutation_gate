@@ -353,10 +353,19 @@ final class GateCommand {
       }
       final changedSet = changed.map(MutationScope.normalizePath).toSet();
       final names = _diffNames(configPath, scopeFiles);
-      final touched = <String>[
+      final touched = <String>{
         for (final entry in names.entries)
           if (changedSet.contains(entry.key)) entry.value,
-      ]..sort();
+        // A promotion edits the MANIFEST, never a source: #978 added
+        // `zorphy_migrator/lib/src/freezed_detector.dart` to the migrator
+        // scope, the diff touched no scoped path, and this command answered
+        // "touches no scoped file — nothing to sweep". The push twin then
+        // skipped, the PR's shards were never assigned a runner, and those 61
+        // mutants were graded by nobody (arrrrny/zorphy#981). A newly scoped
+        // file's FIRST sweep is the one that decides whether its assertions
+        // exist at all, so it is part of what this diff asks for.
+        ...await _addedEntries(base, configPath, scopeFiles),
+      }.toList()..sort();
       if (touched.isEmpty) {
         log(
           'mutation_gate: $base..$head touches no scoped file — nothing to '
@@ -775,6 +784,41 @@ final class GateCommand {
     } on ProcessException {
       return null;
     }
+  }
+
+  /// The scoped entries [scopeFiles] carries that the manifest at [ref] did
+  /// not — the files a promotion just put into scope.
+  ///
+  /// Empty when the manifest cannot be read at [ref]: a manifest that did not
+  /// exist yet is a NEW scope rather than a promotion, and sweeping the whole
+  /// tree because somebody created the file is not what this gate is for.
+  ///
+  /// Entries are compared manifest-relative and normalized, which is the form
+  /// both sides are in: the parsed base manifest and [scopeFiles] name the same
+  /// document, so no repository-relative conversion is due here.
+  Future<List<String>> _addedEntries(
+    String ref,
+    String manifestPath,
+    List<String> scopeFiles,
+  ) async {
+    final String baseManifest;
+    try {
+      final result = await Process.run('git', <String>[
+        'show',
+        '$ref:$manifestPath',
+      ]);
+      if (result.exitCode != 0) return const <String>[];
+      baseManifest = result.stdout as String;
+    } on ProcessException {
+      return const <String>[];
+    }
+    final before = MutationScope.parse(baseManifest).explicitFiles
+        .map(MutationScope.normalizePath)
+        .toSet();
+    return <String>[
+      for (final entry in scopeFiles)
+        if (!before.contains(MutationScope.normalizePath(entry))) entry,
+    ];
   }
 
   /// The xunit report a sweep left in [outDir], preferring a name that says so.
