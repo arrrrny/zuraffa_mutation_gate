@@ -85,5 +85,45 @@ void main() {
         throwsA(isA<FormatException>()),
       );
     });
+
+    test('emitSubset keeps comments well-formed XML', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <!-- pass --strict to fail on survivors -->
+  <files><file>lib/a.dart</file><file>lib/b.dart</file></files>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(subset, contains('<file>lib/a.dart</file>'));
+      expect(subset, isNot(contains('<file>lib/b.dart</file>')));
+      final comments = RegExp(r'<!--([\s\S]*?)-->').allMatches(subset);
+      expect(comments, isNotEmpty, reason: 'the scope comment is carried');
+      for (final comment in comments) {
+        expect(
+          comment.group(1)!,
+          isNot(contains('--')),
+          reason: 'a -- inside a comment body is not well-formed XML',
+        );
+      }
+    });
+
+    test('emitSubset leaves CDATA byte-identical', () {
+      const command = "<![CDATA[grep -- '<!--' x]]>";
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <commands><command group="t">$command</command></commands>
+  <!-- a later comment with --strict -->
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(subset, contains(command));
+      expect(subset, contains('<!-- a later comment with - -strict -->'));
+      expect(subset, isNot(contains('<!- -')), reason: 'no comment was split');
+    });
   });
 }

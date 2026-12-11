@@ -116,9 +116,10 @@ final class ShardPlan {
         RegExp(r'<mutations(?![^>]*\bversion=)'),
         (Match _) => '<mutations version="1.2"',
       );
-      return commandTimeout == null
+      final emitted = commandTimeout == null
           ? pinned
           : withCommandTimeout(pinned, commandTimeout);
+      return wellFormedComments(emitted);
     }
     final buffer = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')

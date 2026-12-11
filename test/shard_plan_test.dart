@@ -162,6 +162,62 @@ void main() {
       );
     });
 
+    test('emitted manifest comments never carry -- (XML forbids it)', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <!--
+    The gate is fail-closed: --strict succeeds only at survivedCount == 0.
+    Pass --measure-weights and --command-timeout to tune a sweep.
+  -->
+  <files><file>lib/a.dart</file><file>lib/b.dart</file></files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart'],
+        count: 2,
+      );
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      final comments = RegExp(r'<!--([\s\S]*?)-->').allMatches(manifest);
+      expect(comments, isNotEmpty, reason: 'the scope comment is carried');
+      for (final comment in comments) {
+        final body = comment.group(1)!;
+        expect(
+          body,
+          isNot(contains('--')),
+          reason: 'a -- inside a comment body is not well-formed XML',
+        );
+        expect(
+          body.endsWith('-'),
+          isFalse,
+          reason: 'a body ending in - closes the comment as --->',
+        );
+      }
+    });
+
+    test('comment rewriting skips CDATA so a <!-- inside it survives', () {
+      const command = "<![CDATA[grep -- '<!--' x]]>";
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <commands><command group="t">$command</command></commands>
+  <!-- a later comment with --strict -->
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(files: <String>['lib/a.dart'], count: 1);
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(manifest, contains(command));
+      expect(manifest, contains('<!-- a later comment with - -strict -->'));
+      expect(
+        manifest,
+        isNot(contains('<!- -')),
+        reason: 'the CDATA opener must not pair with a later comment',
+      );
+    });
+
     test('rejects a shard index outside the plan', () {
       final plan = ShardPlan.partition(files: files, count: 2);
       final scope = MutationScope.parse('<mutations><files/></mutations>');
