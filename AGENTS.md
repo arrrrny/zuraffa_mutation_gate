@@ -39,6 +39,7 @@ scripts/mutation_scope_delta.sh does this diff change what the sweep judges?
                                 (byte-identical in zorphy, zuraffa_core, codegen)
 lib/src/mutation_scope.dart     mutation-scope.xml parsing, globs, exclusions
 lib/src/shard_plan.dart         deterministic partition + per-shard manifest
+lib/src/shard_aggregate.dart    N shard reports -> one verdict (fresh, complete, killed)
 lib/src/mutation_weights.dart   mutant-mass manifest
 lib/src/mutation_grade.dart     xunit report → verdict
 lib/src/mutation_survey.dart    one-off probe → named survivors
