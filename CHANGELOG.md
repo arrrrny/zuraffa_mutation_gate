@@ -1,3 +1,15 @@
+## [0.11.1] - 2026-12-11
+
+### Fixed
+
+- **The emitted shard config is well-formed XML (#9).** A comment carrying `--`
+  or a trailing `-` produced an XML document no parser accepts, so a shard's own
+  config could not be read back.
+- **`--aggregate-shards` grades only what the artifacts prove (#12).** A shard
+  with no report is no longer counted as clean: a missing or unreadable artifact
+  is reported as missing, so the aggregate cannot turn an unrun slice into a
+  pass.
+
 ## [0.11.0] - 2026-12-11
 
 ### Added
