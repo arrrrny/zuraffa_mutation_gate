@@ -196,6 +196,28 @@ void main() {
       }
     });
 
+    test('comment rewriting skips CDATA so a <!-- inside it survives', () {
+      const command = "<![CDATA[grep -- '<!--' x]]>";
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <commands><command group="t">$command</command></commands>
+  <!-- a later comment with --strict -->
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(files: <String>['lib/a.dart'], count: 1);
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(manifest, contains(command));
+      expect(manifest, contains('<!-- a later comment with - -strict -->'));
+      expect(
+        manifest,
+        isNot(contains('<!- -')),
+        reason: 'the CDATA opener must not pair with a later comment',
+      );
+    });
+
     test('rejects a shard index outside the plan', () {
       final plan = ShardPlan.partition(files: files, count: 2);
       final scope = MutationScope.parse('<mutations><files/></mutations>');

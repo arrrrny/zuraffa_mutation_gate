@@ -105,10 +105,11 @@ final class MutationScope {
       (Match match) =>
           wanted.contains((match.group(1) ?? '').trim()) ? match.group(0)! : '',
     );
-    return filtered.replaceFirstMapped(
+    final pinned = filtered.replaceFirstMapped(
       RegExp(r'<mutations(?![^>]*\bversion=)'),
       (Match _) => '<mutations version="1.2"',
     );
+    return wellFormedComments(pinned);
   }
 
   factory MutationScope.parse(String source) {
@@ -258,3 +259,45 @@ final class ScopeExclusion {
   @override
   String toString() => dotAll ? '$pattern (dotAll)' : pattern;
 }
+
+/// Makes every XML comment in [xml] legal, keeping its text.
+///
+/// `mutation_test` accepts comments XML forbids: the scope documents options
+/// as `--strict`, `--measure-weights`, `--command-timeout`, and `--` may not
+/// appear inside a comment body. `package:xml` parses it anyway, which is
+/// exactly why an emitted config looked fine while `xmllint` and every other
+/// conforming parser reject it. A comment body may also not END with `-`,
+/// since the closing delimiter would read as `--->`. The repo's own scope file
+/// is never touched; only an emitted copy is rewritten.
+///
+/// CDATA sections are copied through byte-identical and never rewritten: a
+/// `<command>` may legally carry CDATA (the only way to put a `<` in a shell
+/// command), and a literal `<!--` inside it is not a comment opener to the
+/// XML parser. Rewriting across it would pair that opener with the next real
+/// comment's `-->` and corrupt the document.
+String wellFormedComments(String xml) {
+  final cdata = RegExp(r'<!\[CDATA\[[\s\S]*?\]\]>');
+  final buffer = StringBuffer();
+  var last = 0;
+  for (final match in cdata.allMatches(xml)) {
+    buffer.write(_rewriteComments(xml.substring(last, match.start)));
+    buffer.write(match.group(0));
+    last = match.end;
+  }
+  buffer.write(_rewriteComments(xml.substring(last)));
+  return buffer.toString();
+}
+
+String _rewriteComments(String xml) =>
+    xml.replaceAllMapped(RegExp(r'<!--([\s\S]*?)-->'), (Match match) {
+      var body = match
+          .group(1)!
+          .replaceAllMapped(
+            RegExp(r'-{2,}'),
+            (Match run) => run.group(0)!.split('').join(' '),
+          );
+      if (body.endsWith('-')) {
+        body = '$body ';
+      }
+      return '<!--$body-->';
+    });
