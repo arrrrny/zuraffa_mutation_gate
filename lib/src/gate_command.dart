@@ -1098,7 +1098,7 @@ final class GateCommand {
   ///
   /// Each subdirectory is one shard's evidence: its xunit report, the files it
   /// swept, and the commit it swept. The verdict is the aggregate's — a shard
-  /// count the matrix did not deliver, a report from another commit, a union
+  /// artifact the matrix never declared, a report from another commit, a union
   /// that is not the manifest, or any survivor is a failure. Nothing here is a
   /// silent pass: a directory with no report or no file list is a gate failure,
   /// not a skip, and a sweep of empty reports passes only under
@@ -1230,14 +1230,25 @@ final class GateCommand {
       return 1;
     }
     // Suite totals of zero are not a green sweep: an empty report is how a
-    // shard that swept nothing reads as clean. The single-report path refuses
-    // it too, and only a human override with evidence may pass it.
-    if (aggregate.mutants == 0 && !options.flag('allow-zero-mutants')) {
-      stderr.writeln(
-        'mutation_gate: FAIL — $totals: a sweep of empty reports is not a '
-        'pass; pass --allow-zero-mutants when the scope is all barrels',
-      );
-      return 1;
+    // shard that swept nothing reads as clean. Judge every shard, not only the
+    // total: one empty shard among healthy ones would otherwise pass with its
+    // slice covered. The single-report path refuses it too, and only a human
+    // override with evidence may pass it.
+    if (!options.flag('allow-zero-mutants')) {
+      final empty = <String>[
+        for (final shard in aggregate.shards)
+          if (shard.mutants == 0) shard.shard,
+      ];
+      if (empty.isNotEmpty || aggregate.mutants == 0) {
+        final named = empty.isEmpty
+            ? 'no shard report produced a mutant'
+            : '${empty.join(', ')} swept no mutant';
+        stderr.writeln(
+          'mutation_gate: FAIL — $totals: $named; a sweep of empty reports is '
+          'not a pass; pass --allow-zero-mutants when the scope is all barrels',
+        );
+        return 1;
+      }
     }
     if (aggregate.undetected > 0 || aggregate.blocked > 0) {
       stderr.writeln('mutation_gate: FAIL — $totals');

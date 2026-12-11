@@ -1186,6 +1186,49 @@ Mutation: if (a || b) return 1;
       },
     );
 
+    test(
+      'one empty shard among healthy ones fails without --allow-zero-mutants',
+      () async {
+        final reports = Directory('${project.path}/shards')
+          ..createSync(recursive: true);
+        shard(
+          reports,
+          'mutation-shard-0',
+          tests: 4,
+          files: <String>['lib/a.dart'],
+        );
+        shard(
+          reports,
+          'mutation-shard-1',
+          tests: 0,
+          files: <String>['lib/src/b.dart'],
+        );
+
+        final code = await GateCommand(log: (_) {}).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+        ]);
+
+        expect(code, 1);
+
+        final allowed = await GateCommand(log: (_) {}).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--allow-zero-mutants',
+        ]);
+
+        expect(allowed, 0);
+      },
+    );
+
     test('--strict fails a swept file that produced no mutant', () async {
       final reports = Directory('${project.path}/shards')
         ..createSync(recursive: true);

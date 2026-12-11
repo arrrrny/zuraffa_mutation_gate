@@ -112,7 +112,10 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf shard-out
-          dart run mutation_test -f all -o shard-out shard-${{ matrix.shard }}.xml
+          mkdir -p shard-out
+          # Write the evidence before the sweep: `set -e` stops the step when a
+          # mutant survives, and the upload is `if: always()` — written after,
+          # the artifact would ship a report with neither marker.
           git rev-parse HEAD > shard-out/mutation-run.head
           # The aggregate reads the files each shard swept, so the shard job
           # must write them: without this the union is empty and every scoped
@@ -121,6 +124,7 @@ jobs:
           dart run bin/zmutation_gate.dart \
             --config "shard-${{ matrix.shard }}.xml" \
             --list-scope > shard-out/mutation-shard-files
+          dart run mutation_test -f all -o shard-out shard-${{ matrix.shard }}.xml
       - name: 100% mutation gate (shard ${{ matrix.shard }}/${{ env.shard_count }})
         if: steps.emit.outputs.run == 'true'
         run: |
