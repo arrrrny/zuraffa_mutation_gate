@@ -116,9 +116,10 @@ final class ShardPlan {
         RegExp(r'<mutations(?![^>]*\bversion=)'),
         (Match _) => '<mutations version="1.2"',
       );
-      return commandTimeout == null
+      final emitted = commandTimeout == null
           ? pinned
           : withCommandTimeout(pinned, commandTimeout);
+      return _wellFormedComments(emitted);
     }
     final buffer = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
@@ -158,6 +159,29 @@ final class ShardPlan {
           return element.replaceFirst(existing, 'timeout="$seconds"');
         }
         return element.replaceFirst('<command', '<command timeout="$seconds"');
+      });
+
+  /// Makes every XML comment in [xml] legal, keeping its text.
+  ///
+  /// `mutation_test` accepts comments XML forbids: the scope documents options
+  /// as `--strict`, `--measure-weights`, `--command-timeout`, and `--` may not
+  /// appear inside a comment body. `package:xml` parses it anyway, which is
+  /// exactly why the emitted shard config looked fine while `xmllint` and every
+  /// other conforming parser reject it. A comment body may also not END with
+  /// `-`, since the closing delimiter would read as `--->`. The repo's own
+  /// scope file is never touched; only the emitted copy is rewritten.
+  static String _wellFormedComments(String xml) =>
+      xml.replaceAllMapped(RegExp(r'<!--([\s\S]*?)-->'), (Match match) {
+        var body = match
+            .group(1)!
+            .replaceAllMapped(
+              RegExp(r'-{2,}'),
+              (Match run) => run.group(0)!.split('').join(' '),
+            );
+        if (body.endsWith('-')) {
+          body = '$body ';
+        }
+        return '<!--$body-->';
       });
 
   static String _escapeXml(String value) => value
