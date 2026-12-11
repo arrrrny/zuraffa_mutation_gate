@@ -1,3 +1,34 @@
+## [0.11.0] - 2026-12-11
+
+### Added
+
+- **`--aggregate-shards DIR --shards N` grades a sharded sweep from the
+  artifacts it left on disk.** Every repo used to hand-roll this in CI shell: a
+  `for` loop over `shard-reports/mutation-shard-*`, a count against the matrix,
+  a `tr -d` of each `mutation-run.head` against HEAD, a `sort` of the union
+  against the manifest, and then a `cat` of the per-shard verdicts. Three
+  copies of that loop is how one repo ends up accepting a stale shard, or a
+  shard short, while the fifteen green ones are read as the verdict.
+
+  `ShardAggregate` is the model and it is pure: the caller reads the files, the
+  aggregate decides. It reports the four ways a sharded sweep lies —
+  `expected N shard artifacts, found M`, a shard `swept <sha>, but the commit
+  under test is <sha>`, `no shard swept <file>`, `<file> was swept but is not in
+  the scope manifest` — together, in a stable order, rather than the first one
+  a shell loop happened to hit. A subdirectory with no xunit report is a gate
+  failure, never a skip.
+
+  Measured: `lib/src/shard_aggregate.dart` is 14 mutants, all killed, so it
+  enters `mutation-scope.xml` in this release (rule 6) rather than the backlog.
+
+### Notes
+
+- `zorphy`/`zuraffa_core`/`zuraffa_codegen` can drop their aggregation step for:
+
+  ```
+  dart run zuraffa_mutation_gate:zmutation_gate --aggregate-shards shard-reports --shards 16
+  ```
+
 ## [0.10.0] - 2026-12-10
 
 ### Added

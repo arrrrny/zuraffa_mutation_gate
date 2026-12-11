@@ -971,4 +971,193 @@ Mutation: if (a || b) return 1;
       expect(code, 2);
     });
   });
+
+  group('--aggregate-shards', () {
+    void shard(
+      Directory root,
+      String name, {
+      required int tests,
+      int failures = 0,
+      int errors = 0,
+      String head = 'abc123',
+      List<String> files = const <String>['lib/a.dart'],
+    }) {
+      final dir = Directory('${root.path}/$name')..createSync(recursive: true);
+      File('${dir.path}/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="$tests" failures="$failures" '
+        'errors="$errors"/></testsuites>',
+      );
+      File('${dir.path}/mutation-run.head').writeAsStringSync('$head\n');
+      File('${dir.path}/mutation-shard-files')
+          .writeAsStringSync('${files.join('\n')}\n');
+    }
+
+    test('passes when every shard is fresh, complete and clean', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 4,
+        files: <String>['lib/a.dart'],
+      );
+      shard(
+        reports,
+        'mutation-shard-1',
+        tests: 6,
+        files: <String>['lib/src/b.dart'],
+      );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+      ]);
+
+      expect(code, 0);
+      final joined = lines.join('\n');
+      expect(
+        joined,
+        contains('mutation-shard-0 — 4 mutants, 0 undetected, 0 blocked'),
+      );
+      expect(joined, contains('mutation-shard-1 — 6 mutants'));
+      expect(
+        joined,
+        contains('pass — 2 shard reports, 10 mutants, 0 undetected, 0 blocked'),
+      );
+    });
+
+    test('fails on a shard count the matrix did not deliver', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 4,
+        files: <String>['lib/a.dart'],
+      );
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+      ]);
+
+      expect(code, 1);
+    });
+
+    test('fails on a shard swept at another commit', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 4,
+        files: <String>['lib/a.dart'],
+      );
+      shard(
+        reports,
+        'mutation-shard-1',
+        tests: 6,
+        head: 'older',
+        files: <String>['lib/src/b.dart'],
+      );
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+      ]);
+
+      expect(code, 1);
+    });
+
+    test('fails on a surviving mutant anywhere in the union', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 4,
+        files: <String>['lib/a.dart'],
+      );
+      shard(
+        reports,
+        'mutation-shard-1',
+        tests: 6,
+        failures: 2,
+        files: <String>['lib/src/b.dart'],
+      );
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+      ]);
+
+      expect(code, 1);
+    });
+
+    test('fails on a shard with no report instead of skipping it', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 4,
+        files: <String>['lib/a.dart'],
+      );
+      Directory('${reports.path}/mutation-shard-1').createSync();
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+      ]);
+
+      expect(code, 1);
+    });
+
+    test('is a usage error without a shard count or a directory', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+
+      expect(
+        await GateCommand(log: (String _) {})
+            .run(<String>['--aggregate-shards', reports.path]),
+        2,
+      );
+      expect(
+        await GateCommand(log: (String _) {}).run(<String>[
+          '--aggregate-shards',
+          '${project.path}/missing',
+          '--shards',
+          '2',
+        ]),
+        2,
+      );
+      expect(
+        await GateCommand(
+          log: (String _) {},
+        ).run(<String>['--aggregate-shards', reports.path, '--shards', 'nope']),
+        2,
+      );
+    });
+  });
 }

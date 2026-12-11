@@ -4,3 +4,4 @@ lib/src/evidence_grade.dart 19
 lib/src/mutation_grade.dart 28
 lib/src/mutation_survey.dart 12
 lib/src/mutation_weights.dart 20
+lib/src/shard_aggregate.dart 14

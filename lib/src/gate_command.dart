@@ -8,6 +8,7 @@ import 'mutation_grade.dart';
 import 'mutation_scope.dart';
 import 'mutation_survey.dart';
 import 'mutation_weights.dart';
+import 'shard_aggregate.dart';
 import 'shard_plan.dart';
 
 /// Runs `mutation_test` and returns its exit code.
@@ -242,6 +243,28 @@ final class GateCommand {
       negatable: false,
       help: 'Fail on a scoped file that produced no mutant.',
     )
+    ..addOption(
+      'aggregate-shards',
+      help:
+          'Grade a sharded sweep: the directory holding every shard artifact '
+          '(`mutation-test.xunit.xml`, `mutation-shard-files` and '
+          '`mutation-run.head` per subdirectory). Prints one row per shard, '
+          'then the totals, and fails on a missing shard, a stale one, a union '
+          'that is not the scope manifest, or any surviving mutant.',
+    )
+    ..addOption(
+      'shards',
+      help:
+          'Shard count the matrix declared. Read with --aggregate-shards: a '
+          'sweep that scheduled N shards and delivered fewer has not covered '
+          'the scope, however green the ones it delivered are.',
+    )
+    ..addOption(
+      'expect-head',
+      help:
+          'The commit the shard reports must have been swept at. Defaults to '
+          'HEAD. Read with --aggregate-shards.',
+    )
     ..addFlag('json', negatable: false, help: 'Print the verdict as JSON.')
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
@@ -334,6 +357,11 @@ final class GateCommand {
         log(file);
       }
       return 0;
+    }
+
+    final aggregateDir = options.option('aggregate-shards');
+    if (aggregateDir != null) {
+      return _aggregateShards(aggregateDir, options, scopeFiles);
     }
 
     final changedOut = options.option('emit-changed-config');
@@ -1063,6 +1091,114 @@ final class GateCommand {
   }
 
   /// Reports a usage error and returns the CLI's exit code for one.
+  /// Grades a sharded sweep from the artifacts it left on disk.
+  ///
+  /// Each subdirectory is one shard's evidence: its xunit report, the files it
+  /// swept, and the commit it swept. The verdict is the aggregate's — a shard
+  /// count the matrix did not deliver, a report from another commit, a union
+  /// that is not the manifest, or any survivor is a failure. Nothing here is a
+  /// silent pass: a directory with no report is a gate failure, not a skip.
+  Future<int> _aggregateShards(
+    String root,
+    ArgResults options,
+    List<String> scopeFiles,
+  ) async {
+    final directory = Directory(root);
+    if (!directory.existsSync()) {
+      return _usage('no shard report directory at $root');
+    }
+
+    final expected = options.option('shards');
+    final expectedShards = expected == null ? null : int.tryParse(expected);
+    if (expected != null && (expectedShards == null || expectedShards < 1)) {
+      return _usage('--shards needs a positive number, not "$expected"');
+    }
+    if (expectedShards == null) {
+      return _usage(
+        '--aggregate-shards needs --shards <count> to judge a full sweep',
+      );
+    }
+
+    final expectedHead = options.option('expect-head') ?? await _headSha();
+    if (expectedHead == null) {
+      return _usage(
+        'cannot read HEAD; pass --expect-head <sha> so shard freshness is judged',
+      );
+    }
+
+    final entries = directory
+        .listSync()
+        .whereType<Directory>()
+        .map((Directory d) => d.path)
+        .toList();
+    entries.sort();
+
+    final shards = <ShardEvidence>[];
+    for (final path in entries) {
+      final name = path.split(Platform.pathSeparator).last;
+      final report = _findReport(path);
+      if (report == null) {
+        stderr.writeln('mutation_gate: FAIL — $name carries no xunit report');
+        return 1;
+      }
+      final EvidenceGrade grade;
+      try {
+        grade = EvidenceGrade.parse(report.readAsStringSync());
+      } on FormatException catch (error) {
+        stderr.writeln('mutation_gate: FAIL — $name: ${error.message}');
+        return 1;
+      }
+      final files = File('$path/mutation-shard-files');
+      final head = File('$path/mutation-run.head');
+      shards.add(
+        ShardEvidence(
+          shard: name,
+          mutants: grade.tests,
+          undetected: grade.failures,
+          blocked: grade.errors,
+          head: head.existsSync() ? head.readAsStringSync().trim() : '',
+          files: files.existsSync()
+              ? <String>[
+                  for (final line in files.readAsLinesSync())
+                    if (line.trim().isNotEmpty) line.trim(),
+                ]
+              : const <String>[],
+        ),
+      );
+    }
+
+    final aggregate = ShardAggregate(shards);
+    for (final shard in aggregate.shards) {
+      log(
+        'mutation_gate: ${shard.shard} — ${shard.mutants} mutants, '
+        '${shard.undetected} undetected, ${shard.blocked} blocked',
+      );
+    }
+    final totals =
+        '${aggregate.mutants} mutants, ${aggregate.undetected} undetected, '
+        '${aggregate.blocked} blocked';
+    final problems = aggregate.problems(
+      expectedShards: expectedShards,
+      expectedHead: expectedHead,
+      scopeFiles: scopeFiles,
+    );
+    if (problems.isNotEmpty) {
+      stderr.writeln('mutation_gate: FAIL — the shard evidence is incomplete:');
+      for (final problem in problems) {
+        stderr.writeln('    $problem');
+      }
+      return 1;
+    }
+    if (aggregate.undetected > 0 || aggregate.blocked > 0) {
+      stderr.writeln('mutation_gate: FAIL — $totals');
+      return 1;
+    }
+    log(
+      'mutation_gate: pass — ${aggregate.shards.length} shard reports, $totals',
+    );
+    return 0;
+  }
+
   int _usage(String message) {
     stderr.writeln('mutation_gate: $message');
     return 2;
