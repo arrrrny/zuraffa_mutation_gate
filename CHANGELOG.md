@@ -11,12 +11,31 @@
   shard short, while the fifteen green ones are read as the verdict.
 
   `ShardAggregate` is the model and it is pure: the caller reads the files, the
-  aggregate decides. It reports the four ways a sharded sweep lies —
-  `expected N shard artifacts, found M`, a shard `swept <sha>, but the commit
-  under test is <sha>`, `no shard swept <file>`, `<file> was swept but is not in
-  the scope manifest` — together, in a stable order, rather than the first one
-  a shell loop happened to hit. A subdirectory with no xunit report is a gate
+  aggregate decides. It reports the ways a sharded sweep lies — `expected at
+  most N shard artifacts, found M`, a shard `swept <sha>, but the commit under
+  test is <sha>`, `no shard swept <file>`, `<file> was swept but is not in the
+  scope manifest` — together, in a stable order, rather than the first one a
+  shell loop happened to hit. A subdirectory with no xunit report is a gate
   failure, never a skip.
+
+### Fixed
+
+- **The sharded aggregate no longer passes what its own pipeline cannot
+  prove.**
+  - The shard job now writes `mutation-shard-files` (the emitted shard
+    config's scope, via `--list-scope`), so the union check sees what each
+    shard swept instead of reporting every scoped file unswept.
+  - A sweep of empty reports fails: `0 mutants` passes only under
+    `--allow-zero-mutants`, once the shard file lists cover the scope.
+  - `--strict` is honored in the aggregate path: a file in a shard's slice
+    with no per-mutant row fails, and a totals-only report that cannot prove
+    per-file counts is refused rather than read as non-strict.
+  - `--shards` is one-sided: more artifacts than the matrix declared is
+    named, while fewer is fine when the union covers the manifest (a slice
+    that owns no file uploads nothing).
+  - A missing `mutation-run.head` or `mutation-shard-files` is named as
+    missing, and `--expect-head ''` means HEAD rather than a commit no shard
+    can match.
 
   Measured: `lib/src/shard_aggregate.dart` is 14 mutants, all killed, so it
   enters `mutation-scope.xml` in this release (rule 6) rather than the backlog.

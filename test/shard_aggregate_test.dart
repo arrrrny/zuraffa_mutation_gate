@@ -37,6 +37,13 @@ void main() {
         ],
       );
     });
+
+    test('a shard with no head marker is named as missing', () {
+      expect(
+        _shard('mutation-shard-7', head: '').problems(expectedHead: 'abc123'),
+        <String>['mutation-shard-7: carries no mutation-run.head'],
+      );
+    });
   });
 
   group('ShardAggregate totals', () {
@@ -94,9 +101,21 @@ void main() {
       expect(problems(consistent()), isEmpty);
     });
 
-    test('a missing shard is named against the count the matrix declared', () {
-      expect(problems(consistent(), expectedShards: 3), <String>[
-        'expected 3 shard artifacts, found 2',
+    test('fewer shards is fine when the union covers the manifest', () {
+      // A slice that owns no file is skipped and uploads no artifact, so a
+      // complete sweep can deliver fewer artifacts than the matrix scheduled.
+      expect(problems(consistent(), expectedShards: 3), isEmpty);
+    });
+
+    test('more shards than the matrix declared is named', () {
+      final aggregate = ShardAggregate(<ShardEvidence>[
+        _shard('s0', files: const <String>['lib/a.dart']),
+        _shard('s1', files: const <String>['lib/b.dart']),
+        _shard('s2', files: const <String>[]),
+      ]);
+
+      expect(problems(aggregate, expectedShards: 2), <String>[
+        'expected at most 2 shard artifacts, found 3',
       ]);
     });
 
@@ -138,7 +157,6 @@ void main() {
       ]);
 
       expect(problems(aggregate), <String>[
-        'expected 2 shard artifacts, found 1',
         's0: swept older, but the commit under test is abc123',
         'no shard swept lib/a.dart',
         'no shard swept lib/b.dart',

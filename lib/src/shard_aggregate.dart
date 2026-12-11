@@ -48,9 +48,12 @@ final class ShardEvidence {
   /// A report is evidence for one commit. A shard swept before the commit under
   /// review describes a tree that no longer exists, so a survivor it never had
   /// and a mutant the commit added are both invisible — it is a hold, and a
-  /// hold is never a pass.
+  /// hold is never a pass. A missing `mutation-run.head` is named as missing,
+  /// never rendered as an empty commit that is "stale".
   List<String> problems({required String expectedHead}) => <String>[
-    if (head != expectedHead)
+    if (head.isEmpty)
+      '$shard: carries no mutation-run.head'
+    else if (head != expectedHead)
       '$shard: swept $head, but the commit under test is $expectedHead',
   ];
 }
@@ -104,21 +107,25 @@ final class ShardAggregate {
 
   /// Why this aggregate cannot be the verdict, if it cannot.
   ///
-  /// [expectedShards] is the count the matrix declared: a sweep that scheduled
-  /// sixteen shards and delivered fifteen has not covered the scope, however
-  /// green the fifteen are. [expectedHead] is the commit under test, checked on
-  /// every shard. [scopeFiles] is the manifest's file list, and the union of
-  /// the shards' must equal it exactly — a missing file is a slice nobody
-  /// swept, and an extra file is a slice the manifest does not govern.
+  /// [expectedShards] is the count the matrix declared. The count check is
+  /// one-sided: a slice that owns no file is skipped and uploads no artifact,
+  /// so a complete sweep may deliver fewer than the matrix scheduled. Whether
+  /// a missing artifact lost anything is decided by the union check, never by
+  /// the count. More artifacts than the matrix declared is suspicious and
+  /// named. [expectedHead] is the commit under test, checked on every shard.
+  /// [scopeFiles] is the manifest's file list, and the union of the shards'
+  /// must equal it exactly — a missing file is a slice nobody swept, and an
+  /// extra file is a slice the manifest does not govern.
   List<String> problems({
     required int expectedShards,
     required String expectedHead,
     required List<String> scopeFiles,
   }) {
     final problems = <String>[];
-    if (shards.length != expectedShards) {
+    if (shards.length > expectedShards) {
       problems.add(
-        'expected $expectedShards shard artifacts, found ${shards.length}',
+        'expected at most $expectedShards shard artifacts, '
+        'found ${shards.length}',
       );
     }
     for (final shard in shards) {
