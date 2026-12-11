@@ -114,6 +114,13 @@ jobs:
           rm -rf shard-out
           dart run mutation_test -f all -o shard-out shard-${{ matrix.shard }}.xml
           git rev-parse HEAD > shard-out/mutation-run.head
+          # The aggregate reads the files each shard swept, so the shard job
+          # must write them: without this the union is empty and every scoped
+          # file reads as unswept. The emitted config IS the slice the sweep
+          # ran, so resolve it through the gate rather than re-parsing XML.
+          dart run bin/zmutation_gate.dart \
+            --config "shard-${{ matrix.shard }}.xml" \
+            --list-scope > shard-out/mutation-shard-files
       - name: 100% mutation gate (shard ${{ matrix.shard }}/${{ env.shard_count }})
         if: steps.emit.outputs.run == 'true'
         run: |
