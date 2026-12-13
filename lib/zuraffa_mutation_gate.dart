@@ -14,3 +14,4 @@ export 'src/mutation_survey.dart' show MutationSurvey;
 export 'src/mutation_weights.dart' show MutationWeights;
 export 'src/shard_aggregate.dart' show ShardAggregate, ShardEvidence;
 export 'src/shard_plan.dart' show ShardPlan;
+export 'src/workspace.dart' show Workspace, WorkspacePackage;

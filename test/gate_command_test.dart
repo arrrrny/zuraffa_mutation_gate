@@ -6,6 +6,25 @@ import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 void main() {
   late Directory project;
 
+  void wsWrite(String path, String content) {
+    File('${project.path}/$path')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(content);
+  }
+
+  void wsGit(List<String> args) => Process.runSync('git', <String>[
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    ...args,
+  ], workingDirectory: project.path);
+
+  void wsCommit(String message) {
+    wsGit(<String>['add', '-A']);
+    wsGit(<String>['commit', '-qm', message]);
+  }
+
   setUp(() {
     project = Directory.systemTemp.createTempSync('zmg_');
     Directory('${project.path}/lib/src').createSync(recursive: true);
@@ -433,7 +452,7 @@ void main() {
         .run(<String>['--base', 'HEAD~1']);
 
     expect(code, 0);
-    expect(lines.join('\n'), contains('touches no file in the mutation scope'));
+    expect(lines.join('\n'), contains('SKIPPED: diff touches no scoped files'));
   });
 
   test(
@@ -480,7 +499,7 @@ void main() {
       );
       expect(
         lines.join('\n'),
-        contains('touches no file in the mutation scope'),
+        contains('SKIPPED: diff touches no scoped files'),
       );
     },
   );
@@ -1427,6 +1446,323 @@ Mutation: if (a || b) return 1;
           log: (String _) {},
         ).run(<String>['--aggregate-shards', reports.path, '--shards', 'nope']),
         2,
+      );
+    });
+  });
+
+  group('--min-kill-rate', () {
+    String rowsReport() => '''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:1" name="m1"><failure/></testcase>
+  <testcase classname="lib/src/b.dart:1" name="m2"/>
+</testsuite></testsuites>
+''';
+
+    String totalsReport() => '''
+<testsuites><testsuite tests="10" failures="1" errors="0">
+  <testcase classname="lib/a.dart:1" name="m1"><failure/></testcase>
+</testsuite></testsuites>
+''';
+
+    test('rejects a rate outside 0..100 or not a number', () async {
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync(rowsReport());
+      for (final bad in <String>['101', '-1', 'nope']) {
+        expect(
+          await GateCommand(log: (_) {})
+              .run(<String>['--report', report.path, '--min-kill-rate', bad]),
+          2,
+          reason: bad,
+        );
+      }
+    });
+
+    test(
+      'the row path passes at a floor it reaches and fails above it',
+      () async {
+        final report = File('${project.path}/report.xml')
+          ..writeAsStringSync(rowsReport());
+
+        expect(
+          await GateCommand(log: (_) {})
+              .run(<String>['--report', report.path, '--min-kill-rate', '50']),
+          0,
+        );
+        expect(
+          await GateCommand(log: (_) {})
+              .run(<String>['--report', report.path, '--min-kill-rate', '51']),
+          1,
+        );
+        expect(
+          await GateCommand(log: (_) {}).run(<String>['--report', report.path]),
+          1,
+          reason: 'the default floor is 100',
+        );
+      },
+    );
+
+    test('the totals path applies the same floor', () async {
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync(totalsReport());
+
+      expect(
+        await GateCommand(log: (_) {})
+            .run(<String>['--report', report.path, '--min-kill-rate', '90']),
+        0,
+      );
+      expect(
+        await GateCommand(log: (_) {})
+            .run(<String>['--report', report.path, '--min-kill-rate', '91']),
+        1,
+      );
+      expect(
+        await GateCommand(log: (_) {}).run(<String>['--report', report.path]),
+        1,
+      );
+    });
+
+    test('an empty report never passes on the rate alone', () async {
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync('<testsuites><testsuite tests="0"/></testsuites>');
+
+      expect(
+        await GateCommand(log: (_) {})
+            .run(<String>['--report', report.path, '--min-kill-rate', '0']),
+        1,
+      );
+    });
+  });
+
+  group('--auto-workspace', () {
+    setUp(() {
+      wsWrite('pubspec.yaml', 'name: root\nworkspace:\n  - packages/foo\n');
+      wsWrite(
+        'packages/foo/pubspec.yaml',
+        'name: foo\ndependencies:\n  flutter:\n    sdk: flutter\n',
+      );
+      wsWrite('packages/foo/lib/a.dart', '// sub\n');
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+</mutations>
+''');
+      wsGit(<String>['init', '-q']);
+      wsCommit('base');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed\n');
+      wsCommit('touch the sub-package');
+    });
+
+    test('routes an emitted slice to its owning package command', () async {
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed.xml').readAsStringSync();
+      expect(emitted, contains('<file>packages/foo/lib/a.dart</file>'));
+      expect(
+        emitted,
+        contains(
+          '<package root="packages/foo" '
+          'test-command="flutter test --concurrency=2"/>',
+        ),
+      );
+      expect(emitted, isNot(contains('<package root="."')));
+    });
+
+    test('an explicit manifest package wins over discovery', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <package root="packages/foo" test-command="dart test -j 2"/>
+</mutations>
+''');
+      wsCommit('pin the sub-package command');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed again\n');
+      wsCommit('touch the sub-package again');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/changed.xml').readAsStringSync(),
+        contains(
+          '<package root="packages/foo" test-command="dart test -j 2"/>',
+        ),
+      );
+    });
+  });
+
+  group('--run package routing', () {
+    setUp(() {
+      wsWrite('packages/foo/lib/a.dart', '// sub\n');
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test">dart test</command>
+  </commands>
+  <package root="." test-command="dart test -j 2"/>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+    });
+
+    test('sweeps each package in its own directory with its own command', () async {
+      final calls = <String>[];
+      final commands = <String, String>{};
+      Future<int> runner(String config, String out, String package) async {
+        calls.add(package);
+        final source = File(config).readAsStringSync();
+        commands[package] = RegExp(r'<command[^>]*>([^<]*)</command>')
+            .firstMatch(source)!
+            .group(1)!;
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(source)
+            .map((RegExpMatch m) => m.group(1)!)
+            .toList();
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '${files.map((String f) => '<testcase classname="$f:1" name="m"/>').join()}'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+        <String>[
+          '--config',
+          'mutation-scope.xml',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+        ],
+      );
+
+      expect(code, 0);
+      expect(calls, <String>['.', 'packages/foo']);
+      expect(commands['.'], 'dart test -j 2');
+      expect(commands['packages/foo'], 'flutter test --concurrency=2');
+      expect(
+        File('${project.path}/mutation-out/packages_foo/scope.xml')
+            .readAsStringSync(),
+        contains('<file>lib/a.dart</file>'),
+        reason: 'the sub-package sweep resolves its own files from its root',
+      );
+    });
+
+    test('a survivor in any package fails the aggregate', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        final survivor = package == 'packages/foo' ? '<failure/>' : '';
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m">$survivor</testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: (_) {},
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+      expect(code, 1);
+    });
+
+    test(
+      'a sweep that writes no report is not graded from its manifest',
+      () async {
+        Future<int> runner(String config, String out, String package) async =>
+            1;
+
+        final code = await GateCommand(
+          sweepRunner: runner,
+          log: (_) {},
+        ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+        expect(code, 2);
+      },
+    );
+
+    test('an empty package report is not a pass', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File(
+          '$out/mutation-test.xunit.xml',
+        ).writeAsStringSync('<testsuites><testsuite tests="0"/></testsuites>');
+        return 0;
+      }
+
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: (_) {},
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+      expect(code, 1);
+    });
+
+    test('the floor is the aggregate verdict, not a per-package one', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        final total = package == '.' ? 2 : 4;
+        final survivors = package == '.' ? 1 : 0;
+        final cases = <String>[
+          for (var i = 0; i < total; i++)
+            '<testcase classname="lib/a.dart:${i + 1}" name="m$i">'
+                '${i < survivors ? '<failure/>' : ''}</testcase>',
+        ].join();
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>$cases</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      // 5 of 6 killed is 83%: the root package is at 50% but the one verdict
+      // meets an 80% floor, and misses an 84% one.
+      expect(
+        await GateCommand(sweepRunner: runner, log: (_) {}).run(<String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--min-kill-rate',
+          '80',
+        ]),
+        0,
+      );
+      expect(
+        await GateCommand(sweepRunner: runner, log: (_) {}).run(<String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--min-kill-rate',
+          '84',
+        ]),
+        1,
       );
     });
   });

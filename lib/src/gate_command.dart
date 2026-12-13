@@ -10,6 +10,7 @@ import 'mutation_survey.dart';
 import 'mutation_weights.dart';
 import 'shard_aggregate.dart';
 import 'shard_plan.dart';
+import 'workspace.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -179,6 +180,24 @@ final class GateCommand {
       help: 'Mass-weight manifest used to partition the scope.',
     )
     ..addFlag(
+      'auto-workspace',
+      negatable: false,
+      help:
+          'Discover the root package and every federated sub-package '
+          '(`workspace:` entries and `packages/*` with a `pubspec.yaml`) and '
+          'route each changed file to its nearest enclosing package test '
+          'command. Explicit `<package>` blocks in the scope manifest win per '
+          'root.',
+    )
+    ..addOption(
+      'min-kill-rate',
+      defaultsTo: '100',
+      help:
+          'Minimum percentage of mutants that must be killed for the gate to '
+          'pass, 0..100. Defaults to 100 (the Tier 1 gate); a diff-only Tier '
+          '2/3 PR gate may pass a lower floor.',
+    )
+    ..addFlag(
       'include-generated',
       negatable: false,
       help:
@@ -312,9 +331,18 @@ final class GateCommand {
       stderr.writeln('mutation_gate: $error');
       return 2;
     }
-    final scope = parsed.withGenerated(
-      include: options.flag('include-generated'),
+    final scope = _withWorkspace(
+      parsed.withGenerated(include: options.flag('include-generated')),
+      options.flag('auto-workspace'),
     );
+
+    final killRateRaw = options.option('min-kill-rate')!;
+    final minKillRate = int.tryParse(killRateRaw.trim());
+    if (minKillRate == null || minKillRate < 0 || minKillRate > 100) {
+      return _usage(
+        '--min-kill-rate needs a number between 0 and 100, not "$killRateRaw"',
+      );
+    }
 
     // The manifest is the REPORT's namespace, not the diff's: `mutation_test`
     // writes each file's `classname` exactly as the manifest spells it, so the
@@ -566,8 +594,8 @@ final class GateCommand {
       // reaches nothing gated still has to produce the evidence it committed.
       if (touched.isEmpty && !requireReport) {
         log(
-          'mutation_gate: pass — $base..$head touches no file in the mutation '
-          'scope (${gatedPaths.join(', ')})',
+          'mutation_gate: SKIPPED: diff touches no scoped files '
+          '($base..$head outside ${gatedPaths.join(', ')})',
         );
         return 0;
       }
@@ -625,6 +653,22 @@ final class GateCommand {
     }
 
     final reportPath = options.option('report');
+    // Federated routing: every mutant runs its OWN package's test command in
+    // that package's directory. Grading the root suite for a sub-package mutant
+    // reports a survivor that is only an import the root suite never had.
+    if (scope.packages.isNotEmpty &&
+        runConfig != null &&
+        reportPath == null &&
+        shardSpec == null) {
+      return _runPackages(
+        scope: scope,
+        configPath: effectiveConfig,
+        files: shardFiles,
+        outDir: options.option('out')!,
+        minKillRate: minKillRate,
+        json: options.flag('json'),
+      );
+    }
     if (reportPath == null && requireReport) {
       stderr.writeln(
         'mutation_gate: FAIL — no mutation report was supplied '
@@ -742,7 +786,18 @@ final class GateCommand {
           }
         }
       }
-      return evidence.passed ? 0 : 1;
+      if (evidence.tests == 0) {
+        return evidence.passed ? 0 : 1;
+      }
+      final rate = killRate(evidence.tests, evidence.notKilled);
+      if (rate < minKillRate) {
+        stderr.writeln(
+          'mutation_gate: FAIL — kill rate $rate% is below the '
+          '--min-kill-rate floor of $minKillRate%',
+        );
+        return 1;
+      }
+      return 0;
     }
 
     final grade = _tryRows(source);
@@ -761,7 +816,11 @@ final class GateCommand {
         log(line);
       }
     }
-    return _exitCode(graded, strict: options.flag('strict'));
+    return _exitCode(
+      graded,
+      strict: options.flag('strict'),
+      minKillRate: minKillRate,
+    );
   }
 
   /// Parses mutant rows, or null when the document is not a report at all.
@@ -858,12 +917,20 @@ final class GateCommand {
   /// `mutation_test` names its output after the requested format and the tool
   /// version has moved that name before, so the gate finds the report rather
   /// than pinning a filename it does not own.
+  ///
+  /// The gate writes its own manifests into the directory it sweeps into, so a
+  /// manifest is never a report: without this skip, a sweep that wrote nothing
+  /// "finds" the manifest, parses it to an empty grade, and passes.
   static File? _findReport(String outDir) {
     final dir = Directory(outDir);
     if (!dir.existsSync()) return null;
+    const manifests = <String>{'scope.xml', 'shard-scope.xml'};
     final reports = <File>[
       for (final entity in dir.listSync())
-        if (entity is File && entity.path.endsWith('.xml')) entity,
+        if (entity is File &&
+            entity.path.endsWith('.xml') &&
+            !manifests.contains(entity.uri.pathSegments.last))
+          entity,
     ]..sort((File a, File b) => a.path.compareTo(b.path));
     if (reports.isEmpty) return null;
     for (final report in reports) {
@@ -1360,17 +1427,35 @@ final class GateCommand {
     }
   }
 
-  static int _exitCode(MutationGrade grade, {required bool strict}) {
-    if (!grade.passed) {
-      if (grade.survivors.isNotEmpty) {
-        return 1;
-      }
-      if (strict && grade.zeroMutantFiles.isNotEmpty) {
-        return 1;
-      }
+  static int _exitCode(
+    MutationGrade grade, {
+    required bool strict,
+    int minKillRate = 100,
+  }) {
+    if (gradeKillRate(grade) < minKillRate) {
+      return 1;
+    }
+    if (strict && grade.zeroMutantFiles.isNotEmpty) {
+      return 1;
     }
     return 0;
   }
+
+  /// The percentage of judged mutants [grade] killed.
+  ///
+  /// Excluded mutants are proofs of equivalence, not misses: they leave the
+  /// denominator instead of counting as survivors.
+  static int gradeKillRate(MutationGrade grade) => killRate(
+    grade.mutants.length - grade.excludedCount,
+    grade.survivors.length,
+  );
+
+  /// `(total - notKilled) / total` as a whole percentage.
+  ///
+  /// An empty sweep is 100: the floor is a verdict about mutants that ran,
+  /// and the empty-report failure is decided before this is ever consulted.
+  static int killRate(int total, int notKilled) =>
+      total <= 0 ? 100 : ((total - notKilled) * 100) ~/ total;
 
   MutationWeights _weights(String? path) {
     if (path == null || !File(path).existsSync()) {
@@ -1378,6 +1463,150 @@ final class GateCommand {
     }
     return MutationWeights.parse(File(path).readAsStringSync());
   }
+
+  /// [scope] with the workspace routing table discovered from the tree.
+  ///
+  /// Explicit `<package>` blocks win per root: a manifest that pins a package's
+  /// command is a decision, and discovery only fills the roots it did not.
+  MutationScope _withWorkspace(MutationScope scope, bool discover) {
+    if (!discover) {
+      return scope;
+    }
+    final discovered = Workspace.discover().packages;
+    return scope.withPackages(<WorkspacePackage>[
+      ...scope.packages,
+      for (final package in discovered)
+        if (!scope.packages.any(
+          (WorkspacePackage declared) => declared.root == package.root,
+        ))
+          package,
+    ]);
+  }
+
+  /// Sweeps each package's files with that package's own command and grades
+  /// every report, aggregating one kill rate.
+  ///
+  /// A root sweep of a federated workspace imports no sub-package, so every
+  /// sub-package mutant survives a suite that never ran its tests. Routing the
+  /// files to their owner is the difference between a real verdict and a false
+  /// red.
+  Future<int> _runPackages({
+    required MutationScope scope,
+    required String configPath,
+    required List<String> files,
+    required String outDir,
+    required int minKillRate,
+    required bool json,
+  }) async {
+    final fallback = WorkspacePackage(
+      root: '.',
+      testCommand: _scopeCommands(configPath).firstOrNull ?? 'dart test -j 2',
+    );
+    final owners = <String, WorkspacePackage>{};
+    final groups = <String, List<String>>{};
+    for (final file in files) {
+      final owner = scope.packageFor(file) ?? fallback;
+      owners[owner.root] = owner;
+      groups.putIfAbsent(owner.root, () => <String>[]).add(file);
+    }
+    final roots = groups.keys.toList()..sort();
+    var judged = 0;
+    var notKilled = 0;
+    for (final root in roots) {
+      final package = owners[root]!;
+      final packageFiles = groups[root]!;
+      final dir = '$outDir/${root == '.' ? 'root' : root.replaceAll('/', '_')}';
+      final config = File('$dir/scope.xml')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(_packageManifest(package, packageFiles));
+      final exit = await sweepRunner(config.path, dir, root);
+      final report = _findReport(dir);
+      if (report == null) {
+        stderr.writeln(
+          'mutation_gate: ${package.root} sweep exited $exit and wrote no '
+          'xunit report under $dir',
+        );
+        return 2;
+      }
+      final grade = _tryRows(report.readAsStringSync());
+      if (grade == null) {
+        stderr.writeln(
+          'mutation_gate: ${report.path} is not a mutation_test report',
+        );
+        return 2;
+      }
+      final graded = grade.withScope(<String>[
+        for (final file in packageFiles) _under(package.root, file),
+      ]);
+      if (graded.mutants.isEmpty) {
+        // An empty report is not a 100% pass: no mutant ran, so the package has
+        // no evidence. The non-package path decides the same case through
+        // EvidenceGrade; this path has only rows, so it guards them directly.
+        stderr.writeln(
+          'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
+          'recorded 0 mutants under $dir',
+        );
+        return 1;
+      }
+      judged += graded.mutants.length - graded.excludedCount;
+      notKilled += graded.survivors.length;
+      if (json) {
+        log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+      } else {
+        for (final line in graded.describe()) {
+          log('${package.root}: $line');
+        }
+      }
+    }
+    // One verdict: the floor is a property of the aggregate kill rate, not of
+    // any single package. A package below the floor with no survivors (every
+    // mutant excluded, say) prints `pass` and would fail the run silently, and
+    // a low package beside a high one can still meet the documented floor.
+    final rate = killRate(judged, notKilled);
+    if (rate < minKillRate) {
+      stderr.writeln(
+        'mutation_gate: FAIL — kill rate $rate% is below the --min-kill-rate '
+        'floor of $minKillRate%',
+      );
+      return 1;
+    }
+    log('mutation_gate: pass — ${roots.length} package(s), kill rate $rate%');
+    return 0;
+  }
+
+  /// The one-package manifest a routed sweep runs: this package's files, this
+  /// package's command.
+  static String _packageManifest(WorkspacePackage package, List<String> files) {
+    final buffer = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<mutations version="1.2">')
+      ..writeln('  <files>');
+    for (final file in files) {
+      buffer.writeln('    <file>${_under(package.root, file)}</file>');
+    }
+    buffer
+      ..writeln('  </files>')
+      ..writeln('  <commands>')
+      ..writeln(
+        '    <command group="test" expected-return="0" working-directory="." '
+        'timeout="900">${_escapeText(package.testCommand)}</command>',
+      )
+      ..writeln('  </commands>')
+      ..writeln('</mutations>');
+    return buffer.toString();
+  }
+
+  /// [file] relative to [root]: the spelling a package's own sweep resolves.
+  static String _under(String root, String file) =>
+      root == '.' || !file.startsWith('$root/')
+      ? file
+      : file.substring(root.length + 1);
+
+  /// [value] escaped for XML element text.
+  static String _escapeText(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
 
   /// Parses `<index>/<count>`, or null when the spec is malformed. A usage
   /// error is the caller's to report and must exit 2 — never an unhandled

@@ -125,5 +125,129 @@ void main() {
       expect(subset, contains('<!-- a later comment with - -strict -->'));
       expect(subset, isNot(contains('<!- -')), reason: 'no comment was split');
     });
+
+    test('reads <package> routing blocks and routes to the nearest root', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/b.dart</file>
+  </files>
+  <package root="." test-command="dart test -j 2"/>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+
+      expect(scope.packages.map((WorkspacePackage p) => p.root), <String>[
+        '.',
+        'packages/foo',
+      ]);
+      expect(
+        scope.packageFor('packages/foo/lib/b.dart')?.testCommand,
+        'flutter test --concurrency=2',
+      );
+      expect(scope.packageFor('lib/a.dart')?.root, '.');
+      expect(scope.packageFor('elsewhere/x.dart')?.root, '.');
+    });
+
+    test('ignores a <package> with no root and trims its attributes', () {
+      final scope = MutationScope.parse('''
+<mutations>
+  <package test-command="orphan"/>
+  <package root=" packages/foo " test-command=" dart test -j 2 "/>
+</mutations>
+''');
+
+      expect(scope.packages.single.root, 'packages/foo');
+      expect(scope.packages.single.testCommand, 'dart test -j 2');
+    });
+
+    test('a manifest without <package> blocks has no routing', () {
+      final scope = MutationScope.parse(
+        '<mutations><files><file>lib/a.dart</file></files></mutations>',
+      );
+
+      expect(scope.packages, isEmpty);
+      expect(scope.packageFor('lib/a.dart'), isNull);
+    });
+
+    test('emitSubset carries only the routing of the kept files', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/b.dart</file>
+  </files>
+  <package root="." test-command="dart test -j 2"/>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['packages/foo/lib/b.dart']);
+
+      expect(
+        subset,
+        contains(
+          '<package root="packages/foo" '
+          'test-command="flutter test --concurrency=2"/>',
+        ),
+      );
+      expect(subset, isNot(contains('<package root="."')));
+      expect(subset, isNot(contains('<file>lib/a.dart</file>')));
+    });
+
+    test('emitSubset drops a non-self-closing routing block too', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files><file>packages/foo/lib/a.dart</file></files>
+  <package root="packages/foo" test-command="dart test -j 2"></package>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['packages/foo/lib/a.dart']);
+
+      expect(
+        RegExp('root="packages/foo"').allMatches(subset).length,
+        1,
+        reason: 'the paired declaration is removed, not duplicated',
+      );
+    });
+
+    test('emitSubset escapes a command that carries XML specials', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <package root="." test-command="dart test &amp;&amp; echo &quot;x&quot; &lt; y"/>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(
+        subset,
+        contains(
+          'test-command="dart test &amp;&amp; echo &quot;x&quot; &lt; y"',
+        ),
+      );
+    });
+
+    test('emitSubset synthesizes routing when there is no raw source', () {
+      final scope = MutationScope(
+        explicitFiles: const <String>['lib/a.dart'],
+        includePatterns: const <String>[],
+        exclusions: const <ScopeExclusion>[],
+        packages: const <WorkspacePackage>[
+          WorkspacePackage(root: '.', testCommand: 'dart test -j 2'),
+        ],
+      );
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(
+        subset,
+        contains('<package root="." test-command="dart test -j 2"/>'),
+      );
+      expect(subset, contains('<file>lib/a.dart</file>'));
+    });
   });
 }
