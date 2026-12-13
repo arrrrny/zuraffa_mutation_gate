@@ -265,9 +265,9 @@ void main() {
       }
     });
 
-    test('mass order is weight-descending, then alphabetical', () {
-      // c is the heaviest file, so it takes shard 0 alone; the equal-weight
-      // tie between a and b is broken alphabetically, not by input order.
+    test('mass order is weight-descending and fills the lightest shard', () {
+      // c is the heaviest file, so it takes shard 0 alone; a then joins b
+      // because shard 1's accumulated load (2) is below shard 0's (3).
       final plan = ShardPlan.partition(
         files: <String>['lib/c.dart', 'lib/b.dart', 'lib/a.dart'],
         count: 2,
