@@ -14,10 +14,10 @@ on:
 
 env:
   scope: mutation-scope.xml
-  # Two, because two files are clean and scoped: 19 and 12 mutants. The other five
-  # sources are measured and declared in `mutation-sweep-backlog.txt`, and this
-  # count grows with the scope as the widening proceeds.
-  shard_count: "2"
+  # Six: every hand-written source is scoped now, and the mass-weighted
+  # partition spreads them across the shards. One file still carries most of
+  # the mass (`gate_command.dart`), so more shards than files would not help.
+  shard_count: "6"
 
 jobs:
   verify:

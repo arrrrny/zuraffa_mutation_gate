@@ -1,7 +1,37 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+
+/// A `Stdout` that only records, so a test can read what the CLI wrote to
+/// stderr without a subprocess.
+class _CapturedStdout implements Stdout {
+  final StringBuffer buffer = StringBuffer();
+
+  @override
+  void write(Object? object) => buffer.write(object);
+
+  @override
+  void writeln([Object? object = '']) => buffer.writeln(object);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Runs [command] with stderr redirected into a buffer, and returns its exit
+/// code together with everything it wrote there.
+Future<(int, String)> _runCapturingStderr(
+  GateCommand command,
+  List<String> arguments,
+) async {
+  final captured = _CapturedStdout();
+  final code = await IOOverrides.runZoned(
+    () => command.run(arguments),
+    stderr: () => captured,
+  );
+  return (code, captured.buffer.toString());
+}
 
 void main() {
   late Directory project;
@@ -102,19 +132,23 @@ void main() {
     // planning/emitting, so this specific pairing is a usage error.
     final report = File('${project.path}/report.xml')
       ..writeAsStringSync('<testsuites><testsuite/></testsuites>');
-    final code =
-        await GateCommand(
-          log: (_) {},
-          sweepRunner: (String config, String out, String package) async => 0,
-        ).run(<String>[
-          '--report',
-          report.path,
-          '--shard',
-          '0/2',
-          '--out',
-          '${project.path}/out',
-        ]);
+    final (code, err) = await _runCapturingStderr(
+      GateCommand(
+        log: (_) {},
+        sweepRunner: (String config, String out, String package) async => 0,
+      ),
+      <String>[
+        '--report',
+        report.path,
+        '--shard',
+        '0/2',
+        '--out',
+        '${project.path}/out',
+      ],
+    );
     expect(code, 2, reason: 'a usage error, not a silent re-partition');
+    expect(err, contains('Pass `--scope <shard-config.xml>`'));
+    expect(err, contains('instead of re-deriving the partition here'));
   });
 
   test(
@@ -1765,5 +1799,1662 @@ Mutation: if (a || b) return 1;
         1,
       );
     });
+  });
+  group('CLI surface', () {
+    test('the parser documents every option it offers', () {
+      final usage = GateCommand(log: (_) {}).buildParser().usage;
+
+      for (final fragment in <String>[
+        'Alias for --config (the zorphy/zuraffa_core spelling).',
+        'Repo-relative glob a changed path must not match to fire the gate.',
+        'This is the diff-side counterpart of the manifest',
+        'HTML completeness report backing --allow-zero-mutants.',
+        'Gate one slice only, as `<index>/<count>`.',
+        'Emit the manifest for one slice, as `<index>/<count>`.',
+        'Mass-weight manifest used to partition the scope.',
+        'Discover the root package and every federated sub-package',
+        '(`workspace:` entries and `packages/*` with a `pubspec.yaml`)',
+        'Defaults to 100 (the Tier 1 gate); a diff-only Tier',
+        '2/3 PR gate may pass a lower floor.',
+        '`*.zorphy.dart`, `*.g.dart`,',
+        '`*.zfa.dart` are excluded',
+        'Print the files and mutant mass of one slice, as `<index>/<count>`.',
+        "--aggregate-shards, judged from each shard report's per-mutant",
+        '(`mutation-test.xunit.xml`, `mutation-shard-files` and',
+        '`mutation-run.head` per subdirectory',
+        'Read with --aggregate-shards:',
+        'HEAD. Read with --aggregate-shards.',
+      ]) {
+        expect(usage, contains(fragment), reason: fragment);
+      }
+    });
+
+    test('the defaults the parser advertises are the ones it returns', () {
+      final parsed = GateCommand(log: (_) {}).buildParser().parse(<String>[]);
+
+      expect(parsed['out'], 'mutation-out');
+      expect(parsed['config'], 'mutation-scope.xml');
+      expect(parsed['min-kill-rate'], '100');
+      expect(parsed['head'], 'HEAD');
+    });
+
+    test(
+      'the runner is called with config, out and package, in order',
+      () async {
+        final calls = <List<String>>[];
+        Future<int> runner(String config, String out, String package) async {
+          calls.add(<String>[config, out, package]);
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+          );
+          return 0;
+        }
+
+        final code = await GateCommand(
+          log: (_) {},
+          sweepRunner: runner,
+        ).run(<String>['--run', 'mutation-scope.xml', '--out', 'sweep-out']);
+
+        expect(code, 0);
+        expect(calls, <List<String>>[
+          <String>['mutation-scope.xml', 'sweep-out', '.'],
+        ]);
+      },
+    );
+  });
+
+  group('usage and error surfaces', () {
+    test('an unknown flag prints the parser message and the usage', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--nope'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation_gate:'));
+      expect(err, contains('Could not find an option named "--nope"'));
+      expect(err, contains('--min-kill-rate'));
+    });
+
+    test('--help logs the usage and exits 0', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>['--help']);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('--min-kill-rate'));
+    });
+
+    test('--root must name an existing directory', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--root', '${project.path}/missing'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation_gate: no such root:'));
+    });
+
+    test('a missing scope manifest is a config error', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--config', 'nope.xml'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation_gate: no scope manifest at nope.xml'));
+    });
+
+    test('a malformed manifest is a config error', () async {
+      File('${project.path}/bad.xml').writeAsStringSync('<mutations>');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--config', 'bad.xml'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation-scope.xml is not valid XML'));
+    });
+
+    test(
+      '--min-kill-rate rejects a rate outside 0..100 with the reason',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--min-kill-rate', '101'],
+        );
+
+        expect(code, 2);
+        expect(
+          err,
+          contains(
+            '--min-kill-rate needs a number between 0 and 100, not "101"',
+          ),
+        );
+      },
+    );
+
+    test('--command-timeout rejects a non-positive number', () async {
+      for (final bad in <String>['0', 'nope']) {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--command-timeout', bad],
+        );
+
+        expect(code, 2, reason: bad);
+        expect(
+          err,
+          contains('--command-timeout needs a positive number of seconds'),
+          reason: bad,
+        );
+      }
+    });
+
+    test(
+      '--emit-changed-config without --base names the missing flag',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--emit-changed-config', 'slice.xml'],
+        );
+
+        expect(code, 2);
+        expect(
+          err,
+          contains('--emit-changed-config needs --base (and --head)'),
+        );
+      },
+    );
+
+    test('an unresolvable base ref fails the changed-config slice', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--base', 'no-such-ref', '--emit-changed-config', 'slice.xml'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('git diff no-such-ref..HEAD failed'));
+    });
+
+    test('a bad shard spec is named back', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--shard', 'nope'],
+      );
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('`nope` is not a valid `<index>/<count>` shard spec'),
+      );
+    });
+
+    test('--emit-shard-plan rejects a bad spec', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--emit-shard-plan', 'x/y'],
+      );
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('`x/y` is not a valid `<index>/<count>` shard spec'),
+      );
+    });
+
+    test('--emit-shard-plan says when a slice owns nothing', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--emit-shard-plan', '5/6'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('shard 5/6 owns no scope files'));
+    });
+
+    test('--emit-shard-config rejects a bad spec', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--emit-shard-config', 'x/y'],
+      );
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('`x/y` is not a valid `<index>/<count>` shard spec'),
+      );
+    });
+
+    test('--emit-shard-config fails a slice that owns nothing', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--emit-shard-config', '5/6'],
+      );
+
+      expect(code, 1);
+      expect(err, contains('FAIL — shard 5/6 owns zero scope files'));
+    });
+
+    test('--emit-shard-config reports where it wrote the slice', () async {
+      final lines = <String>[];
+      final out = '${project.path}/shard.xml';
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--emit-shard-config', '0/2', '--emit-out', out]);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('shard 0/2 config written to $out'));
+    });
+
+    test('--shard cannot grade an existing report', () async {
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync('<testsuites><testsuite/></testsuites>');
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--shard', '0/2'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('cannot grade an existing report'));
+      expect(err, contains('--shard 0/2'));
+      expect(err, contains('--emit-shard-config'));
+    });
+  });
+
+  group('grading paths', () {
+    File totalsReport(String body) => File('${project.path}/totals.xml')
+      ..writeAsStringSync(
+        '<testsuites><testsuite tests="$body" failures="0" errors="0"/>'
+        '</testsuites>',
+      );
+
+    test('a sweep that writes no report is a config error', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async => 7,
+        ),
+        <String>['--run', 'mutation-scope.xml', '--out', 'sweep-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('the sweep exited 7 and wrote no xunit report'));
+    });
+
+    test('--report must name an existing report', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', '${project.path}/missing.xml'],
+      );
+
+      expect(code, 1);
+      expect(err, contains('no mutation report at'));
+    });
+
+    test(
+      '--require-report names the flag when no report was supplied',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--require-report'],
+        );
+
+        expect(code, 1);
+        expect(
+          err,
+          contains('no mutation report was supplied (--require-report)'),
+        );
+      },
+    );
+
+    test('a source that is neither totals nor rows is not a report', () async {
+      final report = File('${project.path}/garbage.xml')
+        ..writeAsStringSync('<x>');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path],
+      );
+
+      expect(code, 2);
+      expect(
+        err,
+        contains(
+          'is not a mutation_test report (no suite totals and no mutant '
+          'testcases)',
+        ),
+      );
+    });
+
+    test('--json prints the evidence verdict as JSON', () async {
+      final report = totalsReport('4');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--report', report.path, '--json']);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('"total": 4'));
+      expect(lines.join('\n'), contains('"passed": true'));
+    });
+
+    test('--json prints the row verdict as JSON', () async {
+      final report = File('${project.path}/rows.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite><testcase classname="lib/a.dart:1" '
+          'name="m"/></testsuite></testsuites>',
+        );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--report', report.path, '--json']);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('"total": 1'));
+    });
+
+    test('a failed evidence report names its survivors', () async {
+      final report = File('${project.path}/mixed.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="2" failures="1" errors="0">'
+          '<testcase classname="lib/a.dart:1" name="m1"><failure/></testcase>'
+          '<testcase classname="lib/a.dart:2" name="m2"/>'
+          '</testsuite></testsuites>',
+        );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--report', report.path]);
+
+      expect(code, 1);
+      expect(lines.join('\n'), contains('survived  lib/a.dart:1 m1'));
+    });
+
+    test('a kill-rate failure says the rate and the floor', () async {
+      final report = File('${project.path}/half.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="4" failures="2" errors="0"/>'
+          '</testsuites>',
+        );
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--min-kill-rate', '51'],
+      );
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('kill rate 50% is below the --min-kill-rate floor of 51%'),
+      );
+    });
+
+    test(
+      'an empty report without --allow-zero-mutants is not the zero path',
+      () async {
+        final report = totalsReport('0');
+
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--report', report.path],
+        );
+
+        expect(code, 1);
+        expect(
+          err,
+          isEmpty,
+          reason:
+              'the zero-mutant branch is guarded by its flag, not by the '
+              'report being empty',
+        );
+      },
+    );
+
+    test('--allow-zero-mutants names the files the evidence misses', () async {
+      final report = totalsReport('0');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--allow-zero-mutants'],
+      );
+
+      expect(code, 1);
+      expect(
+        err,
+        contains(
+          'the report records 0 mutants and the evidence does not '
+          'account for:',
+        ),
+      );
+      expect(err, contains('lib/a.dart'));
+    });
+
+    test('--require-cover names the files the report misses', () async {
+      final report = File('${project.path}/partial.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="1" failures="0" errors="0">'
+          '<testcase classname="lib/a.dart:1" name="m"/></testsuite></testsuites>',
+        );
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--require-cover'],
+      );
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('the report does not include every scoped source file:'),
+      );
+      expect(err, contains('lib/src/b.dart'));
+    });
+
+    test(
+      '--require-cover accepts a sibling HTML row that proves 0 / 0',
+      () async {
+        final report = File('${project.path}/partial.xml')
+          ..writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="0" errors="0">'
+            '<testcase classname="lib/a.dart:1" name="m"/></testsuite></testsuites>',
+          );
+        File('${project.path}/mutation-test-report.html').writeAsStringSync(
+          '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>'
+          '<td>0 / 0</td></tr>\n',
+        );
+
+        final code = await GateCommand(log: (_) {})
+            .run(<String>['--report', report.path, '--require-cover']);
+
+        expect(code, 0);
+      },
+    );
+
+    test('a nested row does not end the file row before its counts', () async {
+      final report = File('${project.path}/partial.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="1" failures="0" errors="0">'
+          '<testcase classname="lib/a.dart:1" name="m"/></testsuite></testsuites>',
+        );
+      File('${project.path}/mutation-test-report.html').writeAsStringSync(
+        '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>\n'
+        '<tr><td>inner</td></tr><tr><td>inner</td></tr>\n'
+        '<td>0 / 0</td></tr>\n',
+      );
+
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--report', report.path, '--require-cover']);
+
+      expect(code, 0);
+    });
+
+    Future<(int, String)> coverWithHtml(String html) {
+      File('${project.path}/partial.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="1" failures="0" errors="0">'
+        '<testcase classname="lib/a.dart:1" name="m"/></testsuite></testsuites>',
+      );
+      File('${project.path}/mutation-test-report.html').writeAsStringSync(html);
+      return _runCapturingStderr(GateCommand(log: (_) {}), <String>[
+        '--report',
+        '${project.path}/partial.xml',
+        '--require-cover',
+      ]);
+    }
+
+    test(
+      'a nested row without `0 / 0` does not prove the file zero-mutant',
+      () async {
+        // The row's own counts are 3 / 4: only the inner line has no marker,
+        // and it must not be mistaken for the file's counts.
+        final (code, err) = await coverWithHtml(
+          '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>\n'
+          '<tr><td>inner</td></tr>\n'
+          '<td>3 / 4</td></tr>\n',
+        );
+
+        expect(code, 1);
+        expect(err, contains('lib/src/b.dart'));
+      },
+    );
+
+    test('a `0 / 0` row after the file row does not credit the file', () async {
+      // Depth tracking must close the row: `</tr>` is a literal, not a glob.
+      final (code, err) = await coverWithHtml(
+        '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>\n'
+        '<tr><td>inner</td></tr>\n'
+        '<td>3 / 4</td></tr>\n'
+        '<td>0 / 0</td>\n',
+      );
+
+      expect(code, 1);
+      expect(err, contains('lib/src/b.dart'));
+    });
+
+    test('closing tags subtract from depth instead of replacing it', () async {
+      // Two rows open, three close: depth reaches -1 and the file row ends.
+      // A later `0 / 0` line belongs to no file and must not credit b.dart.
+      final (code, err) = await coverWithHtml(
+        '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>\n'
+        '<tr><td>inner</td></tr></tr></tr>\n'
+        '<td>0 / 0</td>\n',
+      );
+
+      expect(code, 1);
+      expect(err, contains('lib/src/b.dart'));
+    });
+
+    test('killRate floors a negative judged total at 100', () {
+      // `total <= 0`, not `total == 0`: a negative total is still no evidence
+      // against the sweep, and the arithmetic would otherwise exceed 100.
+      expect(GateCommand.killRate(-1, 1), 100);
+    });
+
+    test('a survey whose sweep wrote no report fails loudly', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            File(config).deleteSync();
+            return 0;
+          },
+        ),
+        <String>['--survey', '--file', 'lib/a.dart', '--command', 'true'],
+      );
+
+      expect(code, 2);
+      expect(err, contains(r'wrote no report under $sweepDir'));
+    });
+
+    test('a failed merge-base falls back to the named base', () async {
+      // git merge-base can print while exiting non-zero; a printed sha is not
+      // evidence the merge base resolved, so the gate must use `base`.
+      final fakeBin = Directory('${project.path}/fake-bin')..createSync();
+      final git = File('${fakeBin.path}/git')
+        ..writeAsStringSync('''
+#!/bin/sh
+if [ "\$1" = "merge-base" ]; then echo bogus-sha; exit 1; fi
+if [ "\$1" = "diff" ]; then
+  case "\$3" in bogus-sha*) exit 1 ;; esac
+  echo lib/a.dart
+  exit 0
+fi
+exit 0
+''');
+      Process.runSync('chmod', <String>['+x', git.path]);
+      final root = Directory(
+        (await Isolate.resolvePackageUri(
+          Uri.parse('package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart'),
+        ))!.toFilePath(),
+      ).parent.parent.path;
+      final probe = File('${project.path}/probe.dart')
+        ..writeAsStringSync(r'''
+import 'dart:io';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+Future<void> main() async {
+  final report = File('report.xml')
+    ..writeAsStringSync(
+      '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+    );
+  final code = await GateCommand(log: (String line) => stderr.writeln(line))
+      .run(<String>[
+    '--base', 'main', '--head', 'feature', '--report', report.path,
+  ]);
+  exit(code);
+}
+''');
+
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>['--packages=$root/.dart_tool/package_config.json', probe.path],
+        workingDirectory: project.path,
+        environment: <String, String>{
+          ...Platform.environment,
+          'PATH': '${fakeBin.path}:${Platform.environment['PATH']}',
+        },
+      );
+
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+    });
+
+    test('--head-marker must exist', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', totalsReport('1').path, '--head-marker', 'nope'],
+      );
+
+      expect(code, 1);
+      expect(err, contains('mutation run marker is missing at nope'));
+    });
+
+    test(
+      '--head-marker must equal HEAD, and says both shas when it does not',
+      () async {
+        ProcessResult git(List<String> args) =>
+            Process.runSync('git', args, workingDirectory: project.path);
+        git(<String>['init', '-q']);
+        git(<String>['add', '-A']);
+        git(<String>[
+          '-c',
+          'user.email=t@t',
+          '-c',
+          'user.name=t',
+          'commit',
+          '-qm',
+          'one', //
+        ]);
+        final marker = File('${project.path}/marker')
+          ..writeAsStringSync('deadbeef\n');
+        final report = totalsReport('1');
+
+        final (mismatch, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--report', report.path, '--head-marker', marker.path],
+        );
+        expect(mismatch, 1);
+        expect(err, contains('the report does not match HEAD'));
+        expect(err, contains('deadbeef'));
+
+        final head =
+            (Process.runSync('git', <String>[
+                      'rev-parse',
+                      'HEAD',
+                    ], workingDirectory: project.path).stdout
+                    as String)
+                .trim();
+        marker.writeAsStringSync('$head\n');
+        final matching = await GateCommand(
+          log: (_) {},
+        ).run(<String>['--report', report.path, '--head-marker', marker.path]);
+        expect(matching, 0);
+      },
+    );
+  });
+
+  group('diff scoping', () {
+    late Directory repo;
+
+    void git(List<String> args) => Process.runSync('git', <String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      ...args,
+    ], workingDirectory: repo.path);
+
+    setUp(() {
+      repo = project;
+      git(<String>['init', '-q']);
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'base']);
+    });
+
+    test('a lib change is gated by default', () async {
+      File('${repo.path}/lib/a.dart').writeAsStringSync('// changed\n');
+      git(<String>['commit', '-qam', 'touch a']);
+      var swept = false;
+
+      final code = await GateCommand(
+        log: (_) {},
+        sweepRunner: (String config, String out, String package) async {
+          swept = true;
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>['--base', 'HEAD~1']);
+
+      expect(code, 0);
+      expect(swept, isTrue, reason: 'lib/ is the default gated tree');
+    });
+
+    test('the diff starts at the merge base of base and head', () async {
+      final baseBranch =
+          (Process.runSync('git', <String>[
+                    'rev-parse',
+                    '--abbrev-ref',
+                    'HEAD',
+                  ], workingDirectory: repo.path).stdout
+                  as String)
+              .trim();
+
+      git(<String>['checkout', '-q', '-b', 'pr']);
+      File('${repo.path}/README.md').writeAsStringSync('docs\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'docs']);
+
+      git(<String>['checkout', '-q', baseBranch]);
+      File('${repo.path}/lib/a.dart').writeAsStringSync('// mainline\n');
+      git(<String>['commit', '-qam', 'feat: mainline lib change']);
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--base', baseBranch, '--head', 'pr']);
+
+      expect(code, 0);
+      expect(
+        lines.join('\n'),
+        contains('SKIPPED: diff touches no scoped files'),
+      );
+    });
+  });
+
+  group('shard dispatch', () {
+    test('a shard that owns no files passes with 0/0 evidence', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--shard', '5/6']);
+
+      expect(code, 0);
+      expect(
+        lines.join('\n'),
+        contains('shard 5/6 owns no files — 0/0 evidence'),
+      );
+    });
+
+    test('a shard writes its config where the sweep reads it', () async {
+      String? sweptConfig;
+      final code = await GateCommand(
+        log: (_) {},
+        sweepRunner: (String config, String out, String package) async {
+          sweptConfig = config;
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>['--shard', '0/2', '--out', 'shard-out']);
+
+      expect(code, 0);
+      expect(sweptConfig, 'shard-out/shard-scope.xml');
+      expect(File('shard-out/shard-scope.xml').existsSync(), isTrue);
+    });
+
+    test(
+      '--emit-shard-plan sums the mass of every file on the slice',
+      () async {
+        File('${project.path}/weights.txt')
+            .writeAsStringSync('lib/a.dart 10\nlib/src/b.dart 3\n');
+        final lines = <String>[];
+
+        final code = await GateCommand(
+          log: lines.add,
+        ).run(<String>['--weights', 'weights.txt', '--emit-shard-plan', '0/1']);
+
+        expect(code, 0, reason: lines.join('\n'));
+        expect(lines.join('\n'), contains('mass 13 across 2 file(s)'));
+      },
+    );
+
+    test(
+      '--emit-shard-config accepts the spec and path in one argument',
+      () async {
+        final out = '${project.path}/combined.xml';
+
+        final code = await GateCommand(log: (_) {})
+            .run(<String>['--emit-shard-config', '0/2 $out']);
+
+        expect(code, 0);
+        expect(File(out).existsSync(), isTrue);
+      },
+    );
+
+    test(
+      '--run with --command-timeout bounds a copy, not the manifest',
+      () async {
+        final lines = <String>[];
+        String? sweptConfig;
+
+        final code =
+            await GateCommand(
+              log: lines.add,
+              sweepRunner: (String config, String out, String package) async {
+                sweptConfig = config;
+                Directory(out).createSync(recursive: true);
+                File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                  '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+                );
+                return 0;
+              },
+            ).run(<String>[
+              '--run',
+              'mutation-scope.xml',
+              '--command-timeout',
+              '1800',
+            ]);
+
+        expect(code, 0);
+        expect(sweptConfig, 'mutation-out/command-timeout-scope.xml');
+        expect(
+          File('mutation-out/command-timeout-scope.xml').existsSync(),
+          isTrue,
+        );
+        expect(
+          lines.join('\n'),
+          contains(
+            'command timeout 1800s applied to mutation-out/command-timeout-scope.xml',
+          ),
+        );
+      },
+    );
+  });
+
+  group('aggregate diagnostics', () {
+    late Directory reports;
+
+    void shard(
+      String name, {
+      String? report,
+      List<String> files = const <String>['lib/a.dart'],
+      bool writeFiles = true,
+      String head = 'abc123',
+    }) {
+      final dir = Directory('${reports.path}/$name')
+        ..createSync(recursive: true);
+      File('${dir.path}/mutation-test.xunit.xml').writeAsStringSync(
+        report ??
+            '<testsuites><testsuite tests="1" failures="0" errors="0"/>'
+                '</testsuites>',
+      );
+      File('${dir.path}/mutation-run.head').writeAsStringSync('$head\n');
+      if (writeFiles) {
+        File('${dir.path}/mutation-shard-files')
+            .writeAsStringSync('${files.join('\n')}\n');
+      }
+    }
+
+    setUp(() {
+      reports = Directory('${project.path}/shards')..createSync();
+    });
+
+    Future<(int, String)> aggregate(List<String> extra) =>
+        _runCapturingStderr(GateCommand(log: (_) {}), <String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '1',
+          '--expect-head',
+          'abc123',
+          ...extra,
+        ]);
+
+    test('a shard directory with no report is named', () async {
+      Directory('${reports.path}/mutation-shard-0').createSync();
+
+      final (code, err) = await aggregate(<String>[]);
+
+      expect(code, 1);
+      expect(err, contains('FAIL — mutation-shard-0 carries no xunit report'));
+    });
+
+    test('an unreadable shard report is named', () async {
+      shard('mutation-shard-0', report: '<testsuites>');
+
+      final (code, err) = await aggregate(<String>[]);
+
+      expect(code, 1);
+      expect(err, contains('FAIL — mutation-shard-0:'));
+    });
+
+    test('a shard without its file list is named', () async {
+      shard('mutation-shard-0', writeFiles: false);
+
+      final (code, err) = await aggregate(<String>[]);
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('FAIL — mutation-shard-0 carries no mutation-shard-files'),
+      );
+    });
+
+    test('--strict names a shard whose totals exceed its rows', () async {
+      shard(
+        'mutation-shard-0',
+        report:
+            '<testsuites><testsuite tests="2" failures="0" errors="0">'
+            '<testcase classname="lib/a.dart:1" name="m"/></testsuite>'
+            '</testsuites>',
+      );
+
+      final (code, err) = await aggregate(<String>['--strict']);
+
+      expect(code, 1);
+      expect(err, contains('reports 2 mutant(s) but no per-mutant rows'));
+    });
+
+    test('missing shard evidence is listed', () async {
+      shard('mutation-shard-0', files: <String>['lib/a.dart']);
+
+      final (code, err) = await aggregate(<String>[]);
+
+      expect(code, 1);
+      expect(err, contains('the shard evidence is incomplete:'));
+      expect(err, contains('lib/src/b.dart'));
+    });
+
+    test('--strict names a swept file that produced no mutant', () async {
+      shard(
+        'mutation-shard-0',
+        files: <String>['lib/a.dart', 'lib/src/b.dart'],
+        report:
+            '<testsuites><testsuite tests="1" failures="0" errors="0">'
+            '<testcase classname="lib/a.dart:1" name="m"/></testsuite>'
+            '</testsuites>',
+      );
+
+      final (code, err) = await aggregate(<String>['--strict']);
+
+      expect(code, 1);
+      expect(err, contains('1 scoped file(s) produced no mutant:'));
+      expect(err, contains('lib/src/b.dart'));
+    });
+
+    test('an empty shard sweep is not a pass, and says the override', () async {
+      shard(
+        'mutation-shard-0',
+        report:
+            '<testsuites><testsuite tests="0" failures="0" errors="0"/>'
+            '</testsuites>',
+        files: <String>['lib/a.dart', 'lib/src/b.dart'],
+      );
+
+      final (code, err) = await aggregate(<String>[]);
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('pass --allow-zero-mutants when the scope is all barrels'),
+      );
+    });
+
+    test('a surviving mutant fails the aggregate with the totals', () async {
+      shard(
+        'mutation-shard-0',
+        report:
+            '<testsuites><testsuite tests="1" failures="1" errors="0"/>'
+            '</testsuites>',
+        files: <String>['lib/a.dart', 'lib/src/b.dart'],
+      );
+
+      final (code, err) = await aggregate(<String>[]);
+
+      expect(code, 1);
+      expect(err, contains('FAIL — 1 mutants, 1 undetected, 0 blocked'));
+    });
+
+    test('--shards must be positive when given', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '0',
+          '--expect-head',
+          'abc123',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('--shards needs a positive number, not "0"'));
+    });
+
+    test('a sharded sweep needs --shards', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--aggregate-shards', reports.path, '--expect-head', 'abc123'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('--aggregate-shards needs --shards <count>'));
+    });
+
+    test(
+      'an unreadable HEAD is a usage error that names --expect-head',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--aggregate-shards', reports.path, '--shards', '1'],
+        );
+
+        expect(code, 2);
+        expect(err, contains('cannot read HEAD; pass --expect-head <sha>'));
+      },
+    );
+  });
+
+  group('package routing', () {
+    setUp(() {
+      File('${project.path}/packages/foo/lib/a.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// sub\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test">dart test</command>
+  </commands>
+  <package root="." test-command="dart test &amp;&amp; echo &quot;x&quot; &lt; y"/>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+    });
+
+    test('the routed manifest is written exactly', () async {
+      final written = <String, String>{};
+      Future<int> runner(String config, String out, String package) async {
+        written[package] = File(config).readAsStringSync();
+        Directory(out).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(written[package]!)
+            .map((RegExpMatch m) => m.group(1)!)
+            .toList();
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '${files.map((String f) => '<testcase classname="$f:1" name="m"/>').join()}'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: (_) {},
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+      expect(code, 0);
+      expect(
+        written['.'],
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<mutations version="1.2">\n'
+        '  <files>\n'
+        '    <file>lib/a.dart</file>\n'
+        '  </files>\n'
+        '  <commands>\n'
+        '    <command group="test" expected-return="0" working-directory="." '
+        'timeout="900">dart test &amp;&amp; echo "x" &lt; y</command>\n'
+        '  </commands>\n'
+        '</mutations>\n',
+      );
+    });
+
+    test('--json logs the routed verdict as JSON', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--json',
+        ],
+      );
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('"passed": true'));
+    });
+
+    test('a package sweep without a report is a config error', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async => 4,
+        ),
+        <String>['--run', 'mutation-scope.xml', '--out', 'mutation-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('sweep exited 4 and wrote no xunit report'));
+    });
+
+    test('a package report that is not a report is named', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync('<x>');
+        return 0;
+      }
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}, sweepRunner: runner),
+        <String>['--run', 'mutation-scope.xml', '--out', 'mutation-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('is not a mutation_test report'));
+    });
+
+    test('an excluded mutant leaves the denominator', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="kept"/>'
+          '<testcase classname="lib/a.dart:2" name="proof"><skipped/></testcase>'
+          '<testcase classname="lib/a.dart:3" name="survivor"><failure/></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--min-kill-rate',
+          '60',
+        ],
+      );
+
+      expect(
+        code,
+        1,
+        reason:
+            'the excluded proof leaves the denominator: 2 judged, 1 '
+            'survivor is 50%, below 60; counting it as a mutant would read 75%',
+      );
+    });
+
+    test('a passing routed sweep logs the aggregate verdict', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: lines.add,
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('pass — 2 package(s), kill rate 100%'));
+    });
+
+    test('a routed kill-rate failure names the floor', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="s"><failure/></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}, sweepRunner: runner),
+        <String>['--run', 'mutation-scope.xml', '--out', 'mutation-out'],
+      );
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('kill rate 0% is below the --min-kill-rate floor of 100%'),
+      );
+    });
+  });
+
+  group('shard spec parsing', () {
+    for (final spec in <String>[
+      '0/0',
+      '-1/2',
+      '2/2',
+      '3/2',
+      '1',
+      'a/b',
+      '1/2/3',
+    ]) {
+      test('`$spec` is rejected', () async {
+        final code = await GateCommand(
+          log: (_) {},
+          sweepRunner: (String c, String o, String p) async => 0,
+        ).run(<String>['--shard', spec]);
+
+        expect(code, 2);
+      });
+    }
+  });
+
+  group('candidate discovery', () {
+    test('only dart files under lib are candidates', () async {
+      File('${project.path}/mutation-scope.xml').writeAsStringSync(
+        '<mutations version="1.2"><files>'
+        '<include>lib/**</include></files></mutations>',
+      );
+      File('${project.path}/lib/notes.txt').writeAsStringSync('x');
+      Directory('${project.path}/lib/dir.dart').createSync();
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--list-scope']);
+
+      expect(code, 0);
+      expect(lines, <String>['lib/a.dart', 'lib/src/b.dart']);
+    });
+  });
+
+  group('report discovery and paths', () {
+    test('a manifest in the out dir is never mistaken for a report', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            File('$out/shard-scope.xml').writeAsStringSync('<mutations/>');
+            return 3;
+          },
+        ),
+        <String>['--run', 'mutation-scope.xml', '--out', 'empty-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('the sweep exited 3 and wrote no xunit report'));
+    });
+
+    test('a manifest in a subdirectory re-roots its entries', () async {
+      Directory('${project.path}/pkg/lib').createSync(recursive: true);
+      File('${project.path}/pkg/lib/own.dart').writeAsStringSync('// base\n');
+      File('${project.path}/pkg/mutation-scope.xml').writeAsStringSync(
+        '<mutations version="1.2">'
+        '<files><file>lib/own.dart</file></files>'
+        '<commands><command group="test">true</command></commands>'
+        '</mutations>',
+      );
+      Process.runSync('git', <String>[
+        'init',
+        '-q',
+      ], workingDirectory: project.path);
+      Process.runSync('git', <String>[
+        'add',
+        '-A',
+      ], workingDirectory: project.path);
+      Process.runSync('git', <String>[
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'user.name=t',
+        'commit',
+        '-qm',
+        'base',
+      ], workingDirectory: project.path);
+      File('${project.path}/pkg/lib/own.dart')
+          .writeAsStringSync('// changed\n');
+      Process.runSync('git', <String>[
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'user.name=t',
+        'commit',
+        '-qam',
+        'touch',
+      ], workingDirectory: project.path);
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--config',
+        'pkg/mutation-scope.xml',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'pkg/slice.xml',
+      ]);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/pkg/slice.xml').readAsStringSync(),
+        contains('<file>lib/own.dart</file>'),
+      );
+      expect(
+        lines.join('\n'),
+        contains('touched by HEAD~1..HEAD -> pkg/slice.xml'),
+      );
+    });
+
+    test('the survey writes its manifest into the sweep directory', () async {
+      String? configPath;
+      await GateCommand(
+        log: (_) {},
+        sweepRunner: (String config, String out, String package) async {
+          configPath = config;
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite>'
+            '<testcase classname="lib/a.dart:1" name="m"/>'
+            '</testsuite></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>[
+        '--survey',
+        '--file',
+        'lib/a.dart',
+        '--command',
+        'true',
+        '--out',
+        'survey-dir',
+      ]);
+
+      expect(configPath, 'survey-dir/survey-scope.xml');
+    });
+  });
+
+  group('census', () {
+    test('a stale report is cleared, but a directory named .xml is not', () async {
+      Directory('count-out/sub.xml').createSync(recursive: true);
+
+      final code = await GateCommand(
+        log: (_) {},
+        drySweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="1" errors="0">'
+            '<testcase classname="lib/a.dart" name="m"><failure/></testcase>'
+            '</testsuite></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+      expect(code, 0);
+      expect(
+        Directory('count-out/sub.xml').existsSync(),
+        isTrue,
+        reason: 'only files are stale reports',
+      );
+    });
+
+    test('a census without a report is a config error', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          drySweepRunner: (String config, String out, String package) async =>
+              1,
+        ),
+        <String>['--measure-weights', 'weights.txt', '--out', 'count-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('the counting sweep exited 1 and wrote no report'));
+    });
+
+    test('a census report that is not a report is named', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          drySweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml').writeAsStringSync('<x>');
+            return 0;
+          },
+        ),
+        <String>['--measure-weights', 'weights.txt', '--out', 'count-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('is not a mutation_test report, so no mass'));
+    });
+
+    test('the census logs the summed mass and the table it wrote', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(
+        log: lines.add,
+        drySweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="3" failures="3" errors="0">'
+            '<testcase classname="lib/a.dart" name="m1"><failure/></testcase>'
+            '<testcase classname="lib/a.dart" name="m2"><failure/></testcase>'
+            '<testcase classname="lib/a.dart" name="m3"><failure/></testcase>'
+            '</testsuite></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+      expect(code, 0);
+      expect(
+        lines.join('\n'),
+        contains('measured 3 mutants across 2 file(s) -> weights.txt'),
+      );
+    });
+  });
+
+  group('survey diagnostics', () {
+    test('a survey report that is not a report is named', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml').writeAsStringSync('<x>');
+            return 0;
+          },
+        ),
+        <String>[
+          '--survey',
+          '--file',
+          'lib/a.dart',
+          '--command',
+          'true',
+          '--out',
+          'survey-dir',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('so no survivor can be named'));
+    });
+
+    test(
+      'a survey that produced no mutants says why it is not a pass',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(
+            log: (_) {},
+            sweepRunner: (String config, String out, String package) async {
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite></testsuite></testsuites>',
+              );
+              return 0;
+            },
+          ),
+          <String>[
+            '--survey',
+            '--file',
+            'lib/a.dart',
+            '--command',
+            'true',
+            '--out',
+            'survey-dir',
+          ],
+        );
+
+        expect(code, 2);
+        expect(err, contains('the survey produced no mutants at all'));
+      },
+    );
+  });
+
+  group('more usage paths', () {
+    test('the grading argv is the documented one', () {
+      expect(GateCommand.sweepArguments('scope.xml', 'out'), <String>[
+        'run',
+        'mutation_test',
+        '-f',
+        'all',
+        '-o',
+        'out',
+        'scope.xml',
+      ]);
+    });
+
+    test('a base ref git cannot diff fails the gate', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--base', 'no-such-ref'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('git diff no-such-ref..HEAD failed'));
+    });
+
+    test('--emit-shard-plan checks the slice against the plan', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--emit-shard-plan', '5/6'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('shard 5/6 owns no scope files'));
+    });
+
+    test('an excluded row leaves the denominator on the rows path', () async {
+      final report = File('${project.path}/rows.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="kept"/>'
+          '<testcase classname="lib/a.dart:2" name="proof"><skipped/></testcase>'
+          '<testcase classname="lib/a.dart:3" name="survivor"><failure/></testcase>'
+          '</testsuite></testsuites>',
+        );
+
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--report', report.path, '--min-kill-rate', '51']);
+
+      expect(
+        code,
+        1,
+        reason:
+            '2 judged, 1 survivor is 50%, below 51; counting the excluded '
+            'proof as a mutant would read 75%',
+      );
+    });
+  });
+
+  group('real sweep wiring', () {
+    Future<String> packageRoot() async {
+      final resolved = await Isolate.resolvePackageUri(
+        Uri.parse('package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart'),
+      );
+      return Directory(resolved!.toFilePath()).parent.parent.path;
+    }
+
+    test(
+      'the default sweep runs mutation_test and echoes its output',
+      () async {
+        final root = await packageRoot();
+        final probe = File('${project.path}/probe.dart')
+          ..writeAsStringSync('''
+int f(int a) {
+  if (a > 0) {
+    return a + 1;
+  }
+  return a - 1;
+}
+''');
+        final config = File('${project.path}/probe-scope.xml')
+          ..writeAsStringSync(
+            '<mutations version="1.2">'
+            '<files><file>${probe.path}</file></files>'
+            '<commands><command group="test" expected-return="0">true'
+            '</command></commands></mutations>',
+          );
+        final out = '${project.path}/probe-out';
+        final captured = _CapturedStdout();
+
+        await IOOverrides.runZoned(
+          () => GateCommand(log: (_) {}).sweepRunner(config.path, out, root),
+          stdout: () => captured,
+        );
+
+        final reports = Directory(out)
+            .listSync()
+            .whereType<File>()
+            .where((File f) => f.path.endsWith('.xml'))
+            .toList();
+        expect(
+          reports,
+          isNotEmpty,
+          reason:
+              'the sweep argv must reach mutation_test, which writes a '
+              'report: ${captured.buffer}',
+        );
+        expect(
+          captured.buffer.toString(),
+          contains('Undetected'),
+          reason: 'the tool output is echoed to stdout',
+        );
+      },
+    );
+
+    test(
+      'MUTATION_COMMAND_TIMEOUT is the --command-timeout fallback',
+      () async {
+        final root = await packageRoot();
+        final probe = File('${project.path}/probe.dart')
+          ..writeAsStringSync(r'''
+import 'dart:io';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+Future<void> main() async {
+  final code = await GateCommand(
+    log: (_) {},
+    sweepRunner: (String config, String out, String package) async {
+      Directory(out).createSync(recursive: true);
+      File('$out/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+      );
+      return 0;
+    },
+  ).run(<String>['--run', 'mutation-scope.xml']);
+  exit(code);
+}
+''');
+
+        final result = await Process.run(
+          Platform.resolvedExecutable,
+          <String>[
+            '--packages=$root/.dart_tool/package_config.json',
+            probe.path,
+          ],
+          workingDirectory: project.path,
+          environment: <String, String>{'MUTATION_COMMAND_TIMEOUT': '1800'},
+        );
+
+        expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+        expect(
+          File('${project.path}/mutation-out/command-timeout-scope.xml')
+              .existsSync(),
+          isTrue,
+          reason: 'the ambient timeout must bound the emitted copy',
+        );
+      },
+    );
   });
 }

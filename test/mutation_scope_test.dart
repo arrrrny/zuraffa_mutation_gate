@@ -249,5 +249,160 @@ void main() {
       );
       expect(subset, contains('<file>lib/a.dart</file>'));
     });
+
+    test('emitSubset synthesizes a complete manifest when there is no raw '
+        'source', () {
+      const scope = MutationScope(
+        explicitFiles: <String>['lib/a.dart'],
+        includePatterns: <String>[],
+        exclusions: <ScopeExclusion>[],
+        packages: <WorkspacePackage>[
+          WorkspacePackage(root: '.', testCommand: 'dart test -j 2'),
+        ],
+      );
+
+      expect(
+        scope.emitSubset(<String>['lib/a.dart']),
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<mutations version="1.2">\n'
+        '  <files>\n'
+        '    <file>lib/a.dart</file>\n'
+        '  </files>\n'
+        '  <package root="." test-command="dart test -j 2"/>\n'
+        '</mutations>\n',
+      );
+    });
+
+    test('normalizes a windows path to forward slashes', () {
+      expect(MutationScope.normalizePath(r'a\b\c.dart'), 'a/b/c.dart');
+    });
+
+    test('recognizes every generated suffix', () {
+      for (final suffix in <String>['.zorphy.dart', '.g.dart', '.zfa.dart']) {
+        expect(
+          MutationScope.isGenerated('lib/x$suffix'),
+          isTrue,
+          reason: suffix,
+        );
+      }
+      expect(MutationScope.isGenerated('lib/x.dart'), isFalse);
+    });
+
+    test('a bare ** spans every segment after it', () {
+      expect(MutationScope.globToRegExp('a/**').hasMatch('a/b/c/d'), isTrue);
+    });
+
+    test('a ** followed by a literal still advances', () {
+      expect(MutationScope.globToRegExp('ab**c').hasMatch('abXYZc'), isTrue);
+    });
+
+    test('a glob is anchored at both ends', () {
+      expect(MutationScope.globToRegExp('a').hasMatch('a'), isTrue);
+      expect(MutationScope.globToRegExp('a').hasMatch('ab'), isFalse);
+    });
+
+    test('? is exactly one character and never a slash', () {
+      expect(MutationScope.globToRegExp('a/?').hasMatch('a/x'), isTrue);
+      expect(MutationScope.globToRegExp('a/?').hasMatch('a//'), isFalse);
+      expect(MutationScope.globToRegExp('a/?').hasMatch('a/x/y'), isFalse);
+    });
+
+    test('* stays inside one path segment', () {
+      expect(MutationScope.globToRegExp('a/*').hasMatch('a/b'), isTrue);
+      expect(MutationScope.globToRegExp('a/*').hasMatch('a/b/c'), isFalse);
+    });
+
+    test('names the manifest it refused', () {
+      expect(
+        () => MutationScope.parse('<mutations>'),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException e) => e.message,
+            'message',
+            contains('mutation-scope.xml'),
+          ),
+        ),
+      );
+    });
+
+    test('emitSubset pins a versioned manifest exactly once', () {
+      final scope = MutationScope.parse(
+        '<mutations version="1.2">\n'
+        '<files><file>lib/a.dart</file></files>\n'
+        '</mutations>\n',
+      );
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(RegExp(r'version=').allMatches(subset).length, 1);
+    });
+
+    test('a nested package opener does not end the routing block early', () {
+      final scope = MutationScope.parse(
+        '<mutations version="1.2">\n'
+        '<files><file>lib/a.dart</file></files>\n'
+        '<package root="p">inner<package root="q"/> package> tail</package>\n'
+        '</mutations>\n',
+      );
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(subset.contains('package'), isFalse);
+    });
+
+    test('emitSubset appends the routing table before the closing tag', () {
+      final scope = MutationScope.parse(
+        '<mutations version="1.2">\n'
+        '<files><file>pkg/lib/a.dart</file></files>\n'
+        '<package root="pkg" test-command="dart test"/>\n'
+        '</mutations>\n',
+      );
+
+      final subset = scope.emitSubset(<String>['pkg/lib/a.dart']);
+
+      expect(subset.trimRight(), endsWith('</mutations>'));
+      expect(
+        subset,
+        contains('<package root="pkg" test-command="dart test"/>'),
+      );
+    });
+
+    test('emitSubset orders the routing table by root', () {
+      final scope = MutationScope.parse(
+        '<mutations version="1.2">\n'
+        '<files><file>z/lib/a.dart</file><file>a/lib/b.dart</file></files>\n'
+        '<package root="z" test-command="z test"/>\n'
+        '<package root="a" test-command="a test"/>\n'
+        '</mutations>\n',
+      );
+
+      final subset = scope.emitSubset(<String>['z/lib/a.dart', 'a/lib/b.dart']);
+
+      final a = subset.indexOf('<package root="a"');
+      final z = subset.indexOf('<package root="z"');
+      expect(a, isNonNegative);
+      expect(z, greaterThan(a));
+    });
+
+    test(
+      'a comment body ending in - gets a space so the close stays legal',
+      () {
+        final scope = MutationScope.parse(
+          '<mutations version="1.2">\n'
+          '<!-- x--->\n'
+          '<files><file>lib/a.dart</file></files>\n'
+          '</mutations>\n',
+        );
+        final plan = ShardPlan.partition(
+          files: <String>['lib/a.dart'],
+          count: 1,
+        );
+
+        expect(
+          plan.emitConfig(scope: scope, shardIndex: 0),
+          contains('<!-- x- -->'),
+        );
+      },
+    );
   });
 }
