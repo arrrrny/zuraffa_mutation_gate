@@ -213,6 +213,18 @@ workspace:
       expect(workspace.packages[2].testCommand, 'flutter test --concurrency=2');
     });
 
+    test('sorts by root even when discovery inserts them out of order', () {
+      write('pubspec.yaml', 'workspace:\n  - packages/zeta\n');
+      write('packages/zeta/pubspec.yaml', 'name: zeta\n');
+      write('packages/alpha/pubspec.yaml', 'name: alpha\n');
+
+      expect(
+        Workspace.discover(root: root.path).packages
+            .map((WorkspacePackage p) => p.root),
+        <String>['.', 'packages/alpha', 'packages/zeta'],
+      );
+    });
+
     test('a tree with no root pubspec discovers only packages/*', () {
       write('packages/only/pubspec.yaml', 'name: only\n');
 

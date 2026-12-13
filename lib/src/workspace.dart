@@ -78,13 +78,12 @@ final class Workspace {
     }
     final packagesDir = Directory('$root/packages');
     if (packagesDir.existsSync()) {
-      for (final entity in packagesDir.listSync()) {
-        if (entity is Directory &&
-            File('${entity.path}/pubspec.yaml').existsSync()) {
-          entries.add(
-            'packages/${entity.path.split(Platform.pathSeparator).last}',
-          );
-        }
+      // Every directory under packages/ is a candidate; the pubspec check
+      // below is what decides, so a directory without one is dropped there.
+      for (final entity in packagesDir.listSync().whereType<Directory>()) {
+        entries.add(
+          'packages/${entity.path.split(Platform.pathSeparator).last}',
+        );
       }
     }
     final packages = <WorkspacePackage>[];
