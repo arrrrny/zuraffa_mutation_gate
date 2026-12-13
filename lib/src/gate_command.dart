@@ -158,7 +158,12 @@ final class GateCommand {
       defaultsTo: 'mutation-out',
       help: 'Directory for the sweep output and the emitted shard manifest.',
     )
-    ..addOption('shard', help: 'Gate one slice only, as `<index>/<count>`.')
+    ..addOption(
+      'shard',
+      help:
+          'Gate one slice only, as `<index>/<count>`. A slice that owns no '
+          'files sweeps with 0/0 evidence and exits 0.',
+    )
     ..addOption(
       'command-timeout',
       help:
@@ -169,7 +174,9 @@ final class GateCommand {
     )
     ..addOption(
       'emit-shard-config',
-      help: 'Emit the manifest for one slice, as `<index>/<count>`.',
+      help:
+          'Emit the manifest for one slice, as `<index>/<count>`. Exits 2 when '
+          'the slice owns no files.',
     )
     ..addOption(
       'emit-out',
@@ -217,7 +224,8 @@ final class GateCommand {
       'emit-shard-plan',
       help:
           'Print the files and mutant mass of one slice, as `<index>/<count>`. '
-          'Run against the same `--weights` table the shards use.',
+          'Run against the same `--weights` table the shards use. Exits 2 when '
+          'the slice owns no files.',
     )
     ..addFlag(
       'list-scope',
@@ -535,10 +543,7 @@ final class GateCommand {
         weights: weights.byPath,
       );
       if (emitPlan.shards[index].isEmpty) {
-        stderr.writeln(
-          'mutation_gate: FAIL — shard $index/$count owns zero scope files',
-        );
-        return 1;
+        return _usage('shard $index/$count owns no scope files');
       }
       final manifest = emitPlan.emitConfig(
         scope: scope,

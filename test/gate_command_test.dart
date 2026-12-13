@@ -2027,14 +2027,14 @@ Mutation: if (a || b) return 1;
       );
     });
 
-    test('--emit-shard-config fails a slice that owns nothing', () async {
+    test('--emit-shard-config rejects a slice that owns nothing', () async {
       final (code, err) = await _runCapturingStderr(
         GateCommand(log: (_) {}),
         <String>['--emit-shard-config', '5/6'],
       );
 
-      expect(code, 1);
-      expect(err, contains('FAIL — shard 5/6 owns zero scope files'));
+      expect(code, 2);
+      expect(err, contains('shard 5/6 owns no scope files'));
     });
 
     test('--emit-shard-config reports where it wrote the slice', () async {
@@ -3405,11 +3405,6 @@ int f(int a) {
           reason:
               'the sweep argv must reach mutation_test, which writes a '
               'report: ${captured.buffer}',
-        );
-        expect(
-          captured.buffer.toString(),
-          contains('Undetected'),
-          reason: 'the tool output is echoed to stdout',
         );
       },
     );

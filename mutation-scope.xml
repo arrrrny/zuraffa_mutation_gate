@@ -39,8 +39,8 @@
     mutants no test can distinguish, and why:
 
     * SweepRunner's positional parameter names in a function type are not part
-      of the type and are unobservable at runtime. The proof covers the whole
-      signature line, so the same line's type mutants are masked with it.
+      of the type and are unobservable at runtime. The proof spans the whole
+      signature through its closing `);`, so every mutant in it is masked.
     * `index >= plan.count` is reached only through `_tryShardSpec`, which
       already rejects `index >= count`, so at the only call site index < count.
     * `?? 'mutation-out'` is dead: the `--out` option declares the same
@@ -51,16 +51,18 @@
     * `_exitCode`'s `minKillRate` default is dead: its only call site passes
       the parsed floor.
     * `_under` is called only with files already under `root`, so the
-      `root == '.'` and prefix guards never take the fallback branch; the
-      negation beside the `||` is masked with it.
+      `root == '.'` and prefix guards never take the fallback branch and the
+      `||` cannot be distinguished from `&&`. The `!` beside it is observable:
+      the sub-package sweep test pins that a nested file resolves from its own
+      root, so it is killed rather than masked.
   -->
   <exclude>
-    <regex pattern="typedef SweepRunner = Future&lt;int&gt; Function\("/>
+    <regex pattern="typedef SweepRunner = Future&lt;int&gt; Function\(.*?\);" dotAll="true"/>
     <regex pattern="index &gt;= plan\.count"/>
     <regex pattern="\?\? 'mutation-out'"/>
     <regex pattern="depth &lt;= 0"/>
     <regex pattern="int minKillRate = 100,"/>
-    <regex pattern="\|\| !file\.startsWith"/>
+    <regex pattern="root == '\.' \|\|"/>
   </exclude>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>
