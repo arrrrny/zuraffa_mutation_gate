@@ -32,6 +32,7 @@
     <file>lib/src/mutation_grade.dart</file>
     <file>lib/src/shard_aggregate.dart</file>
     <file>lib/src/workspace.dart</file>
+    <file>lib/src/shard_plan.dart</file>
   </files>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>

@@ -14,4 +14,3 @@
 # Format: <path><TAB><reason>. Sorted.
 lib/src/gate_command.dart	widening backlog: 366 measured mutants, survivors not yet enumerated — the CLI surface is two thirds of the package's mutant mass (#5)
 lib/src/mutation_scope.dart	widening backlog: 38 measured mutants, survivors not yet enumerated (the survey did not finish inside a local run) (#5)
-lib/src/shard_plan.dart	widening backlog: 47 measured mutants, survivors not yet enumerated (#5)
