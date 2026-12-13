@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 void main() {
@@ -226,6 +227,152 @@ void main() {
         () => plan.emitConfig(scope: scope, shardIndex: 2),
         throwsA(isA<ArgumentError>()),
       );
+    });
+
+    test('a shard count below one is rejected, naming the count', () {
+      expect(
+        () => ShardPlan.partition(files: files, count: 0),
+        throwsA(
+          isA<ArgumentError>()
+              .having((ArgumentError e) => e.name, 'name', 'count')
+              .having(
+                (ArgumentError e) => e.message,
+                'message',
+                'must be at least 1',
+              ),
+        ),
+      );
+    });
+
+    test('every shard index outside 0..count-1 is rejected', () {
+      final plan = ShardPlan.partition(files: files, count: 2);
+      final scope = MutationScope.parse('<mutations><files/></mutations>');
+
+      for (final index in <int>[-1, 2, 5]) {
+        expect(
+          () => plan.emitConfig(scope: scope, shardIndex: index),
+          throwsA(
+            isA<ArgumentError>()
+                .having((ArgumentError e) => e.name, 'name', 'shardIndex')
+                .having(
+                  (ArgumentError e) => e.message,
+                  'message',
+                  'must be within 0..1',
+                ),
+          ),
+          reason: 'shard index $index is outside 0..1',
+        );
+      }
+    });
+
+    test('mass order is weight-descending and fills the lightest shard', () {
+      // c is the heaviest file, so it takes shard 0 alone; a then joins b
+      // because shard 1's accumulated load (2) is below shard 0's (3).
+      final plan = ShardPlan.partition(
+        files: <String>['lib/c.dart', 'lib/b.dart', 'lib/a.dart'],
+        count: 2,
+        weights: <String, int>{
+          'lib/a.dart': 1,
+          'lib/b.dart': 2,
+          'lib/c.dart': 3,
+        },
+      );
+
+      expect(plan.shards, <List<String>>[
+        <String>['lib/c.dart'],
+        <String>['lib/a.dart', 'lib/b.dart'],
+      ]);
+    });
+
+    test('a shard accumulates the mass of every file it carries', () {
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart', 'lib/d.dart'],
+        count: 2,
+        weights: <String, int>{
+          'lib/a.dart': 5,
+          'lib/b.dart': 3,
+          'lib/c.dart': 2,
+          'lib/d.dart': 4,
+        },
+      );
+
+      // a(5) opens shard 0, d(4) shard 1, b(3) joins d (4 < 5), and c(2) joins
+      // a (5 < 4+3). Overwriting the load instead of adding would send c to
+      // shard 1, whose load would then read 2 instead of 7.
+      expect(plan.shards, <List<String>>[
+        <String>['lib/a.dart', 'lib/c.dart'],
+        <String>['lib/b.dart', 'lib/d.dart'],
+      ]);
+    });
+
+    test('a raw manifest keeps only this shard file entries', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/b.dart</file>
+  </files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart'],
+        count: 2,
+      );
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(manifest, contains('<file>lib/a.dart</file>'));
+      expect(
+        manifest,
+        isNot(contains('<file>lib/b.dart</file>')),
+        reason: 'a file of another shard must not survive the filter',
+      );
+    });
+
+    test('a manifest that already declares a version is not pinned twice', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(files: <String>['lib/a.dart'], count: 1);
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(RegExp(r'version=').allMatches(manifest), hasLength(1));
+    });
+
+    test('a scope without raw source is rendered as a manifest', () {
+      const scope = MutationScope(
+        explicitFiles: <String>['lib/a.dart'],
+        includePatterns: <String>[],
+        exclusions: <ScopeExclusion>[
+          ScopeExclusion(pattern: 'a&b<c', dotAll: true),
+          ScopeExclusion(pattern: 'plain'),
+        ],
+      );
+      final plan = ShardPlan.partition(files: <String>['lib/a.dart'], count: 1);
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(manifest, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+      final document = XmlDocument.parse(manifest);
+      final root = document.rootElement;
+      expect(root.name.local, 'mutations');
+      expect(root.getAttribute('version'), '1.2');
+      expect(
+        document.findAllElements('file').map((XmlElement e) => e.innerText),
+        <String>['lib/a.dart'],
+      );
+      final regexes = document.findAllElements('regex').toList();
+      expect(regexes, hasLength(2));
+      expect(regexes[0].getAttribute('pattern'), 'a&b<c');
+      expect(regexes[0].getAttribute('dotAll'), 'true');
+      expect(regexes[1].getAttribute('pattern'), 'plain');
+      expect(regexes[1].getAttribute('dotAll'), isNull);
+      // package:xml accepts a raw & in an attribute, so the parsed value alone
+      // cannot prove the escape: assert the emitted bytes.
+      expect(manifest, contains('pattern="a&amp;b&lt;c"'));
     });
   });
 }
