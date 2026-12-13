@@ -917,12 +917,20 @@ final class GateCommand {
   /// `mutation_test` names its output after the requested format and the tool
   /// version has moved that name before, so the gate finds the report rather
   /// than pinning a filename it does not own.
+  ///
+  /// The gate writes its own manifests into the directory it sweeps into, so a
+  /// manifest is never a report: without this skip, a sweep that wrote nothing
+  /// "finds" the manifest, parses it to an empty grade, and passes.
   static File? _findReport(String outDir) {
     final dir = Directory(outDir);
     if (!dir.existsSync()) return null;
+    const manifests = <String>{'scope.xml', 'shard-scope.xml'};
     final reports = <File>[
       for (final entity in dir.listSync())
-        if (entity is File && entity.path.endsWith('.xml')) entity,
+        if (entity is File &&
+            entity.path.endsWith('.xml') &&
+            !manifests.contains(entity.uri.pathSegments.last))
+          entity,
     ]..sort((File a, File b) => a.path.compareTo(b.path));
     if (reports.isEmpty) return null;
     for (final report in reports) {
@@ -1504,7 +1512,6 @@ final class GateCommand {
     final roots = groups.keys.toList()..sort();
     var judged = 0;
     var notKilled = 0;
-    var failed = false;
     for (final root in roots) {
       final package = owners[root]!;
       final packageFiles = groups[root]!;
@@ -1531,6 +1538,16 @@ final class GateCommand {
       final graded = grade.withScope(<String>[
         for (final file in packageFiles) _under(package.root, file),
       ]);
+      if (graded.mutants.isEmpty) {
+        // An empty report is not a 100% pass: no mutant ran, so the package has
+        // no evidence. The non-package path decides the same case through
+        // EvidenceGrade; this path has only rows, so it guards them directly.
+        stderr.writeln(
+          'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
+          'recorded 0 mutants under $dir',
+        );
+        return 1;
+      }
       judged += graded.mutants.length - graded.excludedCount;
       notKilled += graded.survivors.length;
       if (json) {
@@ -1540,19 +1557,17 @@ final class GateCommand {
           log('${package.root}: $line');
         }
       }
-      if (_exitCode(graded, strict: false, minKillRate: minKillRate) != 0) {
-        failed = true;
-      }
     }
+    // One verdict: the floor is a property of the aggregate kill rate, not of
+    // any single package. A package below the floor with no survivors (every
+    // mutant excluded, say) prints `pass` and would fail the run silently, and
+    // a low package beside a high one can still meet the documented floor.
     final rate = killRate(judged, notKilled);
     if (rate < minKillRate) {
       stderr.writeln(
         'mutation_gate: FAIL — kill rate $rate% is below the --min-kill-rate '
         'floor of $minKillRate%',
       );
-      return 1;
-    }
-    if (failed) {
       return 1;
     }
     log('mutation_gate: pass — ${roots.length} package(s), kill rate $rate%');

@@ -87,22 +87,28 @@ final class Workspace {
         }
       }
     }
-    final packages =
-        <WorkspacePackage>[
-          for (final entry in entries)
-            WorkspacePackage(
-              root: entry,
-              testCommand: WorkspacePackage.commandFor(
-                File(
-                  entry == '.'
-                      ? '$root/pubspec.yaml'
-                      : '$root/$entry/pubspec.yaml',
-                ).readAsStringSync(),
-              ),
-            ),
-        ]..sort(
-          (WorkspacePackage a, WorkspacePackage b) => a.root.compareTo(b.root),
-        );
+    final packages = <WorkspacePackage>[];
+    for (final entry in entries) {
+      final pubspec = File(
+        entry == '.' ? '$root/pubspec.yaml' : '$root/$entry/pubspec.yaml',
+      );
+      // A declared entry without a pubspec roots nothing to test. Skipping it
+      // keeps discovery total: `readAsStringSync()` here would throw a
+      // PathNotFoundException the CLI does not catch (exit 255, read as a gate
+      // failure) for a stale `workspace:` line.
+      if (!pubspec.existsSync()) {
+        continue;
+      }
+      packages.add(
+        WorkspacePackage(
+          root: entry,
+          testCommand: WorkspacePackage.commandFor(pubspec.readAsStringSync()),
+        ),
+      );
+    }
+    packages.sort(
+      (WorkspacePackage a, WorkspacePackage b) => a.root.compareTo(b.root),
+    );
     return Workspace(packages);
   }
 
@@ -133,7 +139,14 @@ final class Workspace {
         continue;
       }
       final entry = WorkspacePackage.normalize(
-        trimmed.substring(2).trim().replaceAll('"', '').replaceAll("'", ''),
+        trimmed
+            .substring(2)
+            // A YAML list item may carry a trailing comment: `- packages/foo #
+            // foo`. Keeping it makes the entry a path that cannot exist.
+            .replaceFirst(RegExp(r'\s+#.*$'), '')
+            .trim()
+            .replaceAll('"', '')
+            .replaceAll("'", ''),
       );
       if (entry.isNotEmpty) {
         entries.add(entry);

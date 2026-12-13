@@ -154,7 +154,10 @@ final class MutationScope {
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
     final unrouted = filtered.replaceAll(
-      RegExp(r'[ \t]*<package\b[^>]*/>[ \t]*\n?'),
+      RegExp(
+        r'[ \t]*<package\b[^>]*(?:/>|>.*?</package>)[ \t]*\n?',
+        dotAll: true,
+      ),
       '',
     );
     final pinned = unrouted.replaceFirstMapped(

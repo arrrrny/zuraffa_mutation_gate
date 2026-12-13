@@ -1691,5 +1691,79 @@ Mutation: if (a || b) return 1;
 
       expect(code, 1);
     });
+
+    test(
+      'a sweep that writes no report is not graded from its manifest',
+      () async {
+        Future<int> runner(String config, String out, String package) async =>
+            1;
+
+        final code = await GateCommand(
+          sweepRunner: runner,
+          log: (_) {},
+        ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+        expect(code, 2);
+      },
+    );
+
+    test('an empty package report is not a pass', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File(
+          '$out/mutation-test.xunit.xml',
+        ).writeAsStringSync('<testsuites><testsuite tests="0"/></testsuites>');
+        return 0;
+      }
+
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: (_) {},
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'mutation-out']);
+
+      expect(code, 1);
+    });
+
+    test('the floor is the aggregate verdict, not a per-package one', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        final total = package == '.' ? 2 : 4;
+        final survivors = package == '.' ? 1 : 0;
+        final cases = <String>[
+          for (var i = 0; i < total; i++)
+            '<testcase classname="lib/a.dart:${i + 1}" name="m$i">'
+                '${i < survivors ? '<failure/>' : ''}</testcase>',
+        ].join();
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>$cases</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      // 5 of 6 killed is 83%: the root package is at 50% but the one verdict
+      // meets an 80% floor, and misses an 84% one.
+      expect(
+        await GateCommand(sweepRunner: runner, log: (_) {}).run(<String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--min-kill-rate',
+          '80',
+        ]),
+        0,
+      );
+      expect(
+        await GateCommand(sweepRunner: runner, log: (_) {}).run(<String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--min-kill-rate',
+          '84',
+        ]),
+        1,
+      );
+    });
   });
 }

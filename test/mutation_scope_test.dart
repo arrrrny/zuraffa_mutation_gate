@@ -196,6 +196,23 @@ void main() {
       expect(subset, isNot(contains('<file>lib/a.dart</file>')));
     });
 
+    test('emitSubset drops a non-self-closing routing block too', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files><file>packages/foo/lib/a.dart</file></files>
+  <package root="packages/foo" test-command="dart test -j 2"></package>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['packages/foo/lib/a.dart']);
+
+      expect(
+        RegExp('root="packages/foo"').allMatches(subset).length,
+        1,
+        reason: 'the paired declaration is removed, not duplicated',
+      );
+    });
+
     test('emitSubset escapes a command that carries XML specials', () {
       final scope = MutationScope.parse('''
 <mutations version="1.2">

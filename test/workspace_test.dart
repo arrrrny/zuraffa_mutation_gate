@@ -165,6 +165,13 @@ workspace:
         <String>['packages/foo'],
       );
     });
+
+    test('strips a trailing comment from an entry', () {
+      expect(
+        Workspace.workspaceEntries('workspace:\n  - packages/foo # foo\n'),
+        <String>['packages/foo'],
+      );
+    });
   });
 
   group('Workspace.discover', () {
@@ -228,6 +235,17 @@ workspace:
         Workspace.discover(root: root.path).packages
             .map((WorkspacePackage p) => p.root),
         <String>['.', 'packages/foo'],
+      );
+    });
+
+    test('skips a declared entry whose pubspec is missing', () {
+      write('pubspec.yaml', 'workspace:\n  - modules/gone\n  - modules/here\n');
+      write('modules/here/pubspec.yaml', 'name: here\n');
+
+      expect(
+        Workspace.discover(root: root.path).packages
+            .map((WorkspacePackage p) => p.root),
+        <String>['.', 'modules/here'],
       );
     });
   });
