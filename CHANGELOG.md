@@ -1,3 +1,29 @@
+## [0.12.0] - 2026-12-13
+
+### Added
+
+- **Federated multi-package scope routing.** A scope manifest may now carry
+  `<package root="packages/foo" test-command="flutter test --concurrency=2"/>`
+  blocks alongside its `<commands>` manifest. `MutationScope.packageFor` routes
+  a path to its nearest enclosing package, and an emitted diff slice carries the
+  routing of the files it keeps. Single-package manifests are unchanged: no
+  `<package>` block means no routing, which is every manifest written before
+  this release (`zorphy`, `zuraffa_core`, `zuraffa_codegen`).
+- **`--auto-workspace`.** Discovers the root package and every federated
+  sub-package (`workspace:` entries in the root `pubspec.yaml` and `packages/*`
+  directories carrying a `pubspec.yaml`) and selects `flutter test
+  --concurrency=2` for a Flutter package, `dart test -j 2` otherwise. Explicit
+  `<package>` blocks win per root.
+- **`--run` routes a federated sweep.** Each package's changed files are swept
+  in that package's directory with that package's own test command, and the
+  per-package reports aggregate into one verdict, so a mutant in
+  `packages/foo/lib/` is graded by `packages/foo`'s suite rather than a root
+  suite that never imports it.
+- **`--min-kill-rate <0..100>` (default `100`).** A diff-only Tier 2/3 PR gate
+  may pass a lower floor than the Tier 1 100% gate. A diff that touches no
+  scoped `lib/` file reports `SKIPPED: diff touches no scoped files` and exits
+  `0`; an empty report never passes on the rate alone.
+
 ## [0.11.1] - 2026-12-11
 
 ### Fixed

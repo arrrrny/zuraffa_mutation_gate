@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:xml/xml.dart';
 
+import 'workspace.dart';
+
 /// The sweep config a repo keeps in `mutation-scope.xml` (`mutation_test`'s
 /// own format), read as the gate needs it: an explicit `<file>` list or
 /// `<include>` globs, plus the `<exclude><regex>` equivalent-mutant proofs.
@@ -21,6 +23,14 @@ final class MutationScope {
   /// `<exclude><regex>` patterns: an equivalent-mutant proof, or a
   /// whole-file exclusion.
   final List<ScopeExclusion> exclusions;
+
+  /// `<package root="…" test-command="…">` blocks: which federated package
+  /// owns a path and which test command its mutants run against.
+  ///
+  /// Empty for a single-package manifest, which is every manifest written
+  /// before the workspace routing existed: the routing is additive metadata,
+  /// never a new required section.
+  final List<WorkspacePackage> packages;
 
   /// Whether generated outputs (`*.zorphy.dart`, `*.g.dart`, `*.zfa.dart`) are
   /// swept too.
@@ -44,6 +54,7 @@ final class MutationScope {
     required this.explicitFiles,
     required this.includePatterns,
     required this.exclusions,
+    this.packages = const <WorkspacePackage>[],
     this.rawSource,
     this.includeGenerated = false,
   });
@@ -66,9 +77,25 @@ final class MutationScope {
     explicitFiles: explicitFiles,
     includePatterns: includePatterns,
     exclusions: exclusions,
+    packages: packages,
     rawSource: rawSource,
     includeGenerated: include,
   );
+
+  /// This scope with [packages] as its routing table.
+  MutationScope withPackages(List<WorkspacePackage> packages) => MutationScope(
+    explicitFiles: explicitFiles,
+    includePatterns: includePatterns,
+    exclusions: exclusions,
+    packages: packages,
+    rawSource: rawSource,
+    includeGenerated: includeGenerated,
+  );
+
+  /// The nearest enclosing `<package>` for [path], or null when none contains
+  /// it.
+  WorkspacePackage? packageFor(String path) =>
+      Workspace(packages).ownerOf(path);
 
   /// Whether [path] is in scope: named or matched, not excluded, not generated.
   bool admits(String path) =>
@@ -86,6 +113,23 @@ final class MutationScope {
   /// emitted fresh, in the caller's order.
   String emitSubset(Iterable<String> keep) {
     final wanted = keep.toSet();
+    final owners = <WorkspacePackage>[];
+    for (final path in wanted) {
+      final owner = packageFor(path);
+      if (owner != null && !owners.contains(owner)) {
+        owners.add(owner);
+      }
+    }
+    owners.sort(
+      (WorkspacePackage a, WorkspacePackage b) => a.root.compareTo(b.root),
+    );
+    final blocks = owners
+        .map(
+          (WorkspacePackage package) =>
+              '  <package root="${_escapeAttribute(package.root)}" '
+              'test-command="${_escapeAttribute(package.testCommand)}"/>',
+        )
+        .join('\n');
     final raw = rawSource;
     if (raw == null) {
       final buffer = StringBuffer()
@@ -95,9 +139,11 @@ final class MutationScope {
       for (final file in wanted) {
         buffer.writeln('    <file>$file</file>');
       }
-      buffer
-        ..writeln('  </files>')
-        ..writeln('</mutations>');
+      buffer.writeln('  </files>');
+      if (blocks.isNotEmpty) {
+        buffer.writeln(blocks);
+      }
+      buffer.writeln('</mutations>');
       return buffer.toString();
     }
     final filtered = raw.replaceAllMapped(
@@ -105,12 +151,27 @@ final class MutationScope {
       (Match match) =>
           wanted.contains((match.group(1) ?? '').trim()) ? match.group(0)! : '',
     );
-    final pinned = filtered.replaceFirstMapped(
+    // The original routing table is stale for a subset: rebuild it from the
+    // owners of the kept files, never carry a package whose files were dropped.
+    final unrouted = filtered.replaceAll(
+      RegExp(r'[ \t]*<package\b[^>]*/>[ \t]*\n?'),
+      '',
+    );
+    final pinned = unrouted.replaceFirstMapped(
       RegExp(r'<mutations(?![^>]*\bversion=)'),
       (Match _) => '<mutations version="1.2"',
     );
-    return wellFormedComments(pinned);
+    final routed = blocks.isEmpty
+        ? pinned
+        : pinned.replaceFirst('</mutations>', '$blocks\n</mutations>');
+    return wellFormedComments(routed);
   }
+
+  /// [value] escaped for an XML attribute.
+  static String _escapeAttribute(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('"', '&quot;');
 
   factory MutationScope.parse(String source) {
     final XmlDocument document;
@@ -135,11 +196,20 @@ final class MutationScope {
           dotAll: element.getAttribute('dotAll') == 'true',
         ),
     ]..removeWhere((ScopeExclusion e) => e.pattern.isEmpty);
+    final packages = <WorkspacePackage>[
+      for (final element in document.findAllElements('package'))
+        if ((element.getAttribute('root') ?? '').trim().isNotEmpty)
+          WorkspacePackage(
+            root: normalizePath(element.getAttribute('root')!.trim()),
+            testCommand: (element.getAttribute('test-command') ?? '').trim(),
+          ),
+    ];
 
     return MutationScope(
       explicitFiles: files,
       includePatterns: includes,
       exclusions: exclusions,
+      packages: packages,
       rawSource: source,
     );
   }

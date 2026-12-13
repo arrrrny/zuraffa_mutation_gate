@@ -47,6 +47,29 @@ diff touches, commands and exclusions carried through. A post-merge sweep costs
 the diff then, not the scope — which is the difference between minutes and
 running into GitHub's six-hour per-job cap on a wide scope.
 
+## Federated workspaces
+
+A monorepo roots each package at its own `pubspec.yaml`. Declare the routing in
+the scope manifest:
+
+```xml
+<package root="packages/foo_platform_interface"
+         test-command="flutter test --concurrency=2"/>
+```
+
+or let `--auto-workspace` discover it from the root `workspace:` entries and
+every `packages/*` directory carrying a `pubspec.yaml` (a Flutter package gets
+`flutter test --concurrency=2`, a plain Dart package `dart test -j 2`). An
+explicit `<package>` block wins per root. `--run` then sweeps each package's
+files in that package's own directory with its own command and aggregates the
+reports into one verdict, so a mutant in `packages/foo/lib/` is graded by
+`packages/foo`'s suite instead of a root suite that never imports it.
+
+`--min-kill-rate <0..100>` (default `100`) is the floor a diff-only Tier 2/3 PR
+gate may lower. A diff that touches no scoped `lib/` file prints
+`SKIPPED: diff touches no scoped files` and exits `0`; an empty report never
+passes on the rate alone.
+
 `--survey` answers the follow-up question a red shard leaves behind: *which*
 mutants survived, and *what* did each one change. It sweeps `--file` (or the
 whole scope), prints `file:line  mutator` with the `was:`/`now:` texts from the
