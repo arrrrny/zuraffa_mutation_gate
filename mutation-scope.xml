@@ -11,12 +11,10 @@
   zorphy, zuraffa_core and zuraffa_codegen at once.
 
   WIDENING, not baseline: a file enters <files> only when its sweep is clean at
-  100%. `evidence_grade.dart` (19 mutants) and `mutation_survey.dart` (12) are
-  clean and scoped here; the rest are measured and declared in
-  `mutation-sweep-backlog.txt`, which `test/mutation_scope_inventory_test.dart`
-  holds against this list — every hand-written source is swept or declared,
-  never neither, and never both. Removing a backlog row means adding its file
-  here and killing every survivor it brings in.
+  100%. Every hand-written source under lib/src/ is swept here and
+  `mutation-sweep-backlog.txt` is empty; `test/mutation_scope_inventory_test.dart`
+  holds the two lists against each other — every hand-written source is swept or
+  declared, never neither, and never both.
 
   Not listed, by declaration:
     * `lib/zuraffa_mutation_gate.dart` — an export-only barrel; it declares no
@@ -27,13 +25,45 @@
 <mutations version="1.2">
   <files>
     <file>lib/src/evidence_grade.dart</file>
+    <file>lib/src/gate_command.dart</file>
+    <file>lib/src/mutation_grade.dart</file>
+    <file>lib/src/mutation_scope.dart</file>
     <file>lib/src/mutation_survey.dart</file>
     <file>lib/src/mutation_weights.dart</file>
-    <file>lib/src/mutation_grade.dart</file>
     <file>lib/src/shard_aggregate.dart</file>
-    <file>lib/src/workspace.dart</file>
     <file>lib/src/shard_plan.dart</file>
+    <file>lib/src/workspace.dart</file>
   </files>
+  <!--
+    Equivalent-mutant proofs. Each regex names the exact source region whose
+    mutants no test can distinguish, and why:
+
+    * SweepRunner's positional parameter names in a function type are not part
+      of the type and are unobservable at runtime. The proof spans the whole
+      signature through its closing `);`, so every mutant in it is masked.
+    * `index >= plan.count` is reached only through `_tryShardSpec`, which
+      already rejects `index >= count`, so at the only call site index < count.
+    * `?? 'mutation-out'` is dead: the `--out` option declares the same
+      default, so `options.option('out')` is never null in `run`.
+    * `depth <= 0` resets the HTML row parser; once depth is at most 0 the
+      update block (gated on `depth > 0`) never runs again, so `== 0` and `< 0`
+      leave nothing observable different.
+    * `_exitCode`'s `minKillRate` default is dead: its only call site passes
+      the parsed floor.
+    * `_under` is called only with files already under `root`, so the
+      `root == '.'` and prefix guards never take the fallback branch and the
+      `||` cannot be distinguished from `&&`. The `!` beside it is observable:
+      the sub-package sweep test pins that a nested file resolves from its own
+      root, so it is killed rather than masked.
+  -->
+  <exclude>
+    <regex pattern="typedef SweepRunner = Future&lt;int&gt; Function\(.*?\);" dotAll="true"/>
+    <regex pattern="index &gt;= plan\.count"/>
+    <regex pattern="\?\? 'mutation-out'"/>
+    <regex pattern="depth &lt;= 0"/>
+    <regex pattern="int minKillRate = 100,"/>
+    <regex pattern="root == '\.' \|\|"/>
+  </exclude>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>
   </commands>

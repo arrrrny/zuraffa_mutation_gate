@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:test/test.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 /// Every hand-written source is swept or declared, never neither and never both.
 ///
@@ -19,7 +20,7 @@ import 'package:test/test.dart';
 /// and rewrites this constant in the same commit. It is a ceiling, not a target:
 /// the backlog may shrink below it and can never grow back over it, which is what
 /// stops a promotion from being quietly undone by the next unrelated change.
-const int mutationBacklogBudget = 2;
+const int mutationBacklogBudget = 0;
 
 void main() {
   group('the gate is swept or declared', () {
@@ -98,6 +99,25 @@ void main() {
             'the backlog is at $rows entries and the budget is '
             '$mutationBacklogBudget — a row was added without a promotion, so '
             'lower the scope instead of raising the ceiling',
+      );
+    });
+
+    test('every exclusion proof still covers a scoped source', () async {
+      final scope = MutationScope.parse(
+        File('$root/mutation-scope.xml').readAsStringSync(),
+      );
+      final sources = <String, String>{
+        for (final path in scope.explicitFiles)
+          path: File('$root/$path').readAsStringSync(),
+      };
+
+      expect(
+        scope.inertExclusions(sources),
+        isEmpty,
+        reason:
+            'a proof that no longer matches its source masks nothing, so the '
+            'mutant it was proved against is no longer excluded: re-derive or '
+            'delete it',
       );
     });
 
