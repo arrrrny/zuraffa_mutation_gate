@@ -12,4 +12,3 @@
 # survivor it brings in — that is the widening this package still owes itself.
 #
 # Format: <path><TAB><reason>. Sorted.
-
