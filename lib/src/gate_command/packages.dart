@@ -1,0 +1,126 @@
+part of '../gate_command.dart';
+
+extension _GateCommandPackages1 on GateCommand {
+  /// Sweeps each package's files with that package's own command and grades
+  /// every report, aggregating one kill rate.
+  ///
+  /// A root sweep of a federated workspace imports no sub-package, so every
+  /// sub-package mutant survives a suite that never ran its tests. Routing the
+  /// files to their owner is the difference between a real verdict and a false
+  /// red.
+  Future<int> _runPackages({
+    required MutationScope scope,
+    required String configPath,
+    required List<String> files,
+    required String outDir,
+    required int minKillRate,
+    required bool json,
+  }) async {
+    final fallback = WorkspacePackage(
+      root: '.',
+      testCommand: _scopeCommands(configPath).firstOrNull ?? 'dart test -j 2',
+    );
+    final owners = <String, WorkspacePackage>{};
+    final groups = <String, List<String>>{};
+    for (final file in files) {
+      final owner = scope.packageFor(file) ?? fallback;
+      owners[owner.root] = owner;
+      groups.putIfAbsent(owner.root, () => <String>[]).add(file);
+    }
+    final roots = groups.keys.toList()..sort();
+    var judged = 0;
+    var notKilled = 0;
+    for (final root in roots) {
+      final package = owners[root]!;
+      final packageFiles = groups[root]!;
+      final dir = '$outDir/${root == '.' ? 'root' : root.replaceAll('/', '_')}';
+      final config = File('$dir/scope.xml')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(_packageManifest(package, packageFiles));
+      final exit = await sweepRunner(config.path, dir, root);
+      final report = _findReport(dir);
+      if (report == null) {
+        stderr.writeln(
+          'mutation_gate: ${package.root} sweep exited $exit and wrote no '
+          'xunit report under $dir',
+        );
+        return 2;
+      }
+      final grade = _tryRows(report.readAsStringSync());
+      if (grade == null) {
+        stderr.writeln(
+          'mutation_gate: ${report.path} is not a mutation_test report',
+        );
+        return 2;
+      }
+      final graded = grade.withScope(<String>[
+        for (final file in packageFiles) _under(package.root, file),
+      ]);
+      if (graded.mutants.isEmpty) {
+        // An empty report is not a 100% pass: no mutant ran, so the package has
+        // no evidence. The non-package path decides the same case through
+        // EvidenceGrade; this path has only rows, so it guards them directly.
+        stderr.writeln(
+          'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
+          'recorded 0 mutants under $dir',
+        );
+        return 1;
+      }
+      judged += graded.mutants.length - graded.excludedCount;
+      notKilled += graded.survivors.length;
+      if (json) {
+        log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+      } else {
+        for (final line in graded.describe()) {
+          log('${package.root}: $line');
+        }
+      }
+    }
+    // One verdict: the floor is a property of the aggregate kill rate, not of
+    // any single package. A package below the floor with no survivors (every
+    // mutant excluded, say) prints `pass` and would fail the run silently, and
+    // a low package beside a high one can still meet the documented floor.
+    final rate = GateCommand.killRate(judged, notKilled);
+    if (rate < minKillRate) {
+      stderr.writeln(
+        'mutation_gate: FAIL — kill rate $rate% is below the --min-kill-rate '
+        'floor of $minKillRate%',
+      );
+      return 1;
+    }
+    log('mutation_gate: pass — ${roots.length} package(s), kill rate $rate%');
+    return 0;
+  }
+}
+
+/// The one-package manifest a routed sweep runs: this package's files, this
+/// package's command.
+String _packageManifest(WorkspacePackage package, List<String> files) {
+  final buffer = StringBuffer()
+    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+    ..writeln('<mutations version="1.2">')
+    ..writeln('  <files>');
+  for (final file in files) {
+    buffer.writeln(
+      '    <file>${MutationScope.escapeText(_under(package.root, file))}'
+      '</file>',
+    );
+  }
+  buffer
+    ..writeln('  </files>')
+    ..writeln('  <commands>')
+    ..writeln(
+      '    <command group="test" expected-return="0" working-directory="." '
+      'timeout="900">${MutationScope.escapeText(package.testCommand)}'
+      '</command>',
+    )
+    ..writeln('  </commands>')
+    ..writeln('</mutations>');
+  return buffer.toString();
+}
+
+/// [file] relative to [root]: the spelling a package's own sweep resolves.
+String _under(String root, String file) =>
+    root == '.' || !file.startsWith('$root/')
+    ? file
+    : file.substring(root.length + 1);

@@ -16,7 +16,7 @@ import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 /// The same shape `zorphy` and `zuraffa_codegen` enforce over their own trees.
 /// The ceiling the ratchet lowers, one clean batch at a time.
 ///
-/// `scripts/mutation_ratchet.sh` promotes backlog files into `mutation-scope.xml`
+/// `zmutation_gate ratchet` promotes backlog files into `mutation-scope.xml`
 /// and rewrites this constant in the same commit. It is a ceiling, not a target:
 /// the backlog may shrink below it and can never grow back over it, which is what
 /// stops a promotion from being quietly undone by the next unrelated change.

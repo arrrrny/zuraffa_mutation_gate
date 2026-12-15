@@ -16,6 +16,9 @@ class _CapturedStdout implements Stdout {
   void writeln([Object? object = '']) => buffer.writeln(object);
 
   @override
+  Future<void> close() async {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -30,7 +33,9 @@ Future<(int, String)> _runCapturingStderr(
     () => command.run(arguments),
     stderr: () => captured,
   );
-  return (code, captured.buffer.toString());
+  final output = captured.buffer.toString();
+  await captured.close();
+  return (code, output);
 }
 
 void main() {
@@ -3595,6 +3600,7 @@ int f(int a) {
           () => GateCommand(log: (_) {}).sweepRunner(config.path, out, root),
           stdout: () => captured,
         );
+        await captured.close();
 
         final reports = Directory(out)
             .listSync()
@@ -3835,6 +3841,7 @@ Future<void> main() async {
         captured.buffer.toString(),
         allOf(contains('one'), contains('two')),
       );
+      await captured.close();
     });
 
     test('binary output does not mask the exit code', () async {
@@ -3850,6 +3857,7 @@ Future<void> main() async {
       );
 
       expect(code, 3, reason: 'the child\'s exit code is the verdict');
+      await captured.close();
     });
 
     test('a descendant holding the pipe does not hang the drain', () async {

@@ -38,6 +38,8 @@ jobs:
         run: dart format --set-exit-if-changed lib bin test
       - name: Analyze
         run: dart analyze --fatal-infos
+      - name: API golden
+        run: dart run api_summary --check
       - name: Test
         run: dart test
       - name: Publish dry run

@@ -1,0 +1,357 @@
+part of '../gate_command.dart';
+
+extension _GateCommandShardPlan1 on GateCommand {
+  /// The library trees a change must fall under to fire the gate.
+  List<String> _gatedLibPaths(List<String> overrides) {
+    final declared = _normalizeLibPaths(overrides);
+    return declared.isEmpty ? <String>['lib/'] : declared;
+  }
+}
+
+/// The declared trees in the form the comparisons use.
+///
+/// `startsWith` is a plain prefix, so an unnormalized declaration is wrong in
+/// two directions: `--lib-path lib` keeps `library/l.dart`, and
+/// `--lib-path ./lib/` matches nothing at all (the `./` stays in the prefix,
+/// and the slice silently reports "touches no scoped file"). Both sides of
+/// the gate compare against these, so normalization happens once here.
+List<String> _normalizeLibPaths(List<String> paths) {
+  final normalized = <String>[];
+  for (final path in paths) {
+    final tree = MutationScope.normalizePath(path);
+    if (tree.isEmpty) continue;
+    normalized.add(tree.endsWith('/') ? tree : '$tree/');
+  }
+  return normalized;
+}
+
+/// Whether [path] falls under one of [libPaths].
+///
+/// An empty declaration owns no particular tree, so nothing is filtered.
+bool _underLibPaths(String path, List<String> libPaths) =>
+    libPaths.isEmpty || libPaths.any(path.startsWith);
+
+/// The bound on one git call: a wedged git must not hang the gate.
+const Duration _gitTimeout = Duration(seconds: 60);
+
+extension _GateCommandShardPlan2 on GateCommand {
+  /// `git diff --name-only merge-base(base, head)..head`, or null when git
+  /// refuses the range.
+  ///
+  /// The range starts at the MERGE BASE, never at the base ref's tip. Two-dot
+  /// against a branch tip makes the PR look like it reverted everything that
+  /// landed on the base branch since it forked: a gated file the base branch
+  /// changed appears in the diff even though this change never touched it, so
+  /// the gate demands evidence for someone else's work. A docs-only PR open
+  /// across a mainline lib change is the shape that breaks.
+  ///
+  /// A base that cannot be merged (no common ancestor, a shallow clone) falls
+  /// back to the ref as given — the caller named it, and refusing to diff would
+  /// trade a false positive for a silent pass.
+  Future<List<String>?> _changedFiles(String base, String head) async {
+    try {
+      final merged = await Process.run('git', <String>[
+        'merge-base',
+        base,
+        head,
+      ]).timeout(_gitTimeout);
+      final from =
+          merged.exitCode == 0 && (merged.stdout as String).trim().isNotEmpty
+          ? (merged.stdout as String).trim()
+          : base;
+      final result = await Process.run('git', <String>[
+        'diff',
+        '--name-only',
+        '$from..$head',
+      ]).timeout(_gitTimeout);
+      if (result.exitCode != 0) {
+        final reason = (result.stderr as String).trim();
+        if (reason.isNotEmpty) {
+          stderr.writeln('mutation_gate: git diff $from..$head: $reason');
+        }
+        return null;
+      }
+      return <String>[
+        for (final line in (result.stdout as String).split('\n'))
+          if (line.trim().isNotEmpty) MutationScope.normalizePath(line.trim()),
+      ];
+    } on ProcessException {
+      return null;
+    } on TimeoutException {
+      stderr.writeln('mutation_gate: git diff $base..$head timed out');
+      return null;
+    }
+  }
+
+  /// The scoped entries [scopeFiles] carries that the manifest at [ref] did
+  /// not — the files a promotion just put into scope.
+  ///
+  /// Empty when the manifest cannot be read at [ref]: a manifest that did not
+  /// exist yet is a NEW scope rather than a promotion, and sweeping the whole
+  /// tree because somebody created the file is not what this gate is for.
+  ///
+  /// Entries are compared manifest-relative and normalized, which is the form
+  /// both sides are in: the parsed base manifest and [scopeFiles] name the same
+  /// document, so no repository-relative conversion is due here.
+  ///
+  /// [libPaths] is the caller's declaration of the trees its sweep owns. When
+  /// non-empty, a promoted entry is kept only if it resolves under one of
+  /// them: the manifest may name a sibling repository's tree, and widening the
+  /// slice with it hands the sweep a path outside its write namespace. The
+  /// entry is resolved the way the diff side resolves it ([_diffNames]), so
+  /// the filter compares repository-relative paths.
+  Future<List<String>> _addedEntries(
+    String ref,
+    String manifestPath,
+    List<String> scopeFiles, {
+    List<String> libPaths = const <String>[],
+  }) async {
+    final String baseManifest;
+    try {
+      final result = await Process.run('git', <String>[
+        'show',
+        '$ref:$manifestPath',
+      ]).timeout(_gitTimeout);
+      if (result.exitCode != 0) return const <String>[];
+      baseManifest = result.stdout as String;
+    } on ProcessException {
+      return const <String>[];
+    } on TimeoutException {
+      stderr.writeln('mutation_gate: git show $ref:$manifestPath timed out');
+      return const <String>[];
+    }
+    final before = MutationScope.parse(baseManifest).explicitFiles
+        .map(MutationScope.normalizePath)
+        .toSet();
+    final directory = _dirOf(MutationScope.normalizePath(manifestPath));
+    return <String>[
+      for (final entry in scopeFiles)
+        if (!before.contains(MutationScope.normalizePath(entry)) &&
+            _underLibPaths(_resolveUnder(directory, entry), libPaths))
+          entry,
+    ];
+  }
+
+  /// Each scoped file under the name the DIFF uses.
+  ///
+  /// The manifest is written in its package's spelling (`lib/src/a.dart`, or
+  /// `../zorphy_annotation/lib/src/a.dart` from a sibling package), while a diff
+  /// is repo-relative. Re-rooting each entry through the config's own directory
+  /// is what makes the two comparable; without it the intersection is empty and
+  /// a push silently sweeps nothing.
+  Map<String, String> _diffNames(String configPath, List<String> scopeFiles) {
+    final directory = _dirOf(MutationScope.normalizePath(configPath));
+    return <String, String>{
+      for (final file in scopeFiles) _resolveUnder(directory, file): file,
+    };
+  }
+}
+
+String _dirOf(String path) {
+  final cut = path.lastIndexOf('/');
+  return cut < 0 ? '' : path.substring(0, cut);
+}
+
+/// `..`-folding join of [directory] and [file], posix-only.
+///
+/// Written out rather than taken from `package:path`: this is the one place
+/// the gate needs it, and the package has exactly two dependencies by
+/// design.
+String _resolveUnder(String directory, String file) {
+  final parts = <String>[];
+  for (final segment in '$directory/$file'.split('/')) {
+    if (segment.isEmpty || segment == '.') continue;
+    if (segment == '..') {
+      if (parts.isNotEmpty) parts.removeLast();
+      continue;
+    }
+    parts.add(segment);
+  }
+  return parts.join('/');
+}
+
+extension _GateCommandShardPlan3 on GateCommand {
+  MutationWeights _weights(String? path) {
+    if (path == null || !File(path).existsSync()) {
+      return const MutationWeights(<String, int>{});
+    }
+    return MutationWeights.parse(File(path).readAsStringSync());
+  }
+}
+
+/// Parses `<index>/<count>`, or null when the spec is malformed. A usage
+/// error is the caller's to report and must exit 2 — never an unhandled
+/// exception, which would surface as exit 255 and read as a gate failure.
+(int, int)? _tryShardSpec(String spec) {
+  final parts = spec.split('/');
+  final index = parts.length == 2 ? int.tryParse(parts[0]) : null;
+  final count = parts.length == 2 ? int.tryParse(parts[1]) : null;
+  if (index == null ||
+      count == null ||
+      count < 1 ||
+      index < 0 ||
+      index >= count) {
+    return null;
+  }
+  return (index, count);
+}
+
+extension _GateCommandShardPlan4 on GateCommand {
+  Future<int> _emitChangedConfig(
+    ArgResults options,
+    String changedOut,
+    String configPath,
+    MutationScope scope,
+    List<String> scopeFiles,
+  ) async {
+    final base = options.option('base');
+    if (base == null) {
+      return _usage('--emit-changed-config needs --base (and --head)');
+    }
+    final head = options.option('head')!;
+    final changed = await _changedFiles(base, head);
+    if (changed == null) {
+      stderr.writeln(
+        'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
+        'ref?), so the slice is unknown',
+      );
+      return 2;
+    }
+    final changedSet = changed.map(MutationScope.normalizePath).toSet();
+    final libPaths = _normalizeLibPaths(options.multiOption('lib-path'));
+    final names = _diffNames(configPath, scopeFiles);
+    final touched = <String>{
+      // The declared trees bound BOTH sources of the slice. Filtering only
+      // the promotions left the invariant "slice ⊆ declared lib-paths"
+      // false whenever a sibling file outside them changed: the diff
+      // intersection kept it because the manifest names it.
+      for (final entry in names.entries)
+        if (changedSet.contains(entry.key) &&
+            _underLibPaths(entry.key, libPaths))
+          entry.value,
+      // A promotion edits the MANIFEST, never a source: #978 added
+      // `zorphy_migrator/lib/src/freezed_detector.dart` to the migrator
+      // scope, the diff touched no scoped path, and this command answered
+      // "touches no scoped file — nothing to sweep". The push twin then
+      // skipped, the PR's shards were never assigned a runner, and those 61
+      // mutants were graded by nobody (arrrrny/zorphy#981). A newly scoped
+      // file's FIRST sweep is the one that decides whether its assertions
+      // exist at all, so it is part of what this diff asks for.
+      ...await _addedEntries(base, configPath, scopeFiles, libPaths: libPaths),
+    }.toList()..sort();
+    if (touched.isEmpty) {
+      log(
+        'mutation_gate: $base..$head touches no scoped file — nothing to '
+        'sweep',
+      );
+      return 0;
+    }
+    final out = File(changedOut)..parent.createSync(recursive: true);
+    out.writeAsStringSync(scope.emitSubset(touched));
+    log(
+      'mutation_gate: ${touched.length}/${scopeFiles.length} scoped file(s) '
+      'touched by $base..$head -> $changedOut',
+    );
+    return 0;
+  }
+
+  int _emitShardPlan(
+    String planSpec,
+    List<String> scopeFiles,
+    MutationWeights weights,
+  ) {
+    final parsed = _tryShardSpec(planSpec);
+    if (parsed == null) {
+      return _usage('`$planSpec` is not a valid `<index>/<count>` shard spec');
+    }
+    final (index, count) = parsed;
+    final plan = ShardPlan.partition(
+      files: scopeFiles,
+      count: count,
+      weights: weights.byPath,
+    );
+    if (index >= plan.count || plan.shards[index].isEmpty) {
+      return _usage('shard $planSpec owns no scope files');
+    }
+    var mass = 0;
+    for (final file in plan.shards[index]) {
+      final weight = weights.byPath[file] ?? 0;
+      mass += weight;
+      log('$weight\t$file');
+    }
+    log(
+      'mutation_gate: shard $planSpec mass $mass across '
+      '${plan.shards[index].length} file(s)',
+    );
+    return 0;
+  }
+
+  int _emitShardConfig(
+    String emitSpec,
+    ArgResults options,
+    MutationScope scope,
+    List<String> scopeFiles,
+    MutationWeights weights,
+    int? commandTimeout,
+  ) {
+    final parts = emitSpec.split(RegExp(r'\s+'));
+    final parsed = _tryShardSpec(parts.first);
+    if (parsed == null) {
+      return _usage(
+        '`${parts.first}` is not a valid `<index>/<count>` shard spec',
+      );
+    }
+    final (index, count) = parsed;
+    final emitPlan = ShardPlan.partition(
+      files: scopeFiles,
+      count: count,
+      weights: weights.byPath,
+    );
+    if (emitPlan.shards[index].isEmpty) {
+      return _usage('shard $index/$count owns no scope files');
+    }
+    final manifest = emitPlan.emitConfig(
+      scope: scope,
+      shardIndex: index,
+      commandTimeout: commandTimeout,
+    );
+    final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
+    if (outPath != null) {
+      File(outPath).writeAsStringSync(manifest);
+      log(
+        'mutation_gate: shard $index/$count config written to $outPath '
+        '(${emitPlan.shards[index].length} files)',
+      );
+    } else {
+      log(manifest);
+    }
+    return 0;
+  }
+}
+
+/// The xunit report a sweep left in [outDir], preferring a name that says so.
+///
+/// `mutation_test` names its output after the requested format and the tool
+/// version has moved that name before, so the gate finds the report rather
+/// than pinning a filename it does not own.
+///
+/// The gate writes its own manifests into the directory it sweeps into, so a
+/// manifest is never a report: without this skip, a sweep that wrote nothing
+/// "finds" the manifest, parses it to an empty grade, and passes.
+File? _findReport(String outDir) {
+  final dir = Directory(outDir);
+  if (!dir.existsSync()) return null;
+  const manifests = <String>{'scope.xml', 'shard-scope.xml'};
+  final reports = <File>[
+    for (final entity in dir.listSync())
+      if (entity is File &&
+          entity.path.endsWith('.xml') &&
+          !manifests.contains(entity.uri.pathSegments.last))
+        entity,
+  ]..sort((File a, File b) => a.path.compareTo(b.path));
+  if (reports.isEmpty) return null;
+  for (final report in reports) {
+    if (report.path.contains('xunit')) return report;
+  }
+  return reports.first;
+}

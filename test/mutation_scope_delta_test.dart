@@ -195,6 +195,19 @@ void main() {
       expect((result.stdout as String).trim(), 'required=true');
     });
 
+    test('a weights table change requires the sweep', () {
+      // The table is the partition the shards are held to: a table-only diff
+      // re-plans every slice without touching a mutant, so the plan job that
+      // proves the new partition must run (issue #856).
+      final base = _run(root, ['git', 'rev-parse', 'HEAD']);
+      commit({'mutation-weights.txt': 'lib/src/aaa.dart 12\n'}, 'weights only');
+
+      final result = delta(base);
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect((result.stdout as String).trim(), 'required=true');
+    });
+
     test('--gated-prefix keeps a sibling package\'s change out of this gate', () {
       // zorphy runs two gates over one diff: the package and the migrator. A
       // change under `zorphy_migrator/lib/` must not fire the zorphy sweep —

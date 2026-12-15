@@ -16,3 +16,12 @@ linter:
     - prefer_single_quotes
     - unnecessary_this
     - avoid_print
+    # A future nobody awaits is a failure nobody sees: the gate's own
+    # dispatchers start sweeps, drains and timers, and a dropped one turns a red
+    # into a silent pass.
+    - unawaited_futures
+    - discarded_futures
+    # Streams and sinks the gate opens must be closed on every path, including
+    # the timeout path that kills a sweep.
+    - cancel_subscriptions
+    - close_sinks
