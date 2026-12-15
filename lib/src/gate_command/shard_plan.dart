@@ -295,7 +295,8 @@ extension _GateCommandShardPlan4 on GateCommand {
       weights: weights.byPath,
     );
     if (emitPlan.shards[index].isEmpty) {
-      return _usage('shard $index/$count owns no scope files');
+      stderr.writeln('mutation_gate: shard $index/$count owns no scope files');
+      return 3;
     }
     final manifest = emitPlan.emitConfig(
       scope: scope,
@@ -368,6 +369,32 @@ extension _GateCommandShardPlan5 on GateCommand {
           entry.value,
       ...await _addedEntries(base, configPath, scopeFiles, libPaths: libPaths),
     }.toList()..sort();
+  }
+
+  /// The `--changed-only` gate step: [scopeFiles] narrowed to the diff slice.
+  ///
+  /// A PR gate wants the slice, not the scope, and a diff that touches none
+  /// skips the sweep instead of sweeping everything. Returns the exit code to
+  /// stop with, or null to continue with the returned files. `--require-report`
+  /// is the caller forcing verification: an empty slice must not short-circuit
+  /// it, exactly as the plain `--base` path keeps going (and then demands the
+  /// report) when the diff touches nothing.
+  Future<(int?, List<String>)> _applyChangedOnly(
+    ArgResults options,
+    String configPath,
+    List<String> scopeFiles,
+  ) async {
+    if (!options.flag('changed-only')) return (null, scopeFiles);
+    if (options.option('base') == null) {
+      return (_usage('--changed-only needs --base (and --head)'), scopeFiles);
+    }
+    final slice = await _diffSlice(options, configPath, scopeFiles);
+    if (slice == null) return (2, scopeFiles);
+    if (slice.isEmpty && !options.flag('require-report')) {
+      _logSkip(options, 'diff touches no scoped files');
+      return (0, scopeFiles);
+    }
+    return (null, slice.isEmpty ? scopeFiles : slice);
   }
 }
 

@@ -1,0 +1,294 @@
+name: reusable-mutation
+
+# The one mutation gate, callable from every Zuraffa repo:
+#
+#   jobs:
+#     mutation:
+#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
+#       with:
+#         mode: diff
+#         auto-scope: true
+#
+# Tier 1 (kernels: Scope, Core, Codegen, Zorphy): mode: sharded,
+#   auto-scope: false, shards: 6, min-kill-rate: 100, weights committed.
+# Tier 2 (federated plugins and packages): mode: diff, auto-scope: true,
+#   auto-workspace: true, min-kill-rate: 100; a weekly full sweep.
+# Tier 3 (apps: zik_zak, zuraffa_browser): mode: diff, auto-scope: true,
+#   min-kill-rate: 90 (the ratchet floor), generated trees discovered away.
+#
+# The caller must have `mutation_test` and `zuraffa_mutation_gate` as dev
+# dependencies, and its test command must be declared in the scope (or implied
+# by its pubspec for --auto-scope).
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: 'diff (the PR slice) or sharded (the whole scope)'
+        type: string
+        default: diff
+      auto-scope:
+        description: 'Discover hand-written sources instead of reading a manifest'
+        type: boolean
+        default: true
+      auto-workspace:
+        description: 'Discover federated packages under packages/ too'
+        type: boolean
+        default: false
+      shards:
+        description: 'Shard count for mode: sharded'
+        type: number
+        default: 4
+      min-kill-rate:
+        description: 'Minimum kill rate, 0..100'
+        type: number
+        default: 100
+      aggregate-shards:
+        description: 'Grade the shard artifacts together after a sharded sweep'
+        type: boolean
+        default: true
+      base-ref:
+        description: 'Diff base; defaults to the pull request base or HEAD~1'
+        type: string
+        default: ''
+      scope:
+        description: 'Manifest path when auto-scope is false'
+        type: string
+        default: mutation-scope.xml
+      weights:
+        description: 'Mass table for mode: sharded'
+        type: string
+        default: mutation-weights.txt
+
+# Least privilege: the gate reads the checkout, sweeps it and uploads its own
+# report. It never writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: The mode is diff or sharded
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          case "$MODE" in
+            diff|sharded) ;;
+            *) echo "unknown mode '$MODE'"; exit 2 ;;
+          esac
+      - name: The tree must be clean before a sweep mutates it
+        run: |
+          dirty="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$dirty" ]; then
+            echo "the checkout already carries changes, indistinguishable from mutants:"
+            echo "$dirty"
+            exit 1
+          fi
+      - id: base
+        name: Resolve the diff base
+        env:
+          INPUT_BASE_REF: ${{ inputs.base-ref }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="$INPUT_BASE_REF"
+          if [ -z "$base" ]; then
+            if [ -n "$EVENT_BASE_REF" ]; then
+              base="origin/$EVENT_BASE_REF"
+            else
+              base="HEAD~1"
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+  diff:
+    needs: guard
+    if: inputs.mode == 'diff'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - name: The tree must be clean before the sweep
+        run: |
+          dirty="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$dirty" ]; then echo "$dirty"; exit 1; fi
+      - run: dart pub get
+      - id: changed
+        name: Emit the changed scope
+        env:
+          BASE: ${{ needs.guard.outputs.base }}
+          AUTO_SCOPE: ${{ inputs.auto-scope }}
+          AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
+          if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
+          rm -f changed-scope.xml
+          dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
+            --emit-changed-config changed-scope.xml \
+            --base "$BASE" --head HEAD
+          if [ -s changed-scope.xml ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "no scoped file changed: nothing to sweep"
+          fi
+      - name: Sweep the changed scope
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          rm -rf mutation-out
+          dart run mutation_test -f all -o mutation-out changed-scope.xml
+      - name: Grade the sweep
+        if: always() && steps.changed.outputs.run == 'true'
+        env:
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
+        run: |
+          dart run zuraffa_mutation_gate:zmutation_gate \
+            --config changed-scope.xml \
+            --report mutation-out/mutation-test.xunit.xml \
+            --require-report \
+            --min-kill-rate "$MIN_KILL_RATE"
+      - name: Restore the tree the sweep mutated
+        if: always()
+        run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
+
+  plan:
+    needs: guard
+    if: inputs.mode == 'sharded'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        name: Expand the shard count into a matrix
+        env:
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          count="$SHARDS"
+          if ! [ "$count" -ge 1 ] 2>/dev/null; then
+            echo "shards must be a whole number >= 1, not '$count'"
+            exit 2
+          fi
+          echo "matrix=$(jq -cn --argjson n "$count" '[range($n)]')" >> "$GITHUB_OUTPUT"
+
+  shards:
+    needs: [guard, plan]
+    if: inputs.mode == 'sharded'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - name: The tree must be clean before the sweep
+        run: |
+          dirty="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$dirty" ]; then echo "$dirty"; exit 1; fi
+      - run: dart pub get
+      - id: emit
+        name: Emit this shard's scope
+        env:
+          SHARD: ${{ matrix.shard }}
+          COUNT: ${{ inputs.shards }}
+          AUTO_SCOPE: ${{ inputs.auto-scope }}
+          AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
+          SCOPE: ${{ inputs.scope }}
+          WEIGHTS: ${{ inputs.weights }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
+          if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
+          status=0
+          dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
+              --weights "$WEIGHTS" \
+              --emit-shard-config "$SHARD/$COUNT" \
+              --emit-out "shard-$SHARD.xml" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 3 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "shard $SHARD/$COUNT owns no file: nothing to sweep"
+          else
+            exit "$status"
+          fi
+      - name: Sweep the shard
+        if: steps.emit.outputs.run == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          rm -rf shard-out
+          mkdir -p shard-out
+          git rev-parse HEAD > shard-out/mutation-run.head
+          dart run zuraffa_mutation_gate:zmutation_gate \
+            --config "shard-$SHARD.xml" --list-scope > shard-out/mutation-shard-files
+          dart run mutation_test -f all -o shard-out "shard-$SHARD.xml"
+      - name: Grade the shard
+        if: always() && steps.emit.outputs.run == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
+        run: |
+          dart run zuraffa_mutation_gate:zmutation_gate \
+            --config "shard-$SHARD.xml" \
+            --report shard-out/mutation-test.xunit.xml \
+            --require-report \
+            --min-kill-rate "$MIN_KILL_RATE"
+      - name: Restore the tree the sweep mutated
+        if: always()
+        run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.emit.outputs.run == 'true'
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: shard-out
+          if-no-files-found: warn
+
+  aggregate:
+    needs: [guard, plan, shards]
+    if: always() && inputs.mode == 'sharded' && inputs.aggregate-shards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: mutation-out
+          pattern: mutation-shard-*
+      - name: Grade every shard together
+        env:
+          COUNT: ${{ inputs.shards }}
+          AUTO_SCOPE: ${{ inputs.auto-scope }}
+          AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
+          if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
+          dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
+            --aggregate-shards mutation-out \
+            --shards "$COUNT" \
+            --expect-head "$GITHUB_SHA"

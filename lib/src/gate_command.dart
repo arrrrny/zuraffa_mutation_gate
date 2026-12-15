@@ -25,6 +25,9 @@ part 'gate_command/working_tree_guard.dart';
 part 'gate_command/delta.dart';
 part 'gate_command/tree_guard.dart';
 part 'gate_command/ratchet.dart';
+part 'gate_command/auto_scope.dart';
+part 'gate_command/init.dart';
+part 'gate_command/sync.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -314,6 +317,7 @@ final class GateCommand {
       // shared by every isolate in the process, so a chdir here races any
       // concurrent suite or lane that reads a relative path.
       return await _runSubcommand(
+        options,
         command,
         rootOption == null
             ? Directory.current.path
@@ -350,7 +354,11 @@ final class GateCommand {
   /// The subcommands are the fleet's shell/Python glue as first-class Dart:
   /// each one is a thin invocation a consumer repo can call instead of keeping
   /// its own forked copy.
-  Future<int> _runSubcommand(ArgResults command, String root) async {
+  Future<int> _runSubcommand(
+    ArgResults options,
+    ArgResults command,
+    String root,
+  ) async {
     if (command.flag('help')) {
       log(buildParser().commands[command.name]!.usage);
       return 0;
@@ -359,25 +367,34 @@ final class GateCommand {
       'delta' => _delta(command, root),
       'tree-guard' => _treeGuard(command, root),
       'ratchet' => _ratchet(command, root),
+      'init' => _init(command, options, root),
+      'sync' => _sync(command, options, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }
 
   /// Everything after option parsing, with `--root` already in effect.
   Future<int> _execute(ArgResults options) async {
-    final configPath = options.option('config')!;
-    final scopeFile = File(configPath);
-    if (!scopeFile.existsSync()) {
-      stderr.writeln('mutation_gate: no scope manifest at $configPath');
-      return 2;
-    }
-
+    final autoScope = options.flag('auto-scope');
+    var configPath = options.option('config')!;
+    String? autoManifest;
     final MutationScope parsed;
-    try {
-      parsed = MutationScope.parse(scopeFile.readAsStringSync());
-    } on FormatException catch (error) {
-      stderr.writeln('mutation_gate: $error');
-      return 2;
+    if (autoScope) {
+      final scope = _resolveAutoScope(options);
+      if (scope == null) return 2;
+      (parsed, autoManifest) = scope;
+    } else {
+      final scopeFile = File(configPath);
+      if (!scopeFile.existsSync()) {
+        stderr.writeln('mutation_gate: no scope manifest at $configPath');
+        return 2;
+      }
+      try {
+        parsed = MutationScope.parse(scopeFile.readAsStringSync());
+      } on FormatException catch (error) {
+        stderr.writeln('mutation_gate: $error');
+        return 2;
+      }
     }
     final scope = _withWorkspace(
       parsed.withGenerated(include: options.flag('include-generated')),
@@ -392,26 +409,16 @@ final class GateCommand {
       );
     }
 
-    // The manifest is the REPORT's namespace, not the diff's: `mutation_test`
-    // writes each file's `classname` exactly as the manifest spells it, so the
-    // entries are taken verbatim and never re-rooted. A repo whose manifest
-    // names paths from the repo root (`zorphy/lib/...`) says so through
-    // `--lib-path`/`--exclude` — the diff side — and keeps the manifest in its
-    // package's own spelling. Prefixing the manifest would break the
-    // completeness pass against a report that never used the prefix.
-    var scopeFiles = scope.explicitFiles.isNotEmpty
-        ? (<String>[
-            for (final file in scope.explicitFiles)
-              if (scope.admits(file)) MutationScope.normalizePath(file),
-          ]..sort())
-        : scope.resolve(_candidateFiles());
-    if (scopeFiles.isEmpty) {
-      stderr.writeln(
-        'mutation_gate: $configPath resolves to zero files — refusing to '
-        'report green over an empty scope',
-      );
-      return 2;
-    }
+    var scopeFiles = _resolvedScopeFiles(scope, configPath);
+    if (scopeFiles == null) return 2;
+
+    final (changedExit, changedFiles) = await _applyChangedOnly(
+      options,
+      configPath,
+      scopeFiles,
+    );
+    if (changedExit != null) return changedExit;
+    scopeFiles = changedFiles;
 
     // The scope manifest owns the default: with neither the flag nor the
     // variable set, nothing is rewritten and each `<command>` keeps its own
@@ -446,24 +453,6 @@ final class GateCommand {
     if (options.flag('inert-exclusions')) {
       return _inertExclusions(options, scope, scopeFiles);
     }
-    if (options.flag('changed-only')) {
-      if (options.option('base') == null) {
-        return _usage('--changed-only needs --base (and --head)');
-      }
-      final slice = await _diffSlice(options, configPath, scopeFiles);
-      if (slice == null) return 2;
-      // `--require-report` is the caller forcing verification: an empty slice
-      // must not short-circuit it, exactly as the plain `--base` path keeps
-      // going (and then demands the report) when the diff touches nothing.
-      // With nothing to slice the whole scope stays in charge of the check.
-      if (slice.isEmpty && !options.flag('require-report')) {
-        _logSkip(options, 'diff touches no scoped files');
-        return 0;
-      }
-      if (slice.isNotEmpty) {
-        scopeFiles = slice;
-      }
-    }
 
     final aggregateDir = options.option('aggregate-shards');
     if (aggregateDir != null) {
@@ -479,6 +468,13 @@ final class GateCommand {
         scope,
         scopeFiles,
       );
+    }
+
+    // The sweep needs a manifest on disk, and an auto scope only exists in
+    // memory: write it under the out directory before anything reads the
+    // config path. A report-only run reads no manifest, so it writes none.
+    if (autoScope && options.option('report') == null) {
+      configPath = _materializeAutoScope(options.option('out')!, autoManifest!);
     }
 
     final measure = options.option('measure-weights');
