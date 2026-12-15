@@ -1,7 +1,26 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+
+/// A `Stdout`/`Stderr` that only records, so a test can read what the CLI wrote
+/// without a subprocess.
+class _CapturedStdout implements Stdout {
+  final StringBuffer buffer = StringBuffer();
+
+  @override
+  void write(Object? object) => buffer.write(object);
+
+  @override
+  void writeln([Object? object = '']) => buffer.writeln(object);
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 String _git(Directory root, List<String> args) {
   final result = Process.runSync('git', args, workingDirectory: root.path);
@@ -75,14 +94,31 @@ void main() {
       return (code, lines);
     }
 
+    Future<(int, List<String>, String)> deltaWithStderr(
+      String base, [
+      List<String> extra = const [],
+    ]) async {
+      final lines = <String>[];
+      final captured = _CapturedStdout();
+      final code = await IOOverrides.runZoned(
+        () =>
+            GateCommand(log: lines.add).run(<String>['delta', base, ...extra]),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+      return (code, lines, err);
+    }
+
     test('a scoped source change requires the sweep', () async {
       final base = _git(root, <String>['rev-parse', 'HEAD']);
       commit(<String, String>{'lib/src/aaa.dart': '// changed\n'}, 'lib');
 
-      final (code, lines) = await delta(base);
+      final (code, lines, err) = await deltaWithStderr(base);
 
       expect(code, 0);
       expect(lines, <String>['required=true']);
+      expect(err, contains('a gated source, registry or gate script changed'));
     });
 
     test('a docs-only change does not require the sweep', () async {
@@ -124,10 +160,11 @@ void main() {
               '</mutations>\n',
         }, 'manifest layout');
 
-        final (code, lines) = await delta(base);
+        final (code, lines, err) = await deltaWithStderr(base);
 
         expect(code, 0);
         expect(lines, <String>['required=false']);
+        expect(err, contains('judges the same files by the same command'));
       },
     );
 
@@ -143,10 +180,11 @@ void main() {
         ),
       }, 'manifest widens');
 
-      final (code, lines) = await delta(base);
+      final (code, lines, err) = await deltaWithStderr(base);
 
       expect(code, 0);
       expect(lines, <String>['required=true']);
+      expect(err, contains('judges a different file set'));
     });
 
     test('--gated-prefix keeps a sibling package out of this gate', () async {
@@ -169,15 +207,120 @@ void main() {
     });
 
     test('an unresolvable base fails closed with exit 2', () async {
-      final (code, _) = await delta('no-such-ref');
+      final (code, _, err) = await deltaWithStderr('no-such-ref');
 
       expect(code, 2);
+      expect(err, contains('cannot resolve base ref'));
     });
 
     test('a missing base argument fails closed with exit 2', () async {
-      final code = await GateCommand(log: (_) {}).run(<String>['delta']);
+      final captured = _CapturedStdout();
+      final code = await IOOverrides.runZoned(
+        () => GateCommand(log: (_) {}).run(<String>['delta']),
+        stderr: () => captured,
+      );
+      await captured.close();
 
       expect(code, 2);
+      expect(captured.buffer.toString(), contains('delta needs a <base-ref>'));
+    });
+
+    test('every default manifest is judged when it is present', () async {
+      for (final manifest in <String>[
+        'zorphy/mutation-scope.xml',
+        'zorphy_migrator/mutation-scope.xml',
+        'mutation-scope-catalog.xml',
+        'mutation-scope-di-bootstrap.xml',
+      ]) {
+        _write(root, manifest, _manifest(files: <String>['lib/src/aaa.dart']));
+        final base = commit(<String, String>{
+          manifest: _manifest(files: <String>['lib/src/aaa.dart']),
+        }, 'seed $manifest');
+        commit(<String, String>{
+          manifest: _manifest(
+            files: <String>['lib/src/aaa.dart', 'lib/src/zzz.dart'],
+          ),
+        }, 'widen $manifest');
+
+        final (code, lines) = await delta(base);
+
+        expect(code, 0, reason: manifest);
+        expect(lines, <String>['required=true'], reason: manifest);
+      }
+    });
+
+    test(
+      'a manifest that runs a different command requires the sweep',
+      () async {
+        final base = _git(root, <String>['rev-parse', 'HEAD']);
+        commit(<String, String>{
+          'mutation-scope.xml': _manifest(
+            files: <String>['lib/src/aaa.dart', 'lib/src/mmm.dart'],
+            command: 'dart test --only aaa',
+          ),
+        }, 'command changes');
+
+        final (code, lines, err) = await deltaWithStderr(base);
+
+        expect(code, 0);
+        expect(lines, <String>['required=true']);
+        expect(err, contains('runs a different test command'));
+      },
+    );
+
+    test('an empty commands block is compared without error', () async {
+      String empty(String first, String second) =>
+          '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/src/$first.dart</file>\n'
+          '    <file>lib/src/$second.dart</file>\n'
+          '  </files>\n'
+          '  <commands></commands>\n'
+          '</mutations>\n';
+      final base = commit(<String, String>{
+        'mutation-scope.xml': empty('aaa', 'mmm'),
+      }, 'empty commands');
+      commit(<String, String>{
+        'mutation-scope.xml': empty('mmm', 'aaa'),
+      }, 'reordered, still empty');
+
+      final (code, lines) = await delta(base);
+
+      expect(code, 0);
+      expect(lines, <String>['required=false']);
+    });
+
+    test('a comment after the commands block does not require the sweep', () async {
+      final base = _git(root, <String>['rev-parse', 'HEAD']);
+      commit(<String, String>{
+        'mutation-scope.xml':
+            '${_manifest(files: <String>['lib/src/aaa.dart', 'lib/src/mmm.dart'])}'
+            '<!-- a note after the commands -->\n',
+      }, 'comment after commands');
+
+      final (code, lines) = await delta(base);
+
+      expect(code, 0);
+      expect(
+        lines,
+        <String>['required=false'],
+        reason: 'only the commands block is compared, not the tail of the file',
+      );
+    });
+
+    test('a diff with no merge base fails closed with exit 2', () async {
+      final branch = _git(root, <String>['rev-parse', '--abbrev-ref', 'HEAD']);
+      _git(root, <String>['checkout', '-q', '--orphan', 'unrelated']);
+      _write(root, 'README.md', '# unrelated\n');
+      _git(root, <String>['add', '-A']);
+      _git(root, <String>['commit', '-qm', 'unrelated']);
+      final orphan = _git(root, <String>['rev-parse', 'HEAD']);
+      _git(root, <String>['checkout', '-q', branch]);
+
+      final (code, _, err) = await deltaWithStderr(orphan);
+
+      expect(code, 2);
+      expect(err, contains('git diff'));
     });
   });
 
@@ -216,6 +359,34 @@ void main() {
       expect(code, 1);
     });
 
+    test('outside a git work tree there is nothing to guard', () async {
+      final plain = Directory.systemTemp.createTempSync('plain_tree_');
+      addTearDown(() => plain.deleteSync(recursive: true));
+      Directory.current = plain.path;
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['tree-guard']);
+
+      expect(code, 0);
+      expect(lines.single, contains('not a git work tree'));
+    });
+
+    test('a dirty tree names the change on stderr', () async {
+      _write(root, 'tracked.dart', '// edited\n');
+      final captured = _CapturedStdout();
+      final code = await IOOverrides.runZoned(
+        () => GateCommand(log: (_) {}).run(<String>['tree-guard']),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+
+      expect(code, 1);
+      expect(err, contains('carries changes:'));
+      expect(err, contains('M tracked.dart'));
+    });
+
     test('--restore puts a tracked file back', () async {
       _write(root, 'tracked.dart', '// edited\n');
       final lines = <String>[];
@@ -234,11 +405,14 @@ void main() {
   group('zmutation_gate ratchet', () {
     late Directory root;
     late List<String> lines;
+    late List<String> ranConfigs;
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('ratchet_subcommand_');
       Directory.current = root.path;
       lines = <String>[];
+      ranConfigs = <String>[];
+      _write(root, 'lib/src/kept.dart', '// kept\n');
       _write(
         root,
         'mutation-scope.xml',
@@ -255,6 +429,11 @@ void main() {
         'test/mutation_scope_inventory_test.dart',
         'const int mutationBacklogBudget = 2;\n',
       );
+      _git(root, <String>['init', '-q']);
+      _git(root, <String>['config', 'user.email', 't@t']);
+      _git(root, <String>['config', 'user.name', 't']);
+      _git(root, <String>['add', '-A']);
+      _git(root, <String>['commit', '-qm', 'fixture']);
     });
 
     tearDown(() {
@@ -262,16 +441,10 @@ void main() {
       root.deleteSync(recursive: true);
     });
 
-    /// A census runner: writes [mass] mutants per file in the manifest.
-    Future<int> census(
-      Map<String, int> mass,
-      String config,
-      String out,
-      String package,
-    ) async {
-      Directory(out).createSync(recursive: true);
+    /// One killed mutant per counted mutant, for every `<file>` in [config].
+    String report(Map<String, int> mass, String config) {
       final files = RegExp(r'<file>([^<]*)</file>')
-          .allMatches(File(config).readAsStringSync())
+          .allMatches(config)
           .map((RegExpMatch m) => m.group(1)!)
           .toList();
       final rows = StringBuffer('<testsuites><testsuite>');
@@ -283,21 +456,51 @@ void main() {
         }
       }
       rows.write('</testsuite></testsuites>');
-      File('$out/mutation-test.xunit.xml').writeAsStringSync(rows.toString());
-      return 0;
+      return rows.toString();
     }
 
-    Future<(int, List<String>)> ratchet(
+    Future<(int, List<String>, String)> ratchet(
       List<String> extra, {
       Map<String, int> mass = const <String, int>{},
       bool survivor = false,
+      int censusExit = 0,
+      bool writeCensusReport = true,
+      int reweighExit = 0,
+      bool writeSweepReport = true,
+      bool mutateTracked = false,
     }) async {
+      var dryCalls = 0;
+      final captured = _CapturedStdout();
       final command = GateCommand(
         log: lines.add,
-        drySweepRunner: (String config, String out, String package) =>
-            census(mass, config, out, package),
-        sweepRunner: (String config, String out, String package) async {
+        drySweepRunner: (String config, String out, String package) async {
+          dryCalls += 1;
+          final source = File(config).readAsStringSync();
+          ranConfigs.add(source);
+          XmlDocument.parse(source);
+          if (dryCalls > 1) {
+            if (reweighExit != 0) return reweighExit;
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync(report(mass, source));
+            return 0;
+          }
+          if (!writeCensusReport) return censusExit;
           Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml')
+              .writeAsStringSync(report(mass, source));
+          return censusExit;
+        },
+        sweepRunner: (String config, String out, String package) async {
+          final source = File(config).readAsStringSync();
+          ranConfigs.add(source);
+          XmlDocument.parse(source);
+          if (mutateTracked) {
+            File('${root.path}/lib/src/kept.dart')
+                .writeAsStringSync('// mutated\n');
+          }
+          Directory(out).createSync(recursive: true);
+          if (!writeSweepReport) return 0;
           File('$out/mutation-test.xunit.xml').writeAsStringSync(
             survivor
                 ? '<testsuites><testsuite>'
@@ -311,24 +514,44 @@ void main() {
           return 0;
         },
       );
-      final code = await command.run(<String>['ratchet', ...extra]);
-      return (code, lines);
+      final code = await IOOverrides.runZoned(
+        () => command.run(<String>['ratchet', ...extra]),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+      return (code, lines, err);
     }
 
     test('an empty backlog is a no-op', () async {
       _write(root, 'mutation-sweep-backlog.txt', '# nothing left\n');
 
-      final (code, output) = await ratchet(<String>[]);
+      final (code, output, _) = await ratchet(<String>[]);
 
       expect(code, 0);
       expect(output.join('\n'), contains('backlog is empty'));
+    });
+
+    test('a missing registry is a usage error', () async {
+      File('${root.path}/mutation-sweep-backlog.txt').deleteSync();
+
+      final (code, _, _) = await ratchet(<String>[]);
+
+      expect(code, 2);
+    });
+
+    test('a malformed --max-files is a usage error', () async {
+      final (code, _, err) = await ratchet(<String>['--max-files', '0']);
+
+      expect(code, 2);
+      expect(err, contains('--max-files needs a positive number'));
     });
 
     test('--dry-run picks the cheapest batch and changes nothing', () async {
       final manifestBefore = File('${root.path}/mutation-scope.xml')
           .readAsStringSync();
 
-      final (code, output) = await ratchet(
+      final (code, output, _) = await ratchet(
         <String>['--dry-run', '--budget', '10'],
         mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
       );
@@ -347,7 +570,7 @@ void main() {
     });
 
     test('a clean batch promotes the file and lowers the budget', () async {
-      final (code, _) = await ratchet(
+      final (code, output, _) = await ratchet(
         <String>['--budget', '10'],
         mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
       );
@@ -366,18 +589,38 @@ void main() {
             .readAsStringSync(),
         contains('const int mutationBacklogBudget = 1;'),
       );
+      expect(
+        File('${root.path}/mutation-weights.txt').readAsStringSync(),
+        contains('lib/src/cheap.dart 5'),
+      );
+      expect(
+        ranConfigs[0].split('\n').first,
+        '<?xml version="1.0" encoding="UTF-8"?>',
+      );
+      final census = XmlDocument.parse(ranConfigs[0]);
+      expect(census.findAllElements('command').single.innerText, 'true');
+      final batch = XmlDocument.parse(ranConfigs.last);
+      final command = batch.findAllElements('command').single;
+      expect(command.innerText, 'dart test');
+      expect(command.getAttribute('working-directory'), root.path);
+      expect(output.join('\n'), contains('batch (mutants, file):'));
+      expect(output.join('\n'), contains('backlog now 1 entries'));
+      expect(output.join('\n'), contains('batch landed cleanly'));
     });
 
-    test('a survivor reverts the batch and fails', () async {
+    test('a survivor reverts the batch, restores the tree and fails', () async {
       final manifestBefore = File('${root.path}/mutation-scope.xml')
           .readAsStringSync();
       final registryBefore = File('${root.path}/mutation-sweep-backlog.txt')
           .readAsStringSync();
+      final weightsBefore = File('${root.path}/mutation-weights.txt')
+          .readAsStringSync();
 
-      final (code, _) = await ratchet(
+      final (code, _, err) = await ratchet(
         <String>['--budget', '10'],
         mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
         survivor: true,
+        mutateTracked: true,
       );
 
       expect(code, 1);
@@ -390,17 +633,229 @@ void main() {
         registryBefore,
       );
       expect(
-        File('${root.path}/mutation-ratchet-survivors.md').existsSync(),
-        isTrue,
+        File('${root.path}/mutation-weights.txt').readAsStringSync(),
+        weightsBefore,
+      );
+      expect(
+        File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+        '// kept\n',
+      );
+      expect(
+        File('${root.path}/mutation-ratchet-survivors.md').readAsStringSync(),
+        contains('File: lib/src/cheap.dart'),
+      );
+      expect(err, contains('survivors'));
+    });
+
+    test('a sweep that wrote no report is a finding, not a pass', () async {
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+        writeSweepReport: false,
+      );
+
+      expect(code, 1);
+      expect(
+        File('${root.path}/mutation-ratchet-survivors.md').readAsStringSync(),
+        contains('MISSING REPORT'),
       );
     });
 
-    test('a missing registry is a usage error', () async {
-      File('${root.path}/mutation-sweep-backlog.txt').deleteSync();
-
-      final (code, _) = await ratchet(<String>[]);
+    test('a census that wrote no weights is a configuration error', () async {
+      final (code, _, err) = await ratchet(
+        <String>[],
+        censusExit: 1,
+        writeCensusReport: false,
+      );
 
       expect(code, 2);
+      expect(err, contains('census failed'));
+    });
+
+    test('a failed re-measure reverts the batch', () async {
+      final manifestBefore = File('${root.path}/mutation-scope.xml')
+          .readAsStringSync();
+      final registryBefore = File('${root.path}/mutation-sweep-backlog.txt')
+          .readAsStringSync();
+
+      final (code, _, err) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+        reweighExit: 1,
+      );
+
+      expect(code, 1);
+      expect(err, contains('could not re-measure'));
+      expect(
+        File('${root.path}/mutation-scope.xml').readAsStringSync(),
+        manifestBefore,
+      );
+      expect(
+        File('${root.path}/mutation-sweep-backlog.txt').readAsStringSync(),
+        registryBefore,
+      );
+    });
+
+    test('an inventory without the budget constant fails', () async {
+      _write(
+        root,
+        'test/mutation_scope_inventory_test.dart',
+        '// no constant here\n',
+      );
+
+      final (code, _, err) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+      );
+
+      expect(code, 1);
+      expect(err, contains('no mutationBacklogBudget'));
+    });
+
+    test('a lone file over budget is still promoted', () async {
+      _write(root, 'mutation-sweep-backlog.txt', 'lib/src/cheap.dart\tslow\n');
+
+      final (_, output, _) = await ratchet(
+        <String>['--dry-run', '--budget', '5'],
+        mass: <String, int>{'lib/src/cheap.dart': 100},
+      );
+
+      expect(output.join('\n'), contains('100\tlib/src/cheap.dart'));
+    });
+
+    test('the accumulated mass decides, not the last file', () async {
+      _write(
+        root,
+        'mutation-sweep-backlog.txt',
+        'lib/src/aaa.dart\tslow\nlib/src/bbb.dart\tslow\nlib/src/ccc.dart\tslow\n',
+      );
+
+      final (_, output, _) = await ratchet(
+        <String>['--dry-run', '--budget', '8', '--max-files', '3'],
+        mass: <String, int>{
+          'lib/src/aaa.dart': 3,
+          'lib/src/bbb.dart': 3,
+          'lib/src/ccc.dart': 5,
+        },
+      );
+
+      expect(output.join('\n'), contains('lib/src/bbb.dart'));
+      expect(output.join('\n'), isNot(contains('lib/src/ccc.dart')));
+    });
+
+    test('a file that fits exactly the budget is promoted', () async {
+      final (_, output, _) = await ratchet(
+        <String>['--dry-run', '--budget', '6'],
+        mass: <String, int>{'lib/src/cheap.dart': 3, 'lib/src/heavy.dart': 3},
+      );
+
+      expect(output.join('\n'), contains('lib/src/heavy.dart'));
+    });
+
+    test('the lightest file is chosen even when it sorts last', () async {
+      _write(
+        root,
+        'mutation-sweep-backlog.txt',
+        'lib/src/aaa.dart\tslow\nlib/src/zzz.dart\tslow\n',
+      );
+
+      final (_, output, _) = await ratchet(
+        <String>['--dry-run', '--max-files', '1', '--budget', '100'],
+        mass: <String, int>{'lib/src/aaa.dart': 20, 'lib/src/zzz.dart': 5},
+      );
+
+      expect(output.join('\n'), contains('5\tlib/src/zzz.dart'));
+    });
+
+    test('--max-files bounds the batch', () async {
+      final (_, output, _) = await ratchet(
+        <String>['--dry-run', '--max-files', '1', '--budget', '100'],
+        mass: <String, int>{'lib/src/cheap.dart': 3, 'lib/src/heavy.dart': 3},
+      );
+
+      expect(RegExp(r'\tlib/src/').allMatches(output.join('\n')).length, 1);
+    });
+
+    test('a row already in the scope is not added twice', () async {
+      _write(root, 'mutation-sweep-backlog.txt', 'lib/src/kept.dart\tslow\n');
+
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/kept.dart': 2},
+      );
+
+      expect(code, 0);
+      expect(
+        RegExp('<file>lib/src/kept.dart</file>')
+            .allMatches(
+              File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            )
+            .length,
+        1,
+      );
+    });
+
+    test('a run leaves no temporary work directory behind', () async {
+      final before = Directory.systemTemp
+          .listSync()
+          .map((FileSystemEntity e) => e.path)
+          .where((String path) => path.contains('mutation_ratchet_'))
+          .toSet();
+
+      await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+      );
+
+      final after = Directory.systemTemp
+          .listSync()
+          .map((FileSystemEntity e) => e.path)
+          .where((String path) => path.contains('mutation_ratchet_'))
+          .toSet();
+      expect(after.difference(before), isEmpty);
+    });
+
+    Future<String> batchWorkingDirectory(String declared) async {
+      _write(
+        root,
+        'mutation-scope.xml',
+        '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <file>lib/src/kept.dart</file>\n'
+            '  </files>\n'
+            '  <commands>\n'
+            '    <command group="test" expected-return="0" '
+            'working-directory="$declared">dart test</command>\n'
+            '  </commands>\n'
+            '</mutations>\n',
+      );
+      _git(root, <String>['add', '-A']);
+      _git(root, <String>['commit', '-qm', 'working-directory $declared']);
+      ranConfigs = <String>[];
+
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+      );
+
+      expect(code, 0);
+      expect(
+        RegExp('working-directory').allMatches(ranConfigs.last).length,
+        1,
+        reason: 'the declared attribute is replaced, never duplicated',
+      );
+      return XmlDocument.parse(ranConfigs.last)
+          .findAllElements('command')
+          .first
+          .getAttribute('working-directory')!;
+    }
+
+    test('a declared working-directory is rewritten to this package', () async {
+      expect(await batchWorkingDirectory('.'), root.path);
+    });
+
+    test('an empty working-directory is rewritten too', () async {
+      expect(await batchWorkingDirectory(''), root.path);
     });
   });
 }

@@ -80,15 +80,12 @@ extension _GateCommandRatchet on GateCommand {
             });
       final batch = <(int, String)>[];
       var total = 0;
-      for (final (count, path) in order) {
-        if (batch.length >= maxFiles) break;
+      // `take` rather than a counted loop: the first file is always promoted
+      // (its own mass may exceed the budget), later ones only when they fit.
+      for (final (count, path) in order.take(maxFiles)) {
         if (batch.isNotEmpty && total + count > budget) continue;
         batch.add((count, path));
         total += count;
-      }
-      if (batch.isEmpty) {
-        log('mutation_ratchet: no promotable batch within budget $budget');
-        return 0;
       }
       log('mutation_ratchet: batch (mutants, file):');
       for (final (count, path) in batch) {
@@ -101,13 +98,13 @@ extension _GateCommandRatchet on GateCommand {
         _ratchetPromote(path);
       }
       final scope = MutationScope.parse(manifestFile.readAsStringSync());
+      final batchFiles = batch.map(((int, String) row) => row.$2).toList();
+      final batchSource = _ratchetBatchManifest(
+        batchFiles,
+        manifestFile.readAsStringSync(),
+      );
       final batchManifest = File('${work.path}/batch.xml')
-        ..writeAsStringSync(
-          _ratchetBatchManifest(
-            batch.map(((int, String) row) => row.$2).toList(),
-            manifestFile.readAsStringSync(),
-          ),
-        );
+        ..writeAsStringSync(batchSource);
       // Re-measure BEFORE the sweep: the suite asserts the weights table
       // describes the scope exactly, so a promoted file with no row makes it
       // fail on unmutated source and mutation_test aborts before grading.

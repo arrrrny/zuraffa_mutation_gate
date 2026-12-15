@@ -3,11 +3,11 @@
 lib/src/evidence_grade.dart 19
 lib/src/gate_command.dart 157
 lib/src/gate_command/aggregate.dart 72
-lib/src/gate_command/delta.dart 48
+lib/src/gate_command/delta.dart 46
 lib/src/gate_command/measure_weights.dart 16
 lib/src/gate_command/packages.dart 37
 lib/src/gate_command/parser.dart 62
-lib/src/gate_command/ratchet.dart 113
+lib/src/gate_command/ratchet.dart 99
 lib/src/gate_command/run_command.dart 149
 lib/src/gate_command/shard_plan.dart 97
 lib/src/gate_command/survey.dart 21

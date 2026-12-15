@@ -74,6 +74,19 @@
     <regex pattern="depth &lt;= 0"/>
     <regex pattern="int minKillRate = 100,"/>
     <regex pattern="root == '\.' \|\|"/>
+    <!-- `'</commands>'.length` is 11 whatever the bytes: the mutation rewrites
+         the literal to `'<*commands>'`, which has the SAME length, so the
+         substring bound is unchanged and no test can distinguish it. -->
+    <regex pattern="'&lt;/commands&gt;'\.length"/>
+    <!-- The ratchet's scratch paths: each literal is both the write and the
+         read of the same file inside one run, and the whole work directory is
+         deleted in a finally, so nothing outside ever sees the spelling. -->
+    <regex pattern="'\$\{work\.path\}/[a-z-]+(?:\.xml|\.txt)?'"/>
+    <!-- `_measureWeights` returns non-zero only when it wrote no weights table:
+         a missing report is its only non-zero path here (it runs
+         --allow-dirty). So `census != 0` and `!existsSync()` are simultaneously
+         true or false, and the `||` -> `&&` rewrite cannot be observed. -->
+    <regex pattern="census != 0 \|\| !File\(censusWeights\)\.existsSync\(\)"/>
   </exclude>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>
