@@ -1,0 +1,221 @@
+part of '../gate_command.dart';
+
+ArgParser _buildParser() => ArgParser()
+  ..addOption(
+    'root',
+    help:
+        'Repository root every path is resolved against. Lets a package run '
+        'this gate against another checkout (its own pubspec supplies it).',
+  )
+  ..addOption(
+    'config',
+    defaultsTo: 'mutation-scope.xml',
+    help: 'The scope manifest to sweep or partition.',
+  )
+  ..addOption(
+    'scope',
+    help: 'Alias for --config (the zorphy/zuraffa_core spelling).',
+  )
+  ..addOption(
+    'base',
+    help: 'Diff base ref. Gates only when the diff touches the scope.',
+  )
+  ..addOption('head', defaultsTo: 'HEAD', help: 'Diff head ref.')
+  ..addMultiOption(
+    'lib-path',
+    help:
+        'Library tree a change must fall under to fire the gate. Repeatable. '
+        'When none is given the diff gate defaults to lib/, while a manifest '
+        'promotion is unbounded: with no declaration there is no namespace '
+        'to bound it to.',
+  )
+  ..addMultiOption(
+    'exclude',
+    help:
+        'Repo-relative glob a changed path must not match to fire the gate. '
+        'Repeatable. This is the diff-side counterpart of the manifest: it '
+        'names the trees a change is exempt from, never the files swept.',
+  )
+  ..addFlag(
+    'require-cover',
+    negatable: false,
+    help: 'Every scoped file must appear in the report.',
+  )
+  ..addFlag(
+    'allow-zero-mutants',
+    negatable: false,
+    help:
+        'A sweep that produced no mutants may pass when the evidence file '
+        'lists every scoped file (a shard of pure barrels).',
+  )
+  ..addOption(
+    'zero-mutant-evidence',
+    help: 'HTML completeness report backing --allow-zero-mutants.',
+  )
+  ..addOption(
+    'head-marker',
+    help: 'File whose contents must equal the current HEAD sha.',
+  )
+  ..addFlag(
+    'require-report',
+    negatable: false,
+    help: 'A report is mandatory evidence; a missing one fails the gate.',
+  )
+  ..addOption(
+    'report',
+    help: 'Grade an existing mutation_test xunit report instead of sweeping.',
+  )
+  ..addOption(
+    'out',
+    defaultsTo: 'mutation-out',
+    help: 'Directory for the sweep output and the emitted shard manifest.',
+  )
+  ..addOption(
+    'shard',
+    help:
+        'Gate one slice only, as `<index>/<count>`. A slice that owns no '
+        'files sweeps with 0/0 evidence and exits 0.',
+  )
+  ..addOption(
+    'command-timeout',
+    help:
+        'Bound the test command a mutant runs to this many seconds in the '
+        'manifest this run emits. Defaults to the timeout the scope manifest '
+        'itself declares, and falls back to \$MUTATION_COMMAND_TIMEOUT when '
+        'the flag is absent.',
+  )
+  ..addOption(
+    'emit-shard-config',
+    help:
+        'Emit the manifest for one slice, as `<index>/<count>`. Exits 2 when '
+        'the slice owns no files.',
+  )
+  ..addOption(
+    'emit-out',
+    help: 'Write the emitted shard manifest here instead of to stdout.',
+  )
+  ..addOption(
+    'weights',
+    help: 'Mass-weight manifest used to partition the scope.',
+  )
+  ..addFlag(
+    'auto-workspace',
+    negatable: false,
+    help:
+        'Discover the root package and every federated sub-package '
+        '(`workspace:` entries and `packages/*` with a `pubspec.yaml`) and '
+        'route each changed file to its nearest enclosing package test '
+        'command. Explicit `<package>` blocks in the scope manifest win per '
+        'root.',
+  )
+  ..addOption(
+    'min-kill-rate',
+    defaultsTo: '100',
+    help:
+        'Minimum percentage of mutants that must be killed for the gate to '
+        'pass, 0..100. Defaults to 100 (the Tier 1 gate); a diff-only Tier '
+        '2/3 PR gate may pass a lower floor.',
+  )
+  ..addFlag(
+    'include-generated',
+    negatable: false,
+    help:
+        'Sweep generated outputs too (default: `*.zorphy.dart`, `*.g.dart`, '
+        '`*.zfa.dart` are excluded — a survivor there is a generator defect '
+        'and the contract suites cover them).',
+  )
+  ..addOption(
+    'measure-weights',
+    help:
+        'Count the mutants each scoped file contributes and write the '
+        '`<path> <count>` table `--weights` reads. Sweeps with '
+        '`mutation_test --dry`, so it counts instead of grading: no test '
+        'process runs and no mutated source is written.',
+  )
+  ..addFlag(
+    'allow-dirty',
+    negatable: false,
+    help:
+        'Skip the working-tree guard for --measure-weights. The ratchet '
+        'promotes scope entries (a dirty tree by design) and then '
+        're-measures; a census writes no source, so nothing needs '
+        'restoring. A graded sweep still refuses a dirty tree.',
+  )
+  ..addOption(
+    'emit-shard-plan',
+    help:
+        'Print the files and mutant mass of one slice, as `<index>/<count>`. '
+        'Run against the same `--weights` table the shards use. Exits 2 when '
+        'the slice owns no files.',
+  )
+  ..addFlag(
+    'list-scope',
+    negatable: false,
+    help: 'Print the resolved scope files, one per line, and exit.',
+  )
+  ..addOption(
+    'run',
+    help:
+        'Run `mutation_test` against this config and grade the report it '
+        'writes. The package owns the sweep, so a repo does not need its own '
+        'runner.',
+  )
+  ..addOption(
+    'emit-changed-config',
+    help:
+        'Write a manifest of the scoped files the `--base`/`--head` diff '
+        'touches, and exit. A push sweep then costs the diff, not the scope.',
+  )
+  ..addFlag(
+    'survey',
+    negatable: false,
+    help:
+        'Report the survivors in `--file` (or the whole scope) with the text '
+        'each mutant changed, and grade nothing. Exits 1 when any survive.',
+  )
+  ..addMultiOption(
+    'file',
+    help:
+        'A source to survey. Repeatable. Defaults to every file the scope '
+        'manifest lists.',
+  )
+  ..addMultiOption(
+    'command',
+    help:
+        'Test command the survey runs for each mutant. Repeatable, and run in '
+        'the order given. Defaults to every `<command>` the scope manifest '
+        'declares, in the same order.',
+  )
+  ..addFlag(
+    'strict',
+    negatable: false,
+    help:
+        'Fail on a scoped file that produced no mutant. With '
+        '--aggregate-shards, judged from each shard report\'s per-mutant '
+        'rows intersected with the files that shard swept.',
+  )
+  ..addOption(
+    'aggregate-shards',
+    help:
+        'Grade a sharded sweep: the directory holding every shard artifact '
+        '(`mutation-test.xunit.xml`, `mutation-shard-files` and '
+        '`mutation-run.head` per subdirectory). Prints one row per shard, '
+        'then the totals, and fails on a missing shard, a stale one, a union '
+        'that is not the scope manifest, or any surviving mutant.',
+  )
+  ..addOption(
+    'shards',
+    help:
+        'Shard count the matrix declared. Read with --aggregate-shards: '
+        'more artifacts than N is suspicious, while fewer is fine when the '
+        'union covers the manifest (a slice that owns no file uploads '
+        'nothing) and every file it missed is named.',
+  )
+  ..addOption(
+    'expect-head',
+    help:
+        'The commit the shard reports must have been swept at. Defaults to '
+        'HEAD. Read with --aggregate-shards.',
+  )
+  ..addFlag('json', negatable: false, help: 'Print the verdict as JSON.')
+  ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
