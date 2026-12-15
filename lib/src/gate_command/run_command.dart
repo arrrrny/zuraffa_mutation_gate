@@ -183,10 +183,12 @@ extension _GateCommandRun4 on GateCommand {
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(scope.emitSubset(scopeFiles));
       effectiveConfig = subset.path;
-      log(
-        'mutation_gate: changed-only slice: ${scopeFiles.length} file(s) -> '
-        '${subset.path}',
-      );
+      if (!options.flag('json')) {
+        log(
+          'mutation_gate: changed-only slice: ${scopeFiles.length} file(s) -> '
+          '${subset.path}',
+        );
+      }
     }
     if (runConfig != null && commandTimeout != null) {
       // The caller supplied a manifest; honour the bound on a copy rather
@@ -201,10 +203,12 @@ extension _GateCommandRun4 on GateCommand {
           ),
         );
       effectiveConfig = patched.path;
-      log(
-        'mutation_gate: command timeout ${commandTimeout}s applied to '
-        '${patched.path}',
-      );
+      if (!options.flag('json')) {
+        log(
+          'mutation_gate: command timeout ${commandTimeout}s applied to '
+          '${patched.path}',
+        );
+      }
     }
     if (shardSpec != null) {
       final (index, _) = _tryShardSpec(shardSpec)!;
@@ -472,7 +476,10 @@ extension _GateCommandRun5 on GateCommand {
       for (final path in scopeFiles)
         if (File(path).existsSync()) path: File(path).readAsStringSync(),
     };
-    final inert = scope.inertExclusions(sources);
+    final inert = scope.inertExclusions(
+      sources,
+      candidateFiles: _candidateFiles(),
+    );
     if (options.flag('json')) {
       _logJson(<String, Object?>{
         'checked': sources.length,

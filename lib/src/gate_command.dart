@@ -452,11 +452,17 @@ final class GateCommand {
       }
       final slice = await _diffSlice(options, configPath, scopeFiles);
       if (slice == null) return 2;
-      if (slice.isEmpty) {
+      // `--require-report` is the caller forcing verification: an empty slice
+      // must not short-circuit it, exactly as the plain `--base` path keeps
+      // going (and then demands the report) when the diff touches nothing.
+      // With nothing to slice the whole scope stays in charge of the check.
+      if (slice.isEmpty && !options.flag('require-report')) {
         _logSkip(options, 'diff touches no scoped files');
         return 0;
       }
-      scopeFiles = slice;
+      if (slice.isNotEmpty) {
+        scopeFiles = slice;
+      }
     }
 
     final aggregateDir = options.option('aggregate-shards');

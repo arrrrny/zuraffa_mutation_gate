@@ -248,25 +248,26 @@ final class MutationScope {
     );
   }
 
+  /// Whether [path] belongs to this manifest's declared universe, before the
+  /// exclusions are consulted: named by a `<file>` entry or matched by an
+  /// `<include>` glob.
+  bool covers(String path) {
+    final normalized = normalizePath(path);
+    return explicitFiles.isNotEmpty
+        ? explicitFiles.any((String file) => normalizePath(file) == normalized)
+        : includePatterns.any((String glob) => _matches(normalized, glob));
+  }
+
   /// The files a full sweep would mutate, out of [candidateFiles].
   ///
   /// An explicit list wins over `<include>` globs: `mutation_test` mutates
   /// exactly what the manifest names, and a `part` file is *not* pulled in by
   /// its library entry, so the list is authoritative.
   List<String> resolve(Iterable<String> candidateFiles) {
-    final candidates = candidateFiles.map(normalizePath).toSet();
-    final resolved = explicitFiles.isNotEmpty
-        ? <String>[
-            for (final file in explicitFiles.map(normalizePath))
-              if (candidates.contains(file) && admits(file)) file,
-          ]
-        : <String>[
-            for (final file in candidates)
-              if (includePatterns.any((String glob) => _matches(file, glob)) &&
-                  admits(file))
-                file,
-          ];
-    resolved.sort();
+    final resolved = <String>[
+      for (final file in candidateFiles.map(normalizePath).toSet())
+        if (covers(file) && admits(file)) file,
+    ]..sort();
     return resolved;
   }
 
@@ -293,19 +294,31 @@ final class MutationScope {
     ]..sort();
   }
 
-  /// `<exclude><regex>` entries that would mask no mutant in [sources].
+  /// `<exclude><regex>` entries that would mask nothing in [sources].
   ///
   /// An exclusion is live only when it still covers the mutant it was proved
   /// against; after the source changes shape it silently stops covering
-  /// anything, and the proof needs re-deriving or deleting.
-  List<ScopeExclusion> inertExclusions(Map<String, String> sources) {
-    final live = <ScopeExclusion>[];
+  /// anything, and the proof needs re-deriving or deleting. A proof may also
+  /// be a whole-file exclusion, which is matched against paths rather than
+  /// source text: [candidateFiles] is the pre-exclusion universe, so a path
+  /// proof that still excludes something is not reported inert.
+  List<ScopeExclusion> inertExclusions(
+    Map<String, String> sources, {
+    Iterable<String> candidateFiles = const <String>[],
+  }) {
+    final paths = <String>{
+      ...sources.keys,
+      for (final file in candidateFiles.map(normalizePath))
+        if (covers(file)) file,
+    };
+    final inert = <ScopeExclusion>[];
     for (final exclusion in exclusions) {
       final regex = exclusion.compile();
-      final hitsSomething = sources.values.any(regex.hasMatch);
-      if (!hitsSomething) live.add(exclusion);
+      if (!sources.values.any(regex.hasMatch) && !paths.any(regex.hasMatch)) {
+        inert.add(exclusion);
+      }
     }
-    return live;
+    return inert;
   }
 
   bool isExcluded(String path) => exclusions.any(

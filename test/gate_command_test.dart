@@ -2309,6 +2309,29 @@ Mutation: if (a || b) return 1;
     });
 
     test(
+      'the command-timeout manifest is never graded as the report',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(
+            log: (_) {},
+            sweepRunner: (String config, String out, String package) async => 3,
+          ),
+          <String>[
+            '--run',
+            'mutation-scope.xml',
+            '--out',
+            'timeout-out',
+            '--command-timeout',
+            '60',
+          ],
+        );
+
+        expect(code, 2);
+        expect(err, contains('wrote no xunit report'));
+      },
+    );
+
+    test(
       '--require-report names the flag when no report was supplied',
       () async {
         final (code, err) = await _runCapturingStderr(
@@ -4127,6 +4150,82 @@ Future<void> main() async {
       expect(code, 2);
       expect(err, contains('so the slice is unknown'));
     });
+
+    test('the slice manifest is never graded as the report', () async {
+      initGit();
+      wsWrite('lib/a.dart', '// changed\n');
+      wsCommit('two');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          // The gate itself writes changed-scope.xml into the out dir; the
+          // sweep writes nothing, so the manifest is the only XML there.
+          sweepRunner: (String config, String out, String package) async => 7,
+        ),
+        <String>[
+          '--changed-only',
+          '--base',
+          'HEAD~1',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'no-report-out',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('wrote no xunit report'));
+    });
+
+    test('--json keeps one document on a non-empty slice', () async {
+      initGit();
+      wsWrite('lib/a.dart', '// changed\n');
+      wsCommit('two');
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--changed-only',
+          '--base',
+          'HEAD~1',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'json-slice-out',
+          '--json',
+        ],
+      );
+
+      expect(code, 0);
+      expect(jsonDecode(lines.join('\n')), isA<Map<String, Object?>>());
+    });
+
+    test('--require-report is not bypassed by an empty slice', () async {
+      initGit();
+      wsWrite('README.md', 'docs\n');
+      wsCommit('docs');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--changed-only', '--base', 'HEAD~1', '--require-report'],
+      );
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('no mutation report was supplied (--require-report)'),
+      );
+    });
   });
 
   group('--fail-fast', () {
@@ -4263,6 +4362,73 @@ Future<void> main() async {
       );
 
       expect(code, 2);
+    });
+
+    test('--json --fail-fast emits the document it stops on', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'fast-json-out',
+          '--fail-fast',
+          '--json',
+        ],
+      );
+
+      expect(code, 2);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['passed'], isFalse);
+      final failures = (document['failures'] as List)
+          .cast<Map<String, Object?>>();
+      expect(failures.single['package'], '.');
+      expect(failures.single['reason'], contains('no xunit report'));
+    });
+
+    test('a failed package is named in the federated document', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'full-json-out',
+          '--json',
+        ],
+      );
+
+      expect(code, 2);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['passed'], isFalse);
+      final failures = (document['failures'] as List)
+          .cast<Map<String, Object?>>();
+      expect(failures.single['package'], '.');
+      final packages = (document['packages'] as List)
+          .cast<Map<String, Object?>>();
+      expect(packages.single['package'], 'packages/foo');
     });
   });
 
@@ -4508,11 +4674,41 @@ Future<void> main() async {
           <String, Object?>{'package': '.', ...verdict},
           <String, Object?>{'package': 'packages/foo', ...verdict},
         ],
+        'failures': <Object?>[],
         'killRate': 100,
         'minKillRate': 100,
         'passed': true,
       });
     });
+
+    test(
+      '--json keeps one document when a command timeout is applied',
+      () async {
+        final lines = <String>[];
+        final code =
+            await GateCommand(
+              log: lines.add,
+              sweepRunner: (String config, String out, String package) async {
+                Directory(out).createSync(recursive: true);
+                File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                  '<testsuites><testsuite>'
+                  '<testcase classname="lib/a.dart:1" name="m"/>'
+                  '</testsuite></testsuites>',
+                );
+                return 0;
+              },
+            ).run(<String>[
+              '--run',
+              'mutation-scope.xml',
+              '--command-timeout',
+              '60',
+              '--json',
+            ]);
+
+        expect(code, 0);
+        expect(onlyDocument(lines), isA<Map<String, Object?>>());
+      },
+    );
 
     test('a survivor report writes the full survivor artifact', () async {
       final cases = <String>[
@@ -4595,5 +4791,26 @@ Future<void> main() async {
       expect(inert.single['owner'], 'team-b');
       expect(inert.single['pattern'], 'gone\\.dart');
     });
+
+    test(
+      'a whole-file exclusion stays live while it excludes a file',
+      () async {
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+  <exclude>
+    <regex pattern="^lib/src/b\\.dart\$" reason="generated" owner="team-a"/>
+  </exclude>
+</mutations>
+''');
+        final lines = <String>[];
+
+        final code = await GateCommand(log: lines.add)
+            .run(<String>['--inert-exclusions']);
+
+        expect(code, 0);
+        expect(lines.join('\n'), contains('0 inert of 1 exclusion proof(s)'));
+      },
+    );
   });
 }

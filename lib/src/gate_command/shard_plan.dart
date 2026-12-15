@@ -383,7 +383,15 @@ extension _GateCommandShardPlan5 on GateCommand {
 File? _findReport(String outDir) {
   final dir = Directory(outDir);
   if (!dir.existsSync()) return null;
-  const manifests = <String>{'scope.xml', 'shard-scope.xml'};
+  // Every manifest the gate itself writes into a sweep directory: the scope
+  // it narrows, the shard slice, the changed-only slice and the
+  // command-timeout copy.
+  const manifests = <String>{
+    'scope.xml',
+    'shard-scope.xml',
+    'changed-scope.xml',
+    'command-timeout-scope.xml',
+  };
   final reports = <File>[
     for (final entity in dir.listSync())
       if (entity is File &&

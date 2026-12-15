@@ -56,6 +56,27 @@ extension _GateCommandPackages1 on GateCommand {
     // so a config error is never reported as a mere survivor.
     var worst = 0;
     final verdicts = <Map<String, Object?>>[];
+    final failures = <Map<String, Object?>>[];
+
+    /// Emits the one JSON document (when asked), then answers [code].
+    ///
+    /// Every exit goes through here: a `--fail-fast` return used to leave the
+    /// loop before the document was printed, so the run a machine consumer
+    /// cares about most wrote zero bytes.
+    int settle(int code) {
+      final rate = GateCommand.killRate(judged, notKilled);
+      if (json) {
+        _logJson(<String, Object?>{
+          'packages': verdicts,
+          'failures': failures,
+          'killRate': rate,
+          'minKillRate': minKillRate,
+          'passed': worst == 0 && rate >= minKillRate,
+        });
+      }
+      return code;
+    }
+
     for (final root in roots) {
       final package = owners[root]!;
       final packageFiles = groups[root]!;
@@ -70,8 +91,13 @@ extension _GateCommandPackages1 on GateCommand {
           'mutation_gate: ${package.root} sweep exited $exit and wrote no '
           'xunit report under $dir',
         );
-        if (failFast) return 2;
-        worst = 2;
+        failures.add(<String, Object?>{
+          'package': package.root,
+          'exit': exit,
+          'reason': 'wrote no xunit report',
+        });
+        if (worst < 2) worst = 2;
+        if (failFast) return settle(2);
         continue;
       }
       final grade = _tryRows(report.readAsStringSync());
@@ -79,8 +105,13 @@ extension _GateCommandPackages1 on GateCommand {
         stderr.writeln(
           'mutation_gate: ${report.path} is not a mutation_test report',
         );
-        if (failFast) return 2;
-        worst = 2;
+        failures.add(<String, Object?>{
+          'package': package.root,
+          'exit': exit,
+          'reason': 'not a mutation_test report: ${report.path}',
+        });
+        if (worst < 2) worst = 2;
+        if (failFast) return settle(2);
         continue;
       }
       final graded = grade.withScope(<String>[
@@ -94,8 +125,13 @@ extension _GateCommandPackages1 on GateCommand {
           'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
           'recorded 0 mutants under $dir',
         );
-        if (failFast) return 1;
+        failures.add(<String, Object?>{
+          'package': package.root,
+          'exit': exit,
+          'reason': 'recorded 0 mutants',
+        });
         if (worst < 2) worst = 1;
+        if (failFast) return settle(1);
         continue;
       }
       judged += graded.mutants.length - graded.excludedCount;
@@ -116,27 +152,18 @@ extension _GateCommandPackages1 on GateCommand {
     // mutant excluded, say) prints `pass` and would fail the run silently, and
     // a low package beside a high one can still meet the documented floor.
     final rate = GateCommand.killRate(judged, notKilled);
-    final passed = worst == 0 && rate >= minKillRate;
-    if (json) {
-      _logJson(<String, Object?>{
-        'packages': verdicts,
-        'killRate': rate,
-        'minKillRate': minKillRate,
-        'passed': passed,
-      });
-    }
-    if (worst != 0) return worst;
+    if (worst != 0) return settle(worst);
     if (rate < minKillRate) {
       stderr.writeln(
         'mutation_gate: FAIL — kill rate $rate% is below the --min-kill-rate '
         'floor of $minKillRate%',
       );
-      return 1;
+      return settle(1);
     }
     if (!json) {
       log('mutation_gate: pass — ${roots.length} package(s), kill rate $rate%');
     }
-    return 0;
+    return settle(0);
   }
 }
 

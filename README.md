@@ -50,6 +50,9 @@ running into GitHub's six-hour per-job cap on a wide scope.
 `--changed-only --base <ref>` does that slicing inline: the sweep runs against
 the diff's subset (manifest promotions included), so a PR job costs the diff
 while a master/nightly sweep keeps the full scope by omitting the flag.
+`--require-report` still wins over the empty-slice skip: when the diff touches
+nothing scoped, the run keeps the full scope and demands the evidence, exactly
+as the plain `--base` path does.
 
 `--fail-fast` stops a federated `--run` at the first failing package. Without
 it every package still runs and the whole report is printed, and the worst

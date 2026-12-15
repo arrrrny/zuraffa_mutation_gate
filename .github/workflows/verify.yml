@@ -177,6 +177,20 @@ jobs:
         run: |
           set -euo pipefail
           dart pub get >/dev/null
+          # env.shard_count and the matrix in mutation-scope-shards are two
+          # hand-kept copies of the same number. The aggregate's count check is
+          # one-sided (fewer artifacts pass when the union covers), so assert
+          # the equality here instead of trusting it: lowering shard_count and
+          # forgetting the matrix would otherwise run an extra no-op shard, and
+          # raising it would be caught only indirectly by the union check.
+          uploaded=$(find shards -mindepth 1 -maxdepth 1 -type d \
+            -name 'mutation-shard-*' 2>/dev/null | wc -l || true)
+          if [ "$uploaded" -ne "${{ env.shard_count }}" ]; then
+            echo "mutation-scope-shards uploaded $uploaded artifact(s) but" \
+              "shard_count is ${{ env.shard_count }}: the matrix and" \
+              "env.shard_count disagree" >&2
+            exit 2
+          fi
           # The aggregate reads what the shards ACTUALLY uploaded: their
           # reports, the files each swept and the commit each swept at. A
           # shard whose report is stale, the union not covering the scope
