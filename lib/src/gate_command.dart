@@ -115,7 +115,10 @@ final class GateCommand {
     ..addMultiOption(
       'lib-path',
       help:
-          'Library tree a change must fall under to fire the gate. Repeatable.',
+          'Library tree a change must fall under to fire the gate. Repeatable. '
+          'When none is given the diff gate defaults to lib/, while a manifest '
+          'promotion is unbounded: with no declaration there is no namespace '
+          'to bound it to.',
     )
     ..addMultiOption(
       'exclude',
@@ -420,10 +423,17 @@ final class GateCommand {
         return 2;
       }
       final changedSet = changed.map(MutationScope.normalizePath).toSet();
+      final libPaths = _normalizeLibPaths(options.multiOption('lib-path'));
       final names = _diffNames(configPath, scopeFiles);
       final touched = <String>{
+        // The declared trees bound BOTH sources of the slice. Filtering only
+        // the promotions left the invariant "slice ⊆ declared lib-paths"
+        // false whenever a sibling file outside them changed: the diff
+        // intersection kept it because the manifest names it.
         for (final entry in names.entries)
-          if (changedSet.contains(entry.key)) entry.value,
+          if (changedSet.contains(entry.key) &&
+              _underLibPaths(entry.key, libPaths))
+            entry.value,
         // A promotion edits the MANIFEST, never a source: #978 added
         // `zorphy_migrator/lib/src/freezed_detector.dart` to the migrator
         // scope, the diff touched no scoped path, and this command answered
@@ -436,7 +446,7 @@ final class GateCommand {
           base,
           configPath,
           scopeFiles,
-          libPaths: options.multiOption('lib-path'),
+          libPaths: libPaths,
         ),
       }.toList()..sort();
       if (touched.isEmpty) {
@@ -843,8 +853,33 @@ final class GateCommand {
   }
 
   /// The library trees a change must fall under to fire the gate.
-  List<String> _gatedLibPaths(List<String> overrides) =>
-      overrides.isEmpty ? <String>['lib/'] : overrides;
+  List<String> _gatedLibPaths(List<String> overrides) {
+    final declared = _normalizeLibPaths(overrides);
+    return declared.isEmpty ? <String>['lib/'] : declared;
+  }
+
+  /// The declared trees in the form the comparisons use.
+  ///
+  /// `startsWith` is a plain prefix, so an unnormalized declaration is wrong in
+  /// two directions: `--lib-path lib` keeps `library/l.dart`, and
+  /// `--lib-path ./lib/` matches nothing at all (the `./` stays in the prefix,
+  /// and the slice silently reports "touches no scoped file"). Both sides of
+  /// the gate compare against these, so normalization happens once here.
+  static List<String> _normalizeLibPaths(List<String> paths) {
+    final normalized = <String>[];
+    for (final path in paths) {
+      final tree = MutationScope.normalizePath(path);
+      if (tree.isEmpty) continue;
+      normalized.add(tree.endsWith('/') ? tree : '$tree/');
+    }
+    return normalized;
+  }
+
+  /// Whether [path] falls under one of [libPaths].
+  ///
+  /// An empty declaration owns no particular tree, so nothing is filtered.
+  static bool _underLibPaths(String path, List<String> libPaths) =>
+      libPaths.isEmpty || libPaths.any(path.startsWith);
 
   /// `git diff --name-only merge-base(base, head)..head`, or null when git
   /// refuses the range.
@@ -928,11 +963,7 @@ final class GateCommand {
     return <String>[
       for (final entry in scopeFiles)
         if (!before.contains(MutationScope.normalizePath(entry)) &&
-            (libPaths.isEmpty ||
-                libPaths.any(
-                  (String tree) =>
-                      _resolveUnder(directory, entry).startsWith(tree),
-                )))
+            _underLibPaths(_resolveUnder(directory, entry), libPaths))
           entry,
     ];
   }
