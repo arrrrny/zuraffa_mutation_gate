@@ -1,7 +1,7 @@
 # Mutant-mass weights for zmutation_gate
 # <repo-relative path> <mutant count>
 lib/src/evidence_grade.dart 19
-lib/src/gate_command.dart 195
+lib/src/gate_command.dart 168
 lib/src/gate_command/aggregate.dart 72
 lib/src/gate_command/auto_scope.dart 19
 lib/src/gate_command/delta.dart 46
