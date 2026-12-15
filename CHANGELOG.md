@@ -23,6 +23,24 @@
   `min-kill-rate`, `aggregate-shards`, clean-tree guarding, minimal
   permissions and SHA-pinned actions.
 
+### Fixed
+
+- **`init` validates every target before writing anything.** A tree with an
+  existing `.github/workflows/mutation.yml` but no manifest used to exit 2
+  having already written `mutation-scope.xml`, so the next run refused with
+  the wrong error; the workflow check now runs first and a refused run leaves
+  no partial scaffold.
+- **`--emit-shard-config` exits 3 when the slice owns no scope file**, keeping
+  exit 2 for a genuine configuration error (malformed spec, unreadable
+  manifest or weights). The reusable workflow only treats 3 as "nothing to
+  sweep"; any other failure fails the step instead of leaving the job green.
+- **The reusable workflow checks the tree is clean before `dart pub get`**, so
+  a rewritten `pubspec.lock` is not reported as pre-existing checkout dirt.
+- **Workflow inputs reach the shell through `env:`, never spliced into the
+  script**, so a caller-supplied ref or mode cannot inject commands.
+- **The scaffolded caller workflow and the reusable workflow's header pin
+  `@master`**, the repository's default branch (there is no `main` ref).
+
 ## [0.12.0] - 2026-12-13
 
 ### Added

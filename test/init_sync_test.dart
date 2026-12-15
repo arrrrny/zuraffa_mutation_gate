@@ -80,7 +80,7 @@ void main() {
         workflow,
         contains(
           'uses: arrrrny/zuraffa_mutation_gate/.github/workflows/'
-          'reusable-mutation.yml@main',
+          'reusable-mutation.yml@master',
         ),
       );
       expect(workflow, contains('auto-scope: true'));
@@ -165,6 +165,21 @@ void main() {
       final weights = read('mutation-weights.txt');
       expect(weights, contains('lib/src/a.dart 1'));
       expect(weights, contains('lib/src/b.dart 1'));
+    });
+
+    test('a refused workflow target writes nothing', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+      write('.github/workflows/mutation.yml', 'name: existing\n');
+
+      final (code, _, err) = await run(<String>['init']);
+
+      expect(code, 2);
+      expect(err, contains('.github/workflows/mutation.yml already exists'));
+      expect(
+        File('${project.path}/mutation-scope.xml').existsSync(),
+        isFalse,
+        reason: 'a refused run leaves no partial scaffold',
+      );
     });
 
     test('no hand-written source is a usage error', () async {

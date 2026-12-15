@@ -295,7 +295,8 @@ extension _GateCommandShardPlan4 on GateCommand {
       weights: weights.byPath,
     );
     if (emitPlan.shards[index].isEmpty) {
-      return _usage('shard $index/$count owns no scope files');
+      stderr.writeln('mutation_gate: shard $index/$count owns no scope files');
+      return 3;
     }
     final manifest = emitPlan.emitConfig(
       scope: scope,

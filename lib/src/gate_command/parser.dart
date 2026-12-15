@@ -95,7 +95,7 @@ ArgParser _buildParser() => ArgParser()
   ..addOption(
     'emit-shard-config',
     help:
-        'Emit the manifest for one slice, as `<index>/<count>`. Exits 2 when '
+        'Emit the manifest for one slice, as `<index>/<count>`. Exits 3 when '
         'the slice owns no files.',
   )
   ..addOption(

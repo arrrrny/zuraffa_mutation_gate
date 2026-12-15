@@ -4,7 +4,7 @@ name: reusable-mutation
 #
 #   jobs:
 #     mutation:
-#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@main
+#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
 #       with:
 #         mode: diff
 #         auto-scope: true
@@ -75,10 +75,12 @@ jobs:
         with:
           fetch-depth: 0
       - name: The mode is diff or sharded
+        env:
+          MODE: ${{ inputs.mode }}
         run: |
-          case "${{ inputs.mode }}" in
+          case "$MODE" in
             diff|sharded) ;;
-            *) echo "unknown mode '${{ inputs.mode }}'"; exit 2 ;;
+            *) echo "unknown mode '$MODE'"; exit 2 ;;
           esac
       - name: The tree must be clean before a sweep mutates it
         run: |
@@ -90,11 +92,14 @@ jobs:
           fi
       - id: base
         name: Resolve the diff base
+        env:
+          INPUT_BASE_REF: ${{ inputs.base-ref }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
         run: |
-          base="${{ inputs.base-ref }}"
+          base="$INPUT_BASE_REF"
           if [ -z "$base" ]; then
-            if [ -n "${{ github.base_ref }}" ]; then
-              base="origin/${{ github.base_ref }}"
+            if [ -n "$EVENT_BASE_REF" ]; then
+              base="origin/$EVENT_BASE_REF"
             else
               base="HEAD~1"
             fi
@@ -112,11 +117,11 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
-      - run: dart pub get
       - name: The tree must be clean before the sweep
         run: |
           dirty="$(git status --porcelain --untracked-files=no)"
           if [ -n "$dirty" ]; then echo "$dirty"; exit 1; fi
+      - run: dart pub get
       - id: changed
         name: Emit the changed scope
         env:
@@ -147,12 +152,14 @@ jobs:
           dart run mutation_test -f all -o mutation-out changed-scope.xml
       - name: Grade the sweep
         if: always() && steps.changed.outputs.run == 'true'
+        env:
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
         run: |
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config changed-scope.xml \
             --report mutation-out/mutation-test.xunit.xml \
             --require-report \
-            --min-kill-rate "${{ inputs.min-kill-rate }}"
+            --min-kill-rate "$MIN_KILL_RATE"
       - name: Restore the tree the sweep mutated
         if: always()
         run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
@@ -166,8 +173,10 @@ jobs:
     steps:
       - id: matrix
         name: Expand the shard count into a matrix
+        env:
+          SHARDS: ${{ inputs.shards }}
         run: |
-          count="${{ inputs.shards }}"
+          count="$SHARDS"
           if ! [ "$count" -ge 1 ] 2>/dev/null; then
             echo "shards must be a whole number >= 1, not '$count'"
             exit 2
@@ -189,11 +198,11 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
-      - run: dart pub get
       - name: The tree must be clean before the sweep
         run: |
           dirty="$(git status --porcelain --untracked-files=no)"
           if [ -n "$dirty" ]; then echo "$dirty"; exit 1; fi
+      - run: dart pub get
       - id: emit
         name: Emit this shard's scope
         env:
@@ -208,14 +217,18 @@ jobs:
           args=()
           if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
           if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
-          if dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
+          status=0
+          dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
               --weights "$WEIGHTS" \
               --emit-shard-config "$SHARD/$COUNT" \
-              --emit-out "shard-$SHARD.xml"; then
+              --emit-out "shard-$SHARD.xml" || status=$?
+          if [ "$status" -eq 0 ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$status" -eq 3 ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "shard $SHARD/$COUNT owns no file: nothing to sweep"
+          else
+            exit "$status"
           fi
       - name: Sweep the shard
         if: steps.emit.outputs.run == 'true'
@@ -233,12 +246,13 @@ jobs:
         if: always() && steps.emit.outputs.run == 'true'
         env:
           SHARD: ${{ matrix.shard }}
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
         run: |
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config "shard-$SHARD.xml" \
             --report shard-out/mutation-test.xunit.xml \
             --require-report \
-            --min-kill-rate "${{ inputs.min-kill-rate }}"
+            --min-kill-rate "$MIN_KILL_RATE"
       - name: Restore the tree the sweep mutated
         if: always()
         run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore

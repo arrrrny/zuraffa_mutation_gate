@@ -2243,13 +2243,13 @@ Mutation: if (a || b) return 1;
       );
     });
 
-    test('--emit-shard-config rejects a slice that owns nothing', () async {
+    test('--emit-shard-config exits 3 for a slice that owns nothing', () async {
       final (code, err) = await _runCapturingStderr(
         GateCommand(log: (_) {}),
         <String>['--emit-shard-config', '5/6'],
       );
 
-      expect(code, 2);
+      expect(code, 3);
       expect(err, contains('shard 5/6 owns no scope files'));
     });
 

@@ -3,7 +3,7 @@ part of '../gate_command.dart';
 /// The caller workflow `init` scaffolds: ten lines, one shared gate.
 ///
 /// It calls the reusable workflow by ref; the ref is the version the consumer
-/// pins, and `main` is the moving default a fresh repo starts on.
+/// pins, and `master` is this repository's default branch.
 String _callerWorkflow({required bool workspace}) =>
     'name: mutation\n'
     'on: [pull_request]\n'
@@ -12,7 +12,7 @@ String _callerWorkflow({required bool workspace}) =>
     'jobs:\n'
     '  mutation:\n'
     '    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/'
-    'reusable-mutation.yml@main\n'
+    'reusable-mutation.yml@master\n'
     '    with:\n'
     '      mode: diff\n'
     '      auto-scope: true\n'
@@ -33,6 +33,13 @@ extension _GateCommandInit on GateCommand {
     final manifestFile = File(_rooted(root, configPath));
     if (manifestFile.existsSync() && !force) {
       return _usage('$configPath already exists; pass --force to overwrite it');
+    }
+    final workflow = File(_rooted(root, '.github/workflows/mutation.yml'));
+    if (command.flag('workflow') && workflow.existsSync() && !force) {
+      return _usage(
+        '.github/workflows/mutation.yml already exists; pass --force to '
+        'overwrite it',
+      );
     }
     final files = _autoScopeFiles(root: root, workspace: workspace);
     if (files.isEmpty) {
@@ -69,13 +76,6 @@ extension _GateCommandInit on GateCommand {
     }
 
     if (command.flag('workflow')) {
-      final workflow = File(_rooted(root, '.github/workflows/mutation.yml'));
-      if (workflow.existsSync() && !force) {
-        return _usage(
-          '.github/workflows/mutation.yml already exists; pass --force to '
-          'overwrite it',
-        );
-      }
       workflow.parent.createSync(recursive: true);
       workflow.writeAsStringSync(_callerWorkflow(workspace: workspace));
       log('mutation_gate: init wrote .github/workflows/mutation.yml');

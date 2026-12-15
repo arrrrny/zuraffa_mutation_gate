@@ -175,7 +175,7 @@ consumer repos keep no duplicated YAML:
 ```yaml
 jobs:
   mutation:
-    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@main
+    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
     with:
       mode: diff
       auto-scope: true
