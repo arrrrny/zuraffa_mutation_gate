@@ -860,6 +860,172 @@ Mutation: if (a || b) return 1;
       );
     });
 
+    test('a promotion outside --lib-path stays out of the slice', () async {
+      // The caller declares the trees its sweep owns. A promotion that names
+      // another repository's tree must not widen the slice past that
+      // namespace: a sweep handed it would try to mutate a path outside its
+      // write scope (arrrrny/zorphy's tree guard only covers LIB_PATHS).
+      Directory('${project.path}/other/lib').createSync(recursive: true);
+      File('${project.path}/other/lib/x.dart')
+          .writeAsStringSync('// sibling\n');
+      File('${project.path}/lib/src/c.dart').writeAsStringSync('// own\n');
+      commitAll('add sources');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+    <file>lib/src/c.dart</file>
+    <file>../other/lib/x.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('promote c and the sibling');
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--base',
+        'HEAD~1',
+        '--lib-path',
+        'lib/',
+        // A second declared tree that owns nothing in this promotion: the
+        // entry is kept because ONE declared tree covers it, not because
+        // every one does.
+        '--lib-path',
+        'otherlib/',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed-scope.xml')
+          .readAsStringSync();
+      expect(emitted, contains('<file>lib/src/c.dart</file>'));
+      expect(
+        emitted,
+        isNot(contains('<file>../other/lib/x.dart</file>')),
+        reason:
+            'the caller declared lib/ as the tree its sweep owns:\n$emitted',
+      );
+    });
+
+    test('a package-dir manifest folds to the declared tree', () async {
+      // `_dirOf(manifestPath)` is the part most likely to regress: a manifest
+      // under pkg/ spells its entries package-relative, so the comparison has
+      // to resolve them before matching. The tree is written without its
+      // trailing slash on purpose: `startsWith` is a raw prefix, and only
+      // normalization keeps `pkg/lib` from also matching `pkg/library/`.
+      Directory('${project.path}/pkg/lib/src').createSync(recursive: true);
+      Directory('${project.path}/pkg/library').createSync(recursive: true);
+      Directory('${project.path}/other/lib').createSync(recursive: true);
+      File('${project.path}/pkg/lib/src/c.dart').writeAsStringSync('// own\n');
+      File('${project.path}/pkg/library/l.dart')
+          .writeAsStringSync('// prefix\n');
+      File('${project.path}/other/lib/x.dart')
+          .writeAsStringSync('// sibling\n');
+      File('${project.path}/pkg/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+      commitAll('base for the package manifest');
+      File('${project.path}/pkg/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/c.dart</file>
+    <file>../other/lib/x.dart</file>
+    <file>library/l.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('promote under the package manifest');
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--config',
+        'pkg/mutation-scope.xml',
+        '--base',
+        'HEAD~1',
+        '--lib-path',
+        'pkg/lib',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed-scope.xml')
+          .readAsStringSync();
+      expect(emitted, contains('<file>lib/src/c.dart</file>'));
+      expect(
+        emitted,
+        isNot(contains('<file>../other/lib/x.dart</file>')),
+        reason: 'the sibling resolves outside pkg/lib/:\n$emitted',
+      );
+      expect(
+        emitted,
+        isNot(contains('<file>library/l.dart</file>')),
+        reason:
+            'pkg/lib is a directory, not a prefix of pkg/library:\n$emitted',
+      );
+    });
+
+    test('a changed sibling outside --lib-path stays out of the slice', () async {
+      // The diff intersection is the slice's second source, and the existing
+      // promotion test never exercises it: the sibling is committed before the
+      // promotion, so it is not in the diff. Here it is scoped at the base and
+      // then changed, which lands it in the intersection while the promotion
+      // never names it.
+      Directory('${project.path}/other/lib').createSync(recursive: true);
+      File('${project.path}/other/lib/x.dart')
+          .writeAsStringSync('// sibling\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+    <file>../other/lib/x.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('scope the sibling');
+      File('${project.path}/other/lib/x.dart')
+          .writeAsStringSync('// changed\n');
+      File('${project.path}/lib/src/c.dart').writeAsStringSync('// promoted\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+    <file>../other/lib/x.dart</file>
+    <file>lib/src/c.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('change the sibling and promote c');
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--base',
+        'HEAD~1',
+        // `./` is the spelling a caller naturally writes; before normalization
+        // it matched nothing and the slice came out empty.
+        '--lib-path',
+        './lib/',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed-scope.xml')
+          .readAsStringSync();
+      expect(emitted, contains('<file>lib/src/c.dart</file>'));
+      expect(
+        emitted,
+        isNot(contains('<file>../other/lib/x.dart</file>')),
+        reason:
+            'the sibling changed, but it is outside the declared tree:\n'
+            '$emitted',
+      );
+    });
+
     test('a manifest that did not exist at the base sweeps nothing', () async {
       // A NEW manifest is a new scope, not a promotion: sweeping the whole tree
       // because somebody created the file is not what this gate is for.
