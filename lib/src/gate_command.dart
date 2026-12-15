@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:xml/xml.dart';
 
 import 'evidence_grade.dart';
 import 'mutation_grade.dart';
@@ -62,13 +64,183 @@ final class GateCommand {
     String outputDir,
     String packageDir, {
     bool dry = false,
+  }) => runChildProcess(
+    Platform.resolvedExecutable,
+    sweepArguments(configPath, outputDir, dry: dry),
+    workingDirectory: packageDir,
+    timeout: _sweepTimeout(),
+  );
+
+  /// The hard bound on one sweep, from `MUTATION_SWEEP_TIMEOUT_SECONDS`.
+  ///
+  /// Unset means unbounded, which is what every sweep did before the bound
+  /// existed: a legitimately long shard must not be killed by a default nobody
+  /// asked for. CI (or a dispatcher sharing the host) sets it so an orphaned
+  /// sweep cannot hold a lane forever.
+  static Duration? _sweepTimeout() {
+    final raw = Platform.environment['MUTATION_SWEEP_TIMEOUT_SECONDS'];
+    final seconds = raw == null ? null : int.tryParse(raw.trim());
+    return seconds == null || seconds < 1 ? null : Duration(seconds: seconds);
+  }
+
+  /// Runs [executable] and streams its output, instead of buffering it.
+  ///
+  /// The sweep is a long mutation run: `Process.run` held every line in RAM
+  /// until it exited, so a hung sweep printed nothing, could not be bounded,
+  /// and a killed gate left `mutation_test` and its `dart test` workers running
+  /// against a half-mutated tree. This starts the child, forwards
+  /// `SIGINT`/`SIGTERM` to it and its descendants, and bounds it with
+  /// [timeout] when one is given.
+  ///
+  /// Returns the child's exit code, `2` when the sweep timed out (a
+  /// configuration failure: no verdict was produced), or the conventional
+  /// `130`/`143` when a signal cut it short.
+  static Future<int> runChildProcess(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Duration? timeout,
   }) async {
-    final result = await Process.run(Platform.resolvedExecutable, <String>[
-      ...sweepArguments(configPath, outputDir, dry: dry),
-    ], workingDirectory: packageDir);
-    stdout.write(result.stdout);
-    stderr.write(result.stderr);
-    return result.exitCode;
+    final Process process;
+    try {
+      process = await Process.start(
+        executable,
+        arguments,
+        workingDirectory: workingDirectory,
+      );
+    } on ProcessException catch (error) {
+      stderr.writeln(
+        'mutation_gate: cannot start $executable: ${error.message}',
+      );
+      return 2;
+    }
+    // Malformed bytes are replaced, not thrown: a child that prints binary
+    // output must still answer with its exit code, which is the verdict.
+    final stdoutDone = process.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen(stdout.write)
+        .asFuture<void>();
+    final stderrDone = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen(stderr.write)
+        .asFuture<void>();
+
+    var timedOut = false;
+    Timer? killTimer;
+    final timeoutTimer = timeout == null
+        ? null
+        : Timer(timeout, () {
+            timedOut = true;
+            _signalTree(process.pid, ProcessSignal.sigterm);
+            // A child that ignores SIGTERM must not outlive the bound.
+            killTimer = Timer(const Duration(seconds: 5), () {
+              _signalTree(process.pid, ProcessSignal.sigkill);
+            });
+          });
+
+    ProcessSignal? received;
+    final signals = <StreamSubscription<ProcessSignal>>[];
+    if (!Platform.isWindows) {
+      for (final signal in <ProcessSignal>[
+        ProcessSignal.sigint,
+        ProcessSignal.sigterm,
+      ]) {
+        try {
+          signals.add(
+            signal.watch().listen((ProcessSignal delivered) {
+              received ??= delivered;
+              _signalTree(process.pid, delivered);
+            }),
+          );
+        } on SignalException {
+          // A host that cannot watch this signal keeps the default
+          // disposition: the sweep still dies with the gate.
+        }
+      }
+    }
+
+    final int code;
+    try {
+      code = await process.exitCode;
+    } finally {
+      timeoutTimer?.cancel();
+      killTimer?.cancel();
+      for (final subscription in signals) {
+        await subscription.cancel();
+      }
+      // Concurrently: two pipes held by the same descendant cost one bound,
+      // not two.
+      await Future.wait(<Future<void>>[_drain(stdoutDone), _drain(stderrDone)]);
+    }
+
+    if (timedOut) {
+      stderr.writeln(
+        'mutation_gate: the sweep timed out after ${timeout!.inSeconds}s and '
+        'was killed',
+      );
+      return 2;
+    }
+    if (received == ProcessSignal.sigint) return 130;
+    if (received == ProcessSignal.sigterm) return 143;
+    return code;
+  }
+
+  /// How long the pipes of an exited child may take to close.
+  ///
+  /// A pipe closes only when every writer closes it, and a descendant that
+  /// inherited stdout can outlive the child that spawned it (an orphaned
+  /// `dart test` worker after a crashed `mutation_test`, or one that ignored
+  /// the SIGTERM sent on timeout). Awaiting such a pipe forever would undo the
+  /// bound the sweep just enforced.
+  static const Duration _drainTimeout = Duration(seconds: 5);
+
+  /// Waits for one pipe to close, but never past [_drainTimeout].
+  ///
+  /// Abandoning the pipe is not a failure: the child is gone and its exit code
+  /// is the verdict, so a descendant still holding the write end must not hold
+  /// the gate.
+  static Future<void> _drain(Future<void> done) async {
+    await done.timeout(_drainTimeout, onTimeout: () {});
+  }
+
+  /// Sends [signal] to [pid], its process group when it owns one, and every
+  /// descendant.
+  ///
+  /// The group is tried first (`kill(-pid)`), which reaches the whole tree at
+  /// once when the host started the sweep as a group leader; when it does not
+  /// own a group that call answers ESRCH and the walk covers the tree instead.
+  /// `mutation_test` spawns `dart test` workers as children, so killing only
+  /// the direct child is what orphans them.
+  static void _signalTree(int pid, ProcessSignal signal) {
+    Process.killPid(-pid, signal);
+    for (final child in _descendants(pid)) {
+      Process.killPid(child, signal);
+    }
+    Process.killPid(pid, signal);
+  }
+
+  /// Every descendant of [pid], deepest first, via `pgrep -P`.
+  static List<int> _descendants(int pid) {
+    final found = <int>[];
+    void walk(int parent) {
+      final List<String> lines;
+      try {
+        final result = Process.runSync('pgrep', <String>['-P', '$parent']);
+        if (result.exitCode != 0) return;
+        lines = (result.stdout as String).split('\n');
+      } on ProcessException {
+        return;
+      }
+      for (final line in lines) {
+        final child = int.tryParse(line.trim());
+        if (child == null) continue;
+        walk(child);
+        found.add(child);
+      }
+    }
+
+    walk(pid);
+    return found;
   }
 
   /// The `mutation_test` argv a sweep runs, with `-d` for the census.
@@ -223,6 +395,15 @@ final class GateCommand {
           '`mutation_test --dry`, so it counts instead of grading: no test '
           'process runs and no mutated source is written.',
     )
+    ..addFlag(
+      'allow-dirty',
+      negatable: false,
+      help:
+          'Skip the working-tree guard for --measure-weights. The ratchet '
+          'promotes scope entries (a dirty tree by design) and then '
+          're-measures; a census writes no source, so nothing needs '
+          'restoring. A graded sweep still refuses a dirty tree.',
+    )
     ..addOption(
       'emit-shard-plan',
       help:
@@ -318,6 +499,12 @@ final class GateCommand {
       return 0;
     }
 
+    // `--root` moves the process-wide working directory, and every relative
+    // path below (the manifest, the diff, the reports) is read against it. It is
+    // restored in a `finally`: a caller that runs the gate in-process (a test,
+    // the dispatcher, another lane's task) must not inherit the root this run
+    // needed, and a throw mid-gate must not leave the process somewhere else.
+    final previous = Directory.current.path;
     final root = options.option('root');
     if (root != null) {
       final dir = Directory(root);
@@ -327,7 +514,23 @@ final class GateCommand {
       }
       Directory.current = dir.absolute.path;
     }
+    try {
+      return await _execute(options);
+    } on FormatException catch (error) {
+      // A malformed manifest, weights table or regex is a configuration error
+      // (exit 2), never an uncaught exception that surfaces as 255 and reads as
+      // a gate failure. AGENTS.md: fails closed, with the reason named.
+      return _usage(error.message);
+    } on FileSystemException catch (error) {
+      final where = error.path == null ? '' : ' (${error.path})';
+      return _usage('${error.message}$where');
+    } finally {
+      Directory.current = previous;
+    }
+  }
 
+  /// Everything after option parsing, with `--root` already in effect.
+  Future<int> _execute(ArgResults options) async {
     final configPath = options.option('config')!;
     final scopeFile = File(configPath);
     if (!scopeFile.existsSync()) {
@@ -465,6 +668,10 @@ final class GateCommand {
       return 0;
     }
 
+    final measure = options.option('measure-weights');
+    if (options.flag('allow-dirty') && measure == null) {
+      return _usage('--allow-dirty applies to --measure-weights only');
+    }
     if (options.flag('survey')) {
       return _survey(
         options.multiOption('file'),
@@ -475,13 +682,13 @@ final class GateCommand {
       );
     }
 
-    final measure = options.option('measure-weights');
     if (measure != null) {
       return _measureWeights(
         scopeFiles,
         measure,
         options.option('out')!,
         configPath,
+        allowDirty: options.flag('allow-dirty'),
       );
     }
 
@@ -680,14 +887,17 @@ final class GateCommand {
         runConfig != null &&
         reportPath == null &&
         shardSpec == null) {
-      return _runPackages(
-        scope: scope,
-        configPath: effectiveConfig,
-        files: shardFiles,
-        outDir: options.option('out')!,
-        minKillRate: minKillRate,
-        json: options.flag('json'),
-      );
+      return await _guarded(
+            () => _runPackages(
+              scope: scope,
+              configPath: effectiveConfig,
+              files: shardFiles,
+              outDir: options.option('out')!,
+              minKillRate: minKillRate,
+              json: options.flag('json'),
+            ),
+          ) ??
+          2;
     }
     if (reportPath == null && requireReport) {
       stderr.writeln(
@@ -710,7 +920,10 @@ final class GateCommand {
       source = report.readAsStringSync();
     } else {
       final outDir = options.option('out')!;
-      final exitCode = await sweepRunner(effectiveConfig, outDir, '.');
+      final exitCode = await _guarded(
+        () => sweepRunner(effectiveConfig, outDir, '.'),
+      );
+      if (exitCode == null) return 2;
       final report = _findReport(outDir);
       if (report == null) {
         stderr.writeln(
@@ -881,6 +1094,9 @@ final class GateCommand {
   static bool _underLibPaths(String path, List<String> libPaths) =>
       libPaths.isEmpty || libPaths.any(path.startsWith);
 
+  /// The bound on one git call: a wedged git must not hang the gate.
+  static const Duration _gitTimeout = Duration(seconds: 60);
+
   /// `git diff --name-only merge-base(base, head)..head`, or null when git
   /// refuses the range.
   ///
@@ -900,7 +1116,7 @@ final class GateCommand {
         'merge-base',
         base,
         head,
-      ]);
+      ]).timeout(_gitTimeout);
       final from =
           merged.exitCode == 0 && (merged.stdout as String).trim().isNotEmpty
           ? (merged.stdout as String).trim()
@@ -909,8 +1125,12 @@ final class GateCommand {
         'diff',
         '--name-only',
         '$from..$head',
-      ]);
+      ]).timeout(_gitTimeout);
       if (result.exitCode != 0) {
+        final reason = (result.stderr as String).trim();
+        if (reason.isNotEmpty) {
+          stderr.writeln('mutation_gate: git diff $from..$head: $reason');
+        }
         return null;
       }
       return <String>[
@@ -918,6 +1138,9 @@ final class GateCommand {
           if (line.trim().isNotEmpty) MutationScope.normalizePath(line.trim()),
       ];
     } on ProcessException {
+      return null;
+    } on TimeoutException {
+      stderr.writeln('mutation_gate: git diff $base..$head timed out');
       return null;
     }
   }
@@ -950,10 +1173,13 @@ final class GateCommand {
       final result = await Process.run('git', <String>[
         'show',
         '$ref:$manifestPath',
-      ]);
+      ]).timeout(_gitTimeout);
       if (result.exitCode != 0) return const <String>[];
       baseManifest = result.stdout as String;
     } on ProcessException {
+      return const <String>[];
+    } on TimeoutException {
+      stderr.writeln('mutation_gate: git show $ref:$manifestPath timed out');
       return const <String>[];
     }
     final before = MutationScope.parse(baseManifest).explicitFiles
@@ -1066,12 +1292,13 @@ final class GateCommand {
     config.parent.createSync(recursive: true);
     config.writeAsStringSync(survey.manifest);
 
-    final exit = await sweepRunner(config.path, sweepDir, '.');
+    final exit = await _guarded(() => sweepRunner(config.path, sweepDir, '.'));
+    if (exit == null) return 2;
     final report = _findReport(sweepDir);
     if (report == null) {
       stderr.writeln(
         'mutation_gate: the survey sweep exited $exit and wrote no report '
-        'under \$sweepDir',
+        'under $sweepDir',
       );
       return 2;
     }
@@ -1120,24 +1347,30 @@ final class GateCommand {
     return 1;
   }
 
-  /// The first `<command>` text a scope manifest declares, or null when it
-  /// declares none.
-  /// Every `<command>` the scope manifest declares, in document order.
+  /// The `<command>` texts a scope manifest declares, in document order.
   ///
   /// Read as a list, not as "the" command: a manifest may ladder a cheap suite
   /// ahead of the expensive ones, and `mutation_test` grades a mutant against
   /// each leg in turn until one fails. Taking only the first match grades the
-  /// ladder's cheapest leg and calls every mutant it misses a survivor — a
-  /// false finding about the tests, which rule 14 says is never the answer.
+  /// ladder's cheapest leg and calls every mutant it misses a survivor.
+  ///
+  /// Read through the XML parser, not a regex: a command is shell text that
+  /// may legally carry `<`, `&` (as entities) or a CDATA section, and a
+  /// regex over the raw source truncates or misreads it. A manifest that does
+  /// not parse declares no command, and the caller reports the missing one.
   static List<String> _scopeCommands(String configPath) {
     final file = File(configPath);
     if (!file.existsSync()) return const <String>[];
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(file.readAsStringSync());
+    } on XmlException {
+      return const <String>[];
+    }
     return <String>[
-      for (final match in RegExp(
-        r'<command\b[^>]*>([\s\S]*?)</command>',
-      ).allMatches(file.readAsStringSync()))
-        if (match.group(1)!.trim().isNotEmpty)
-          match.group(1)!.trim().split(RegExp(r'\s*\n\s*')).join(' ').trim(),
+      for (final element in document.findAllElements('command'))
+        if (element.innerText.trim().isNotEmpty)
+          element.innerText.trim().split(RegExp(r'\s*\n\s*')).join(' ').trim(),
     ];
   }
 
@@ -1167,8 +1400,9 @@ final class GateCommand {
     List<String> scopeFiles,
     String outPath,
     String sweepDir,
-    String configPath,
-  ) async {
+    String configPath, {
+    bool allowDirty = false,
+  }) async {
     // The census reads whatever report `sweepDir` holds, so a report from an
     // earlier run must be impossible to mistake for this one's. The exit code
     // cannot stand in for this check: `-d` records every mutant as Undetected,
@@ -1180,7 +1414,11 @@ final class GateCommand {
         if (entity is File && entity.path.endsWith('.xml')) entity.deleteSync();
       }
     }
-    final exit = await drySweepRunner(configPath, sweepDir, '.');
+    final exit = await _guarded(
+      () => drySweepRunner(configPath, sweepDir, '.'),
+      allowDirty: allowDirty,
+    );
+    if (exit == null) return 2;
     final report = _findReport(sweepDir);
     if (report == null) {
       stderr.writeln(
@@ -1390,6 +1628,47 @@ final class GateCommand {
     return 0;
   }
 
+  /// Runs [body] with the working tree protected, or returns null when the
+  /// tree is not clean enough to sweep.
+  ///
+  /// `mutation_test` rewrites the source under test in place, so a sweep that
+  /// crashes, times out or is interrupted can leave a mutated file behind. The
+  /// guard refuses to start on a tree that already carries tracked changes (a
+  /// pre-existing edit is indistinguishable from a mutant afterwards), and puts
+  /// every tracked file back when [body] finishes for ANY reason.
+  ///
+  /// Outside a git checkout there is neither a tree to check nor one to
+  /// restore, so [body] runs unguarded: the gate is not a git-only tool.
+  ///
+  /// [allowDirty] skips the guard entirely, refusal and restore alike. It is
+  /// for a caller whose tree is dirty on purpose and whose [body] writes no
+  /// source: the ratchet promotes scope entries and then re-measures, and a
+  /// restore there would revert the promotion and the table just measured.
+  Future<int?> _guarded(
+    Future<int> Function() body, {
+    bool allowDirty = false,
+  }) async {
+    if (allowDirty) return body();
+    final guard = await _WorkingTreeGuard.begin();
+    if (guard == null) return body();
+    if (guard.dirty.isNotEmpty) {
+      stderr.writeln(
+        'mutation_gate: refusing to sweep a dirty working tree — '
+        'mutation_test rewrites sources in place, so these changes cannot be '
+        'told apart from mutants afterwards:',
+      );
+      for (final entry in guard.dirty) {
+        stderr.writeln('    $entry');
+      }
+      return null;
+    }
+    try {
+      return await body();
+    } finally {
+      await guard.restore(log: log);
+    }
+  }
+
   /// Reports a usage error and returns the CLI's exit code for one.
   int _usage(String message) {
     stderr.writeln('mutation_gate: $message');
@@ -1473,12 +1752,17 @@ final class GateCommand {
   /// The current HEAD sha, or null when git cannot answer.
   Future<String?> _headSha() async {
     try {
-      final result = await Process.run('git', <String>['rev-parse', 'HEAD']);
+      final result = await Process.run('git', <String>[
+        'rev-parse',
+        'HEAD',
+      ]).timeout(_gitTimeout);
       if (result.exitCode != 0) {
         return null;
       }
       return (result.stdout as String).trim();
     } on ProcessException {
+      return null;
+    } on TimeoutException {
       return null;
     }
   }
@@ -1638,14 +1922,18 @@ final class GateCommand {
       ..writeln('<mutations version="1.2">')
       ..writeln('  <files>');
     for (final file in files) {
-      buffer.writeln('    <file>${_under(package.root, file)}</file>');
+      buffer.writeln(
+        '    <file>${MutationScope.escapeText(_under(package.root, file))}'
+        '</file>',
+      );
     }
     buffer
       ..writeln('  </files>')
       ..writeln('  <commands>')
       ..writeln(
         '    <command group="test" expected-return="0" working-directory="." '
-        'timeout="900">${_escapeText(package.testCommand)}</command>',
+        'timeout="900">${MutationScope.escapeText(package.testCommand)}'
+        '</command>',
       )
       ..writeln('  </commands>')
       ..writeln('</mutations>');
@@ -1657,12 +1945,6 @@ final class GateCommand {
       root == '.' || !file.startsWith('$root/')
       ? file
       : file.substring(root.length + 1);
-
-  /// [value] escaped for XML element text.
-  static String _escapeText(String value) => value
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;');
 
   /// Parses `<index>/<count>`, or null when the spec is malformed. A usage
   /// error is the caller's to report and must exit 2 — never an unhandled
@@ -1694,5 +1976,91 @@ final class GateCommand {
         if (entity is File && entity.path.endsWith('.dart'))
           MutationScope.normalizePath(entity.path),
     ];
+  }
+}
+
+/// The git working tree a sweep mutates: checked before it runs, restored
+/// after it, however it ends.
+final class _WorkingTreeGuard {
+  /// The work tree's root, so restore is never run against a subdirectory.
+  final String root;
+
+  /// Tracked files that already differ from HEAD (`XY path`, porcelain).
+  final List<String> dirty;
+
+  const _WorkingTreeGuard(this.root, this.dirty);
+
+  /// The guard for the checkout [Directory.current] sits in, or null when it
+  /// is not a git work tree (or git is not installed).
+  static Future<_WorkingTreeGuard?> begin() async {
+    final root = await _git(<String>['rev-parse', '--show-toplevel']);
+    if (root == null || root.trim().isEmpty) return null;
+    final trimmed = root.trim();
+    return _WorkingTreeGuard(trimmed, await _dirty(trimmed));
+  }
+
+  /// Puts every tracked file back the way HEAD has it.
+  ///
+  /// Untracked files are left alone: the sweep's own output directory lives
+  /// there, and a guard that deleted it would destroy the report it exists to
+  /// protect. The index is reset first: `checkout -- .` copies the INDEX over
+  /// the work tree, so a sweep that staged a mutated file would otherwise be
+  /// "restored" to the mutation.
+  Future<void> restore({required void Function(String line) log}) async {
+    final changed = await _dirty(root);
+    if (changed.isEmpty) return;
+    await _git(<String>['reset', '-q', '--', '.'], directory: root);
+    await _git(<String>['checkout', '--', '.'], directory: root);
+    final left = await _dirty(root);
+    if (left.isNotEmpty) {
+      // The restore is the safety net: a failure here leaves mutants in the
+      // tree, and a success message over that would be the one lie it must
+      // never tell.
+      log(
+        'mutation_gate: could not restore ${left.length} tracked file(s): '
+        '${left.join(', ')}',
+      );
+      return;
+    }
+    log(
+      'mutation_gate: restored ${changed.length} tracked file(s) the sweep '
+      'left modified',
+    );
+  }
+
+  static Future<List<String>> _dirty(String root) async {
+    final status = await _git(<String>[
+      'status',
+      '--porcelain',
+      '--untracked-files=no',
+    ], directory: root);
+    if (status == null) return const <String>[];
+    return <String>[
+      for (final line in status.split('\n'))
+        if (line.trim().isNotEmpty) line.trim(),
+    ];
+  }
+
+  /// One git invocation, or null when git is absent, answers non-zero, or
+  /// outlives [GateCommand._gitTimeout].
+  ///
+  /// Bounded like every other git call the gate makes: `begin()` runs before
+  /// every guarded sweep and `restore()` after it, so a wedged git (a network
+  /// filesystem, an index lock held by a hung process) must not hang the gate
+  /// exactly where the guard is making it safer.
+  static Future<String?> _git(List<String> args, {String? directory}) async {
+    try {
+      final result = await Process.run(
+        'git',
+        args,
+        workingDirectory: directory,
+      ).timeout(GateCommand._gitTimeout);
+      if (result.exitCode != 0) return null;
+      return result.stdout as String;
+    } on ProcessException {
+      return null;
+    } on TimeoutException {
+      return null;
+    }
   }
 }

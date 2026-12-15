@@ -107,8 +107,11 @@ final class ShardPlan {
     if (raw != null) {
       final filtered = raw.replaceAllMapped(
         RegExp(r'[ \t]*<file>([^<]*)</file>[ \t]*\n?'),
-        (Match match) =>
-            keep.contains((match.group(1) ?? '').trim()) ? match.group(0)! : '',
+        (Match match) {
+          // The raw text is escaped; `keep` holds paths the parser decoded.
+          final entry = MutationScope.decodeText((match.group(1) ?? '').trim());
+          return keep.contains(entry) ? match.group(0)! : '';
+        },
       );
       // A manifest that predates the schema attribute still sweeps, but the
       // emitted copy declares what it is: the same document, pinned to 1.2.
@@ -126,7 +129,7 @@ final class ShardPlan {
       ..writeln('<mutations version="1.2">')
       ..writeln('  <files>');
     for (final file in shards[shardIndex]) {
-      buffer.writeln('    <file>$file</file>');
+      buffer.writeln('    <file>${MutationScope.escapeText(file)}</file>');
     }
     buffer.writeln('  </files>');
     if (scope.exclusions.isNotEmpty) {

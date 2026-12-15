@@ -137,7 +137,7 @@ final class MutationScope {
         ..writeln('<mutations version="1.2">')
         ..writeln('  <files>');
       for (final file in wanted) {
-        buffer.writeln('    <file>$file</file>');
+        buffer.writeln('    <file>${escapeText(file)}</file>');
       }
       buffer.writeln('  </files>');
       if (blocks.isNotEmpty) {
@@ -148,8 +148,10 @@ final class MutationScope {
     }
     final filtered = raw.replaceAllMapped(
       RegExp(r'[ \t]*<file>([^<]*)</file>[ \t]*\n?'),
-      (Match match) =>
-          wanted.contains((match.group(1) ?? '').trim()) ? match.group(0)! : '',
+      (Match match) {
+        final entry = decodeText((match.group(1) ?? '').trim());
+        return wanted.contains(entry) ? match.group(0)! : '';
+      },
     );
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
@@ -168,6 +170,33 @@ final class MutationScope {
         ? pinned
         : pinned.replaceFirst('</mutations>', '$blocks\n</mutations>');
     return wellFormedComments(routed);
+  }
+
+  /// [value] escaped for XML element text.
+  ///
+  /// Every emitted manifest goes through this: a `<file>` is a path and a
+  /// `<command>` is shell text, and either may carry `&`, `<` or `>` (a path
+  /// with an ampersand, a command redirecting `2>&1`). Interpolating them raw
+  /// writes a document `mutation_test` cannot parse.
+  static String escapeText(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+
+  /// [value] decoded from XML element text: the inverse of [escapeText], and
+  /// the form [parse] leaves an entry in.
+  ///
+  /// The raw-source filters read `<file>` text out of the verbatim document,
+  /// where a path is escaped (`lib/a&amp;b.dart`), while the set they filter
+  /// against holds paths the parser decoded (`lib/a&b.dart`). Comparing the
+  /// two forms directly silently drops the file from the emitted manifest.
+  static String decodeText(String value) {
+    if (!value.contains('&')) return value;
+    try {
+      return XmlDocument.parse('<t>$value</t>').rootElement.innerText;
+    } on XmlException {
+      return value;
+    }
   }
 
   /// [value] escaped for an XML attribute.

@@ -12,6 +12,12 @@ on:
     branches: [master]
   pull_request:
 
+# Least privilege: the verify jobs only read the checkout and upload an
+# artifact. No top-level block meant every job ran with the repository's
+# default token, which on an older repo setting is write-all.
+permissions:
+  contents: read
+
 env:
   scope: mutation-scope.xml
   # Six: every hand-written source is scoped now, and the mass-weighted
@@ -23,8 +29,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
       - run: dart pub get
@@ -45,7 +51,7 @@ jobs:
     outputs:
       sweep: ${{ steps.scope.outputs.sweep }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - id: scope
@@ -80,10 +86,10 @@ jobs:
       matrix:
         shard: [0, 1]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: dart-lang/setup-dart@v1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
       - run: dart pub get
@@ -139,7 +145,7 @@ jobs:
             --require-report
       - name: Upload shard manifest
         if: always() && steps.emit.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mutation-shard-${{ matrix.shard }}
           path: shard-out
@@ -149,11 +155,11 @@ jobs:
     if: always() && needs.mutation-scope-check.outputs.sweep == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Without the SDK this job died with `dart: command not found` (exit 127) on
       # its first line of work, so the aggregate verdict never ran and the run was
       # red for a reason that named no mutant.
-      - uses: dart-lang/setup-dart@v1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
       - name: Every scoped file is covered by exactly one shard
