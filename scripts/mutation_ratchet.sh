@@ -213,8 +213,13 @@ rm -rf mutation-out
 # The re-measure runs against the real `$MANIFEST` and it is still a census, so it
 # runs no command either: the table lands before the graded sweep starts, not
 # because the census itself would trip the suite's assertion.
+#
+# --allow-dirty: the promotion above IS a dirty tree (the manifest and the
+# backlog are edited in place), and the census writes no source, so the
+# working-tree guard has nothing to protect here and its restore would revert
+# the promotion and the table this census just measured.
 cp "$WEIGHTS" "$WORK/weights.bak"
-dart run bin/zmutation_gate.dart --config "$MANIFEST" \
+dart run bin/zmutation_gate.dart --config "$MANIFEST" --allow-dirty \
     --measure-weights "$WEIGHTS" --out "$WORK/reweigh" >/dev/null 2>&1 || {
     cp "$WORK/registry.bak" "$REGISTRY"
     cp "$WORK/manifest.bak" "$MANIFEST"

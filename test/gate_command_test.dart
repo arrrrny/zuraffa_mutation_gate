@@ -3522,6 +3522,72 @@ Future<void> main() async {
       );
     });
 
+    test('the census refuses a dirty tree without --allow-dirty', () async {
+      gitBase();
+      File('${project.path}/lib/a.dart').writeAsStringSync('// edited\n');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          drySweepRunner: (String config, String out, String package) async =>
+              0,
+        ),
+        <String>['--measure-weights', 'weights.txt', '--out', 'count-out'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('refusing to sweep a dirty working tree'));
+    });
+
+    test('--allow-dirty runs the census on a promoted tree', () async {
+      gitBase();
+      final promoted = File('${project.path}/mutation-scope.xml')
+        ..writeAsStringSync(
+          '<mutations version="1.2"><files>'
+          '<file>lib/a.dart</file><file>lib/src/b.dart</file>'
+          '</files></mutations>',
+        );
+      final edited = promoted.readAsStringSync();
+
+      final code =
+          await GateCommand(
+            log: (_) {},
+            drySweepRunner: (String config, String out, String package) async {
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite tests="1" failures="1" errors="0">'
+                '<testcase classname="lib/a.dart" name="m"><failure/></testcase>'
+                '</testsuite></testsuites>',
+              );
+              return 0;
+            },
+          ).run(<String>[
+            '--measure-weights',
+            'weights.txt',
+            '--out',
+            'count-out',
+            '--allow-dirty',
+          ]);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/mutation-scope.xml').readAsStringSync(),
+        edited,
+        reason: 'the promotion is the caller\'s work, not a mutant',
+      );
+      expect(File('${project.path}/weights.txt').existsSync(), isTrue);
+    });
+
+    test('--allow-dirty without --measure-weights is a usage error', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--allow-dirty'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('--allow-dirty applies to --measure-weights only'));
+    });
+
     test('restores a source the sweep mutated', () async {
       gitBase();
       final before = File('${project.path}/lib/a.dart').readAsStringSync();
@@ -3602,6 +3668,41 @@ Future<void> main() async {
       expect(
         captured.buffer.toString(),
         allOf(contains('one'), contains('two')),
+      );
+    });
+
+    test('binary output does not mask the exit code', () async {
+      final captured = _CapturedStdout();
+
+      final code = await IOOverrides.runZoned(
+        () => GateCommand.runChildProcess('/bin/sh', <String>[
+          '-c',
+          "printf '\\377\\376'; exit 3",
+        ]),
+        stdout: () => captured,
+        stderr: () => captured,
+      );
+
+      expect(code, 3, reason: 'the child\'s exit code is the verdict');
+    });
+
+    test('a descendant holding the pipe does not hang the drain', () async {
+      final pidFile = File('${project.path}/drain-child.pid');
+      final watch = Stopwatch()..start();
+
+      final code = await GateCommand.runChildProcess('/bin/sh', <String>[
+        '-c',
+        "sleep 60 & echo \$! > '${pidFile.path}'; exit 0",
+      ]);
+      watch.stop();
+      final pid = int.parse(pidFile.readAsStringSync().trim());
+      Process.killPid(pid, ProcessSignal.sigkill);
+
+      expect(code, 0);
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 30)),
+        reason: 'the drain is bounded, not the lifetime of the pipe',
       );
     });
 

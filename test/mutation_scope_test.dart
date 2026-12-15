@@ -263,6 +263,22 @@ void main() {
       );
     });
 
+    test('emitSubset keeps a raw file entry that is XML-escaped', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a&amp;b.dart</file>
+    <file>lib/drop.dart</file>
+  </files>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a&b.dart']);
+
+      expect(subset, contains('<file>lib/a&amp;b.dart</file>'));
+      expect(subset, isNot(contains('lib/drop.dart')));
+    });
+
     test('emitSubset synthesizes a complete manifest when there is no raw '
         'source', () {
       const scope = MutationScope(

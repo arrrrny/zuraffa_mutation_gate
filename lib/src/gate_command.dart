@@ -114,12 +114,14 @@ final class GateCommand {
       );
       return 2;
     }
+    // Malformed bytes are replaced, not thrown: a child that prints binary
+    // output must still answer with its exit code, which is the verdict.
     final stdoutDone = process.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .listen(stdout.write)
         .asFuture<void>();
     final stderrDone = process.stderr
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .listen(stderr.write)
         .asFuture<void>();
 
@@ -166,8 +168,9 @@ final class GateCommand {
       for (final subscription in signals) {
         await subscription.cancel();
       }
-      await stdoutDone;
-      await stderrDone;
+      // Concurrently: two pipes held by the same descendant cost one bound,
+      // not two.
+      await Future.wait(<Future<void>>[_drain(stdoutDone), _drain(stderrDone)]);
     }
 
     if (timedOut) {
@@ -180,6 +183,24 @@ final class GateCommand {
     if (received == ProcessSignal.sigint) return 130;
     if (received == ProcessSignal.sigterm) return 143;
     return code;
+  }
+
+  /// How long the pipes of an exited child may take to close.
+  ///
+  /// A pipe closes only when every writer closes it, and a descendant that
+  /// inherited stdout can outlive the child that spawned it (an orphaned
+  /// `dart test` worker after a crashed `mutation_test`, or one that ignored
+  /// the SIGTERM sent on timeout). Awaiting such a pipe forever would undo the
+  /// bound the sweep just enforced.
+  static const Duration _drainTimeout = Duration(seconds: 5);
+
+  /// Waits for one pipe to close, but never past [_drainTimeout].
+  ///
+  /// Abandoning the pipe is not a failure: the child is gone and its exit code
+  /// is the verdict, so a descendant still holding the write end must not hold
+  /// the gate.
+  static Future<void> _drain(Future<void> done) async {
+    await done.timeout(_drainTimeout, onTimeout: () {});
   }
 
   /// Sends [signal] to [pid], its process group when it owns one, and every
@@ -370,6 +391,15 @@ final class GateCommand {
           '`<path> <count>` table `--weights` reads. Sweeps with '
           '`mutation_test --dry`, so it counts instead of grading: no test '
           'process runs and no mutated source is written.',
+    )
+    ..addFlag(
+      'allow-dirty',
+      negatable: false,
+      help:
+          'Skip the working-tree guard for --measure-weights. The ratchet '
+          'promotes scope entries (a dirty tree by design) and then '
+          're-measures; a census writes no source, so nothing needs '
+          'restoring. A graded sweep still refuses a dirty tree.',
     )
     ..addOption(
       'emit-shard-plan',
@@ -623,6 +653,10 @@ final class GateCommand {
       return 0;
     }
 
+    final measure = options.option('measure-weights');
+    if (options.flag('allow-dirty') && measure == null) {
+      return _usage('--allow-dirty applies to --measure-weights only');
+    }
     if (options.flag('survey')) {
       return _survey(
         options.multiOption('file'),
@@ -633,13 +667,13 @@ final class GateCommand {
       );
     }
 
-    final measure = options.option('measure-weights');
     if (measure != null) {
       return _measureWeights(
         scopeFiles,
         measure,
         options.option('out')!,
         configPath,
+        allowDirty: options.flag('allow-dirty'),
       );
     }
 
@@ -1315,8 +1349,9 @@ final class GateCommand {
     List<String> scopeFiles,
     String outPath,
     String sweepDir,
-    String configPath,
-  ) async {
+    String configPath, {
+    bool allowDirty = false,
+  }) async {
     // The census reads whatever report `sweepDir` holds, so a report from an
     // earlier run must be impossible to mistake for this one's. The exit code
     // cannot stand in for this check: `-d` records every mutant as Undetected,
@@ -1330,6 +1365,7 @@ final class GateCommand {
     }
     final exit = await _guarded(
       () => drySweepRunner(configPath, sweepDir, '.'),
+      allowDirty: allowDirty,
     );
     if (exit == null) return 2;
     final report = _findReport(sweepDir);
@@ -1552,8 +1588,17 @@ final class GateCommand {
   ///
   /// Outside a git checkout there is neither a tree to check nor one to
   /// restore, so [body] runs unguarded: the gate is not a git-only tool.
-  Future<int?> _guarded(Future<int> Function() body) async {
-    final guard = _WorkingTreeGuard.begin();
+  ///
+  /// [allowDirty] skips the guard entirely, refusal and restore alike. It is
+  /// for a caller whose tree is dirty on purpose and whose [body] writes no
+  /// source: the ratchet promotes scope entries and then re-measures, and a
+  /// restore there would revert the promotion and the table just measured.
+  Future<int?> _guarded(
+    Future<int> Function() body, {
+    bool allowDirty = false,
+  }) async {
+    if (allowDirty) return body();
+    final guard = await _WorkingTreeGuard.begin();
     if (guard == null) return body();
     if (guard.dirty.isNotEmpty) {
       stderr.writeln(
@@ -1569,7 +1614,7 @@ final class GateCommand {
     try {
       return await body();
     } finally {
-      guard.restore(log: log);
+      await guard.restore(log: log);
     }
   }
 
@@ -1896,11 +1941,11 @@ final class _WorkingTreeGuard {
 
   /// The guard for the checkout [Directory.current] sits in, or null when it
   /// is not a git work tree (or git is not installed).
-  static _WorkingTreeGuard? begin() {
-    final root = _git(<String>['rev-parse', '--show-toplevel']);
+  static Future<_WorkingTreeGuard?> begin() async {
+    final root = await _git(<String>['rev-parse', '--show-toplevel']);
     if (root == null || root.trim().isEmpty) return null;
     final trimmed = root.trim();
-    return _WorkingTreeGuard(trimmed, _dirty(trimmed));
+    return _WorkingTreeGuard(trimmed, await _dirty(trimmed));
   }
 
   /// Puts every tracked file back the way HEAD has it.
@@ -1910,19 +1955,30 @@ final class _WorkingTreeGuard {
   /// protect. The index is reset first: `checkout -- .` copies the INDEX over
   /// the work tree, so a sweep that staged a mutated file would otherwise be
   /// "restored" to the mutation.
-  void restore({required void Function(String line) log}) {
-    final changed = _dirty(root);
+  Future<void> restore({required void Function(String line) log}) async {
+    final changed = await _dirty(root);
     if (changed.isEmpty) return;
-    _git(<String>['reset', '-q', '--', '.'], directory: root);
-    _git(<String>['checkout', '--', '.'], directory: root);
+    await _git(<String>['reset', '-q', '--', '.'], directory: root);
+    await _git(<String>['checkout', '--', '.'], directory: root);
+    final left = await _dirty(root);
+    if (left.isNotEmpty) {
+      // The restore is the safety net: a failure here leaves mutants in the
+      // tree, and a success message over that would be the one lie it must
+      // never tell.
+      log(
+        'mutation_gate: could not restore ${left.length} tracked file(s): '
+        '${left.join(', ')}',
+      );
+      return;
+    }
     log(
       'mutation_gate: restored ${changed.length} tracked file(s) the sweep '
       'left modified',
     );
   }
 
-  static List<String> _dirty(String root) {
-    final status = _git(<String>[
+  static Future<List<String>> _dirty(String root) async {
+    final status = await _git(<String>[
       'status',
       '--porcelain',
       '--untracked-files=no',
@@ -1934,13 +1990,25 @@ final class _WorkingTreeGuard {
     ];
   }
 
-  /// One git invocation, or null when git is absent or answers non-zero.
-  static String? _git(List<String> args, {String? directory}) {
+  /// One git invocation, or null when git is absent, answers non-zero, or
+  /// outlives [GateCommand._gitTimeout].
+  ///
+  /// Bounded like every other git call the gate makes: `begin()` runs before
+  /// every guarded sweep and `restore()` after it, so a wedged git (a network
+  /// filesystem, an index lock held by a hung process) must not hang the gate
+  /// exactly where the guard is making it safer.
+  static Future<String?> _git(List<String> args, {String? directory}) async {
     try {
-      final result = Process.runSync('git', args, workingDirectory: directory);
+      final result = await Process.run(
+        'git',
+        args,
+        workingDirectory: directory,
+      ).timeout(GateCommand._gitTimeout);
       if (result.exitCode != 0) return null;
       return result.stdout as String;
     } on ProcessException {
+      return null;
+    } on TimeoutException {
       return null;
     }
   }

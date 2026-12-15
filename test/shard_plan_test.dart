@@ -329,6 +329,32 @@ void main() {
       );
     });
 
+    test('a raw manifest keeps a file whose entry is XML-escaped', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a&amp;b.dart</file>
+    <file>lib/c&#38;d.dart</file>
+    <file>lib/drop.dart</file>
+  </files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a&b.dart', 'lib/c&d.dart'],
+        count: 1,
+      );
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(manifest, contains('<file>lib/a&amp;b.dart</file>'));
+      expect(
+        manifest,
+        contains('<file>lib/c&#38;d.dart</file>'),
+        reason: 'a numeric character reference names the same path',
+      );
+      expect(manifest, isNot(contains('lib/drop.dart')));
+    });
+
     test('a manifest that already declares a version is not pinned twice', () {
       final scope = MutationScope.parse('''
 <mutations version="1.2">
