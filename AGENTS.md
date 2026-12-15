@@ -36,7 +36,8 @@ The shared 100% mutation gate for the Zuraffa v8 repos.
 mutation-scope.xml              the package's own scope (rule 6)
 mutation-weights.txt            committed mutant mass, the partition table
 scripts/mutation_scope_delta.sh does this diff change what the sweep judges?
-                                (byte-identical in zorphy, zuraffa_core, codegen)
+                                (byte-identical in zorphy, zuraffa_core,
+                                zuraffa_codegen and here)
 lib/src/mutation_scope.dart     mutation-scope.xml parsing, globs, exclusions
 lib/src/shard_plan.dart         deterministic partition + per-shard manifest
 lib/src/shard_aggregate.dart    N shard reports -> one verdict (fresh, complete, killed)

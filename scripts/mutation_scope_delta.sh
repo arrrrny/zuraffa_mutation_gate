@@ -20,7 +20,8 @@
 # Usage:
 #   scripts/mutation_scope_delta.sh <base-ref> [manifest ...]
 #     [--gated-prefix <path>]...
-#   `--gated-prefix` restricts "a lib source changed" to the trees this gate owns.
+#   `--gated-prefix` restricts "a lib source changed" — and the weights table —
+#   to the trees this gate owns.
 #   zorphy runs two gates over one diff (the package and the migrator), and a
 #   change under `zorphy_migrator/lib/` must not fire the zorphy sweep. With no
 #   prefix, any `lib/` tree counts — which is what a single-package repo wants.
@@ -82,12 +83,28 @@ changed="$(git diff --name-only "$base"...HEAD || true)"
 # zorphy (three packages), zuraffa_core (one package at the root) and
 # zuraffa_codegen (one package plus generated trees) with no per-repo regex. A
 # manifest is NOT here: it is judged by what it lists, further down.
+#
+# The weights table is here, and it is not a source: it is the *partition* the
+# shards are held to, so an edit that moves one file's mass re-plans every slice
+# without touching a single mutant. Left ungated, a table-only diff reported
+# `required=false`, and the plan job that would have shown the new partition —
+# the proof the aggregate rests on — never ran (issue #856).
+#
+# It is scoped by `--gated-prefix` for the same reason the `lib/` half is: the
+# table a gate owns lives in that gate's tree (zorphy keeps
+# `zorphy/mutation-weights.txt`), so a partition edit the zorphy sweep must
+# re-prove cannot fire the migrator sweep over mutants it judges identically.
+# With no prefix — a single-package repository — the table is at the root and
+# there is no second gate for an edit to fire, so it counts wherever it is.
 if [ ${#prefixes[@]} -gt 0 ]; then
-    lib_alternation="^($(printf '%s|' "${prefixes[@]}" | sed 's/|$//'))lib/"
+    prefixed="^($(printf '%s|' "${prefixes[@]}" | sed 's/|$//'))"
+    lib_alternation="${prefixed}lib/"
+    weights_alternation="${prefixed}"'mutation-weights\.txt$'
 else
     lib_alternation='(^|/)lib/'
+    weights_alternation='mutation-weights\.txt$'
 fi
-gated="${lib_alternation}"'|mutation-sweep-backlog\.txt$|mutation-exclusion-probes\.txt$|scripts/mutation_(gate|test_command|tree_guard|scope_delta)\.sh$'
+gated="${lib_alternation}|${weights_alternation}"'|mutation-sweep-backlog\.txt$|mutation-exclusion-probes\.txt$|scripts/mutation_(gate|test_command|tree_guard|scope_delta)\.sh$'
 
 if printf '%s\n' "$changed" | grep -Eq "$gated"; then
     echo "required=true"
