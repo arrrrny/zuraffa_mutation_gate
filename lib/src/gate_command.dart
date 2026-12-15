@@ -22,6 +22,9 @@ part 'gate_command/survey.dart';
 part 'gate_command/measure_weights.dart';
 part 'gate_command/packages.dart';
 part 'gate_command/working_tree_guard.dart';
+part 'gate_command/delta.dart';
+part 'gate_command/tree_guard.dart';
+part 'gate_command/ratchet.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -289,6 +292,10 @@ final class GateCommand {
       log(buildParser().usage);
       return 0;
     }
+    final command = options.command;
+    if (command != null) {
+      return await _runSubcommand(command);
+    }
 
     // `--root` moves the process-wide working directory, and every relative
     // path below (the manifest, the diff, the reports) is read against it. It is
@@ -318,6 +325,24 @@ final class GateCommand {
     } finally {
       Directory.current = previous;
     }
+  }
+
+  /// Routes a `zmutation_gate <command>` invocation to its handler.
+  ///
+  /// The subcommands are the fleet's shell/Python glue as first-class Dart:
+  /// each one is a thin invocation a consumer repo can call instead of keeping
+  /// its own forked copy.
+  Future<int> _runSubcommand(ArgResults command) async {
+    if (command.flag('help')) {
+      log(buildParser().commands[command.name]!.usage);
+      return 0;
+    }
+    return switch (command.name) {
+      'delta' => _delta(command),
+      'tree-guard' => _treeGuard(command),
+      'ratchet' => _ratchet(command),
+      _ => _usage('unknown command ${command.name}'),
+    };
   }
 
   /// Everything after option parsing, with `--root` already in effect.
@@ -489,33 +514,6 @@ final class GateCommand {
       minKillRate,
       commandTimeout,
     );
-  }
-
-  /// The xunit report a sweep left in [outDir], preferring a name that says so.
-  ///
-  /// `mutation_test` names its output after the requested format and the tool
-  /// version has moved that name before, so the gate finds the report rather
-  /// than pinning a filename it does not own.
-  ///
-  /// The gate writes its own manifests into the directory it sweeps into, so a
-  /// manifest is never a report: without this skip, a sweep that wrote nothing
-  /// "finds" the manifest, parses it to an empty grade, and passes.
-  static File? _findReport(String outDir) {
-    final dir = Directory(outDir);
-    if (!dir.existsSync()) return null;
-    const manifests = <String>{'scope.xml', 'shard-scope.xml'};
-    final reports = <File>[
-      for (final entity in dir.listSync())
-        if (entity is File &&
-            entity.path.endsWith('.xml') &&
-            !manifests.contains(entity.uri.pathSegments.last))
-          entity,
-    ]..sort((File a, File b) => a.path.compareTo(b.path));
-    if (reports.isEmpty) return null;
-    for (final report in reports) {
-      if (report.path.contains('xunit')) return report;
-    }
-    return reports.first;
   }
 
   /// Reports a usage error and returns the CLI's exit code for one.

@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandShardPlan1 on GateCommand {
+extension _GateCommandShardPlan1 on GateCommand {
   /// The library trees a change must fall under to fire the gate.
   List<String> _gatedLibPaths(List<String> overrides) {
     final declared = _normalizeLibPaths(overrides);
@@ -34,7 +34,7 @@ bool _underLibPaths(String path, List<String> libPaths) =>
 /// The bound on one git call: a wedged git must not hang the gate.
 const Duration _gitTimeout = Duration(seconds: 60);
 
-extension GateCommandShardPlan2 on GateCommand {
+extension _GateCommandShardPlan2 on GateCommand {
   /// `git diff --name-only merge-base(base, head)..head`, or null when git
   /// refuses the range.
   ///
@@ -170,7 +170,7 @@ String _resolveUnder(String directory, String file) {
   return parts.join('/');
 }
 
-extension GateCommandShardPlan3 on GateCommand {
+extension _GateCommandShardPlan3 on GateCommand {
   MutationWeights _weights(String? path) {
     if (path == null || !File(path).existsSync()) {
       return const MutationWeights(<String, int>{});
@@ -196,7 +196,7 @@ extension GateCommandShardPlan3 on GateCommand {
   return (index, count);
 }
 
-extension GateCommandShardPlan4 on GateCommand {
+extension _GateCommandShardPlan4 on GateCommand {
   Future<int> _emitChangedConfig(
     ArgResults options,
     String changedOut,
@@ -327,4 +327,31 @@ extension GateCommandShardPlan4 on GateCommand {
     }
     return 0;
   }
+}
+
+/// The xunit report a sweep left in [outDir], preferring a name that says so.
+///
+/// `mutation_test` names its output after the requested format and the tool
+/// version has moved that name before, so the gate finds the report rather
+/// than pinning a filename it does not own.
+///
+/// The gate writes its own manifests into the directory it sweeps into, so a
+/// manifest is never a report: without this skip, a sweep that wrote nothing
+/// "finds" the manifest, parses it to an empty grade, and passes.
+File? _findReport(String outDir) {
+  final dir = Directory(outDir);
+  if (!dir.existsSync()) return null;
+  const manifests = <String>{'scope.xml', 'shard-scope.xml'};
+  final reports = <File>[
+    for (final entity in dir.listSync())
+      if (entity is File &&
+          entity.path.endsWith('.xml') &&
+          !manifests.contains(entity.uri.pathSegments.last))
+        entity,
+  ]..sort((File a, File b) => a.path.compareTo(b.path));
+  if (reports.isEmpty) return null;
+  for (final report in reports) {
+    if (report.path.contains('xunit')) return report;
+  }
+  return reports.first;
 }

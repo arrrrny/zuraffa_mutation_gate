@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandWorkingTreeGuard1 on GateCommand {
+extension _GateCommandWorkingTreeGuard1 on GateCommand {
   /// Runs [body] with the working tree protected, or returns null when the
   /// tree is not clean enough to sweep.
   ///

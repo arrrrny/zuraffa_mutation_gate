@@ -54,5 +54,8 @@ lib/src/gate_command/           one part module per subcommand handler
     packages.dart               federated per-package sweeps
     parser.dart                 the argument surface
     working_tree_guard.dart     the tree a sweep mutates
+    delta.dart                  zmutation_gate delta (the scope-delta answer)
+    tree_guard.dart             zmutation_gate tree-guard (check / restore)
+    ratchet.dart                zmutation_gate ratchet (backlog -> scope)
 bin/zmutation_gate.dart         executable entry point
 ```

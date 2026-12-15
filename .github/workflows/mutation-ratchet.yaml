@@ -1,7 +1,7 @@
 # The mutation ratchet, for the gate itself.
 #
 # The backlog (`mutation-sweep-backlog.txt`) is a to-do list of sources this
-# package does not grade yet. `scripts/mutation_ratchet.sh` promotes the cheapest
+# package does not grade yet. `zmutation_gate ratchet` promotes the cheapest
 # measured batch into `mutation-scope.xml`, sweeps only that batch, and lowers the
 # budget constant in the inventory test when it comes back clean.
 #
@@ -83,7 +83,7 @@ jobs:
         id: batch
         if: steps.gate.outputs.open == ''
         continue-on-error: true
-        run: scripts/mutation_ratchet.sh --budget "$BUDGET" --max-files "$MAX_FILES"
+        run: dart run bin/zmutation_gate.dart ratchet --budget "$BUDGET" --max-files "$MAX_FILES"
 
       # Survivors: report them, change nothing. A batch that cannot land is a
       # finding about the tests, never a reason to weaken the scope.

@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandSurvey1 on GateCommand {
+extension _GateCommandSurvey1 on GateCommand {
   /// Sweeps [requested] (or the whole scope) and prints every survivor.
   ///
   /// Returns 0 when nothing survived, 1 when something did, 2 when the question
@@ -37,7 +37,7 @@ extension GateCommandSurvey1 on GateCommand {
 
     final exit = await _guarded(() => sweepRunner(config.path, sweepDir, '.'));
     if (exit == null) return 2;
-    final report = GateCommand._findReport(sweepDir);
+    final report = _findReport(sweepDir);
     if (report == null) {
       stderr.writeln(
         'mutation_gate: the survey sweep exited $exit and wrote no report '

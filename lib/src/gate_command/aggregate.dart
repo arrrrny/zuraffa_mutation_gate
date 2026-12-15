@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandAggregate1 on GateCommand {
+extension _GateCommandAggregate1 on GateCommand {
   /// Grades a sharded sweep from the artifacts it left on disk.
   ///
   /// Each subdirectory is one shard's evidence: its xunit report, the files it
@@ -54,7 +54,7 @@ extension GateCommandAggregate1 on GateCommand {
     final strictMissing = <String>[];
     for (final path in entries) {
       final name = path.split(Platform.pathSeparator).last;
-      final report = GateCommand._findReport(path);
+      final report = _findReport(path);
       if (report == null) {
         stderr.writeln('mutation_gate: FAIL — $name carries no xunit report');
         return 1;

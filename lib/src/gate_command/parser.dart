@@ -218,4 +218,48 @@ ArgParser _buildParser() => ArgParser()
         'HEAD. Read with --aggregate-shards.',
   )
   ..addFlag('json', negatable: false, help: 'Print the verdict as JSON.')
+  // Named subcommands: the same answers the fleet's shell scripts give, from
+  // the one package that owns them, so a consumer repo calls
+  // `zmutation_gate <command>` instead of keeping a forked copy.
+  ..addCommand(
+    'delta',
+    ArgParser()
+      ..addMultiOption(
+        'gated-prefix',
+        help:
+            'Restrict "a gated file changed" to these trees (repeatable). '
+            'A change under a sibling package must not fire this gate.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
+  ..addCommand(
+    'tree-guard',
+    ArgParser()
+      ..addFlag(
+        'restore',
+        negatable: false,
+        help: 'Put every tracked file back the way HEAD has it.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
+  ..addCommand(
+    'ratchet',
+    ArgParser()
+      ..addOption(
+        'budget',
+        defaultsTo: '60',
+        help: 'Mutants allowed in one batch.',
+      )
+      ..addOption(
+        'max-files',
+        defaultsTo: '2',
+        help: 'Files allowed in one batch.',
+      )
+      ..addFlag(
+        'dry-run',
+        negatable: false,
+        help: 'Print the batch and change nothing.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');

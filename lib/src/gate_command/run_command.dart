@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandRun1 on GateCommand {
+extension _GateCommandRun1 on GateCommand {
   /// Parses mutant rows, or null when the document is not a report at all.
   MutationGrade? _tryRows(String source) {
     try {
@@ -16,7 +16,7 @@ String? _siblingHtmlReport(String? reportPath) => reportPath == null
     ? null
     : '${File(reportPath).parent.path}/mutation-test-report.html';
 
-extension GateCommandRun2 on GateCommand {
+extension _GateCommandRun2 on GateCommand {
   /// Scoped files the HTML completeness evidence does not account for.
   ///
   /// Only a `0 / 0` row is evidence: it proves the sweep covered the file and
@@ -64,7 +64,7 @@ Set<String> _zeroMutantRows(String html) {
   return zero;
 }
 
-extension GateCommandRun3 on GateCommand {
+extension _GateCommandRun3 on GateCommand {
   /// Scoped files the report never mentions.
   ///
   /// A file is covered when the xunit report carries its `classname`, or when
@@ -103,7 +103,7 @@ int _exitCode(
   return 0;
 }
 
-extension GateCommandRun4 on GateCommand {
+extension _GateCommandRun4 on GateCommand {
   Future<int> _sweepAndGrade(
     ArgResults options,
     MutationScope scope,
@@ -253,7 +253,7 @@ extension GateCommandRun4 on GateCommand {
         () => sweepRunner(effectiveConfig, outDir, '.'),
       );
       if (exitCode == null) return 2;
-      final report = GateCommand._findReport(outDir);
+      final report = _findReport(outDir);
       if (report == null) {
         stderr.writeln(
           'mutation_gate: the sweep exited $exitCode and wrote no xunit report '

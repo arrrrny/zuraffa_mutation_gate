@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandMeasureWeights1 on GateCommand {
+extension _GateCommandMeasureWeights1 on GateCommand {
   /// Counts the mutants each scoped file contributes, with `mutation_test`'s own
   /// `-d/--dry`.
   ///
@@ -46,7 +46,7 @@ extension GateCommandMeasureWeights1 on GateCommand {
       allowDirty: allowDirty,
     );
     if (exit == null) return 2;
-    final report = GateCommand._findReport(sweepDir);
+    final report = _findReport(sweepDir);
     if (report == null) {
       stderr.writeln(
         'mutation_gate: the counting sweep exited $exit and wrote no report '

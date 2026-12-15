@@ -27,12 +27,15 @@
     <file>lib/src/evidence_grade.dart</file>
     <file>lib/src/gate_command.dart</file>
     <file>lib/src/gate_command/aggregate.dart</file>
+    <file>lib/src/gate_command/delta.dart</file>
     <file>lib/src/gate_command/measure_weights.dart</file>
     <file>lib/src/gate_command/packages.dart</file>
+    <file>lib/src/gate_command/ratchet.dart</file>
     <file>lib/src/gate_command/parser.dart</file>
     <file>lib/src/gate_command/run_command.dart</file>
     <file>lib/src/gate_command/shard_plan.dart</file>
     <file>lib/src/gate_command/survey.dart</file>
+    <file>lib/src/gate_command/tree_guard.dart</file>
     <file>lib/src/gate_command/working_tree_guard.dart</file>
     <file>lib/src/mutation_grade.dart</file>
     <file>lib/src/mutation_scope.dart</file>

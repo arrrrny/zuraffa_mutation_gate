@@ -1,6 +1,6 @@
 part of '../gate_command.dart';
 
-extension GateCommandPackages1 on GateCommand {
+extension _GateCommandPackages1 on GateCommand {
   /// Sweeps each package's files with that package's own command and grades
   /// every report, aggregating one kill rate.
   ///
@@ -38,7 +38,7 @@ extension GateCommandPackages1 on GateCommand {
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(_packageManifest(package, packageFiles));
       final exit = await sweepRunner(config.path, dir, root);
-      final report = GateCommand._findReport(dir);
+      final report = _findReport(dir);
       if (report == null) {
         stderr.writeln(
           'mutation_gate: ${package.root} sweep exited $exit and wrote no '
