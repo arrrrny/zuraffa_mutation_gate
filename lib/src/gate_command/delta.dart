@@ -24,7 +24,7 @@ const List<String> _deltaDefaultManifests = <String>[
 /// `required=false` when it cannot. Exit 2 when the base ref is unresolvable:
 /// a gate that cannot read its own diff must not answer "no".
 extension _GateCommandDelta on GateCommand {
-  Future<int> _delta(ArgResults command) async {
+  Future<int> _delta(ArgResults command, String root) async {
     final rest = command.rest;
     if (rest.isEmpty) {
       return _usage('delta needs a <base-ref> (and optionally manifests)');
@@ -33,12 +33,12 @@ extension _GateCommandDelta on GateCommand {
     final manifestArgs = rest.skip(1).toList();
     final prefixes = command.multiOption('gated-prefix');
 
-    if (!await _commitExists(base)) {
+    if (!await _commitExists(base, root)) {
       stderr.writeln("mutation_scope_delta: cannot resolve base ref '$base'");
       return 2;
     }
 
-    final changed = await _changedNames('$base...HEAD');
+    final changed = await _changedNames('$base...HEAD', root);
     if (changed == null) {
       stderr.writeln('mutation_scope_delta: git diff $base...HEAD failed');
       return 2;
@@ -48,7 +48,7 @@ extension _GateCommandDelta on GateCommand {
         ? manifestArgs
         : <String>[
             for (final candidate in _deltaDefaultManifests)
-              if (File(candidate).existsSync()) candidate,
+              if (File(_rooted(root, candidate)).existsSync()) candidate,
           ];
 
     // A manifest is NOT a source: it is judged by what it lists, below.
@@ -79,8 +79,12 @@ extension _GateCommandDelta on GateCommand {
 
     for (final manifest in manifests) {
       if (!changed.contains(manifest)) continue;
-      final before = await _manifestAt(base, manifest);
-      final after = File(manifest).readAsStringSync();
+      final before = await _manifestAt(base, manifest, root);
+      // A manifest named on the command line may have been DELETED by the diff
+      // being judged: the base side already reads as absent there, and the
+      // after side must answer the same way instead of throwing.
+      final afterFile = File(_rooted(root, manifest));
+      final after = afterFile.existsSync() ? afterFile.readAsStringSync() : '';
       final filesBefore = _sortedTagRows(before, 'file');
       final filesAfter = _sortedTagRows(after, 'file');
       if (!_sameRows(filesBefore, filesAfter)) {
@@ -108,24 +112,37 @@ extension _GateCommandDelta on GateCommand {
   }
 }
 
-/// Whether [ref] resolves to a commit in this checkout.
-Future<bool> _commitExists(String ref) async {
-  final result = await Process.run('git', <String>[
-    'rev-parse',
-    '--verify',
-    '-q',
-    '$ref^{commit}',
-  ]);
-  return result.exitCode == 0;
+/// Whether [ref] resolves to a commit in the checkout at [root].
+///
+/// Bounded like every other git call the gate makes: a wedged git (an index
+/// lock, a network filesystem) must not hang the delta forever. A timeout is
+/// answered "no", so the caller fails closed on exit 2.
+Future<bool> _commitExists(String ref, String root) async {
+  try {
+    final result = await Process.run('git', <String>[
+      'rev-parse',
+      '--verify',
+      '-q',
+      '$ref^{commit}',
+    ], workingDirectory: root).timeout(_gitTimeout);
+    return result.exitCode == 0;
+  } on TimeoutException {
+    return false;
+  }
 }
 
 /// The repository-relative paths [range] changed, or null when git refuses.
-Future<List<String>?> _changedNames(String range) async {
-  final result = await Process.run('git', <String>[
-    'diff',
-    '--name-only',
-    range,
-  ]);
+Future<List<String>?> _changedNames(String range, String root) async {
+  final ProcessResult result;
+  try {
+    result = await Process.run('git', <String>[
+      'diff',
+      '--name-only',
+      range,
+    ], workingDirectory: root).timeout(_gitTimeout);
+  } on TimeoutException {
+    return null;
+  }
   if (result.exitCode != 0) return null;
   return <String>[
     for (final line in (result.stdout as String).split('\n'))
@@ -134,9 +151,16 @@ Future<List<String>?> _changedNames(String range) async {
 }
 
 /// The manifest at [ref], or the empty string when it did not exist there.
-Future<String> _manifestAt(String ref, String manifest) async {
-  final result = await Process.run('git', <String>['show', '$ref:$manifest']);
-  return result.exitCode == 0 ? result.stdout as String : '';
+Future<String> _manifestAt(String ref, String manifest, String root) async {
+  try {
+    final result = await Process.run('git', <String>[
+      'show',
+      '$ref:$manifest',
+    ], workingDirectory: root).timeout(_gitTimeout);
+    return result.exitCode == 0 ? result.stdout as String : '';
+  } on TimeoutException {
+    return '';
+  }
 }
 
 /// The `<tag>…</tag>` rows of [xml], sorted in C collation.

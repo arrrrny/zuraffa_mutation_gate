@@ -47,7 +47,8 @@ jobs:
 
   # Does this diff change anything the sweep judges? One authority, shared with
   # the fleet: `scripts/mutation_scope_delta.sh` is byte-identical here and in
-  # zorphy, zuraffa_core and zuraffa_codegen.  mutation-scope-check:
+  # zorphy, zuraffa_core and zuraffa_codegen.
+  mutation-scope-check:
     runs-on: ubuntu-latest
     outputs:
       sweep: ${{ steps.scope.outputs.sweep }}

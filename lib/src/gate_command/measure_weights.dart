@@ -29,6 +29,7 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     String sweepDir,
     String configPath, {
     bool allowDirty = false,
+    String packageDir = '.',
   }) async {
     // The census reads whatever report `sweepDir` holds, so a report from an
     // earlier run must be impossible to mistake for this one's. The exit code
@@ -42,7 +43,7 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       }
     }
     final exit = await _guarded(
-      () => drySweepRunner(configPath, sweepDir, '.'),
+      () => drySweepRunner(configPath, sweepDir, packageDir),
       allowDirty: allowDirty,
     );
     if (exit == null) return 2;

@@ -67,11 +67,9 @@ void main() {
       );
       _git(root, <String>['add', '-A']);
       _git(root, <String>['commit', '-qm', 'base']);
-      Directory.current = root.path;
     });
 
     tearDown(() {
-      Directory.current = Directory.systemTemp.path;
       root.deleteSync(recursive: true);
     });
 
@@ -90,7 +88,7 @@ void main() {
     ]) async {
       final lines = <String>[];
       final code = await GateCommand(log: lines.add)
-          .run(<String>['delta', base, ...extra]);
+          .run(<String>['--root', root.path, 'delta', base, ...extra]);
       return (code, lines);
     }
 
@@ -102,7 +100,8 @@ void main() {
       final captured = _CapturedStdout();
       final code = await IOOverrides.runZoned(
         () =>
-            GateCommand(log: lines.add).run(<String>['delta', base, ...extra]),
+            GateCommand(log: lines.add)
+                .run(<String>['--root', root.path, 'delta', base, ...extra]),
         stderr: () => captured,
       );
       final err = captured.buffer.toString();
@@ -168,6 +167,30 @@ void main() {
       },
     );
 
+    test('a named manifest deleted by the diff still answers', () async {
+      final base = _git(root, <String>['rev-parse', 'HEAD']);
+      _git(root, <String>['rm', '-q', 'mutation-scope.xml']);
+      _git(root, <String>['commit', '-qm', 'drop the manifest']);
+
+      final (code, lines) = await delta(base, <String>['mutation-scope.xml']);
+
+      expect(code, 0);
+      expect(lines, <String>['required=true']);
+    });
+
+    test('an unknown --root fails closed with exit 2', () async {
+      final captured = _CapturedStdout();
+      final code = await IOOverrides.runZoned(
+        () => GateCommand(log: (_) {})
+            .run(<String>['--root', '${root.path}/missing', 'delta', 'HEAD']),
+        stderr: () => captured,
+      );
+      await captured.close();
+
+      expect(code, 2);
+      expect(captured.buffer.toString(), contains('no such root'));
+    });
+
     test('a manifest that gains a file requires the sweep', () async {
       final base = _git(root, <String>['rev-parse', 'HEAD']);
       commit(<String, String>{
@@ -216,7 +239,9 @@ void main() {
     test('a missing base argument fails closed with exit 2', () async {
       final captured = _CapturedStdout();
       final code = await IOOverrides.runZoned(
-        () => GateCommand(log: (_) {}).run(<String>['delta']),
+        () =>
+            GateCommand(log: (_) {})
+                .run(<String>['--root', root.path, 'delta']),
         stderr: () => captured,
       );
       await captured.close();
@@ -335,18 +360,16 @@ void main() {
       _write(root, 'tracked.dart', '// original\n');
       _git(root, <String>['add', '-A']);
       _git(root, <String>['commit', '-qm', 'base']);
-      Directory.current = root.path;
     });
 
     tearDown(() {
-      Directory.current = Directory.systemTemp.path;
       root.deleteSync(recursive: true);
     });
 
     test('a clean tree passes', () async {
       final lines = <String>[];
       final code = await GateCommand(log: lines.add)
-          .run(<String>['tree-guard']);
+          .run(<String>['--root', root.path, 'tree-guard']);
 
       expect(code, 0);
       expect(lines.single, contains('clean'));
@@ -354,7 +377,8 @@ void main() {
 
     test('a dirty tree fails and names the change', () async {
       _write(root, 'tracked.dart', '// edited\n');
-      final code = await GateCommand(log: (_) {}).run(<String>['tree-guard']);
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--root', root.path, 'tree-guard']);
 
       expect(code, 1);
     });
@@ -362,11 +386,10 @@ void main() {
     test('outside a git work tree there is nothing to guard', () async {
       final plain = Directory.systemTemp.createTempSync('plain_tree_');
       addTearDown(() => plain.deleteSync(recursive: true));
-      Directory.current = plain.path;
       final lines = <String>[];
 
       final code = await GateCommand(log: lines.add)
-          .run(<String>['tree-guard']);
+          .run(<String>['--root', plain.path, 'tree-guard']);
 
       expect(code, 0);
       expect(lines.single, contains('not a git work tree'));
@@ -376,7 +399,9 @@ void main() {
       _write(root, 'tracked.dart', '// edited\n');
       final captured = _CapturedStdout();
       final code = await IOOverrides.runZoned(
-        () => GateCommand(log: (_) {}).run(<String>['tree-guard']),
+        () =>
+            GateCommand(log: (_) {})
+                .run(<String>['--root', root.path, 'tree-guard']),
         stderr: () => captured,
       );
       final err = captured.buffer.toString();
@@ -391,7 +416,7 @@ void main() {
       _write(root, 'tracked.dart', '// edited\n');
       final lines = <String>[];
       final code = await GateCommand(log: lines.add)
-          .run(<String>['tree-guard', '--restore']);
+          .run(<String>['--root', root.path, 'tree-guard', '--restore']);
 
       expect(code, 0);
       expect(
@@ -409,7 +434,6 @@ void main() {
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('ratchet_subcommand_');
-      Directory.current = root.path;
       lines = <String>[];
       ranConfigs = <String>[];
       _write(root, 'lib/src/kept.dart', '// kept\n');
@@ -437,7 +461,6 @@ void main() {
     });
 
     tearDown(() {
-      Directory.current = Directory.systemTemp.path;
       root.deleteSync(recursive: true);
     });
 
@@ -468,6 +491,7 @@ void main() {
       int reweighExit = 0,
       bool writeSweepReport = true,
       bool mutateTracked = false,
+      bool throwSweep = false,
     }) async {
       var dryCalls = 0;
       final captured = _CapturedStdout();
@@ -499,6 +523,7 @@ void main() {
             File('${root.path}/lib/src/kept.dart')
                 .writeAsStringSync('// mutated\n');
           }
+          if (throwSweep) throw StateError('sweep died');
           Directory(out).createSync(recursive: true);
           if (!writeSweepReport) return 0;
           File('$out/mutation-test.xunit.xml').writeAsStringSync(
@@ -515,7 +540,7 @@ void main() {
         },
       );
       final code = await IOOverrides.runZoned(
-        () => command.run(<String>['ratchet', ...extra]),
+        () => command.run(<String>['--root', root.path, 'ratchet', ...extra]),
         stderr: () => captured,
       );
       final err = captured.buffer.toString();
@@ -658,6 +683,43 @@ void main() {
       expect(
         File('${root.path}/mutation-ratchet-survivors.md').readAsStringSync(),
         contains('MISSING REPORT'),
+      );
+    });
+
+    test('a stale report in mutation-out is not graded', () async {
+      final stale = Directory('${root.path}/mutation-out')..createSync();
+      File('${stale.path}/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite>'
+        '<testcase classname="lib/src/cheap.dart:1" name="builtin.op.leq"/>'
+        '</testsuite></testsuites>',
+      );
+
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+        writeSweepReport: false,
+      );
+
+      expect(code, 1);
+      expect(
+        File('${root.path}/mutation-ratchet-survivors.md').readAsStringSync(),
+        contains('MISSING REPORT'),
+      );
+    });
+
+    test('a sweep that throws still restores the tree', () async {
+      await expectLater(
+        ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{'lib/src/cheap.dart': 5},
+          mutateTracked: true,
+          throwSweep: true,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+        '// kept\n',
       );
     });
 

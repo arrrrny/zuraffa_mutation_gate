@@ -33,6 +33,13 @@ typedef SweepRunner = Future<int> Function(
   String packageDir,
 );
 
+/// [path] resolved against [root], the checkout a subcommand was pointed at.
+///
+/// Subcommands never move the process-wide working directory — it is shared
+/// with every concurrent suite and lane — so every relative path they read or
+/// write is resolved through here instead.
+String _rooted(String root, String path) => '$root/$path';
+
 /// The one gate every Zuraffa repo runs.
 ///
 /// It owns four jobs, and nothing else: read the scope, partition it
@@ -293,8 +300,25 @@ final class GateCommand {
       return 0;
     }
     final command = options.command;
+    final rootOption = options.option('root');
+    if (rootOption != null) {
+      final dir = Directory(rootOption);
+      if (!dir.existsSync()) {
+        stderr.writeln('mutation_gate: no such root: $rootOption');
+        return 2;
+      }
+    }
     if (command != null) {
-      return await _runSubcommand(command);
+      // The subcommands resolve every path against `--root` explicitly instead
+      // of moving the process-wide working directory: `Directory.current` is
+      // shared by every isolate in the process, so a chdir here races any
+      // concurrent suite or lane that reads a relative path.
+      return await _runSubcommand(
+        command,
+        rootOption == null
+            ? Directory.current.path
+            : Directory(rootOption).absolute.path,
+      );
     }
 
     // `--root` moves the process-wide working directory, and every relative
@@ -303,14 +327,8 @@ final class GateCommand {
     // the dispatcher, another lane's task) must not inherit the root this run
     // needed, and a throw mid-gate must not leave the process somewhere else.
     final previous = Directory.current.path;
-    final root = options.option('root');
-    if (root != null) {
-      final dir = Directory(root);
-      if (!dir.existsSync()) {
-        stderr.writeln('mutation_gate: no such root: $root');
-        return 2;
-      }
-      Directory.current = dir.absolute.path;
+    if (rootOption != null) {
+      Directory.current = Directory(rootOption).absolute.path;
     }
     try {
       return await _execute(options);
@@ -332,15 +350,15 @@ final class GateCommand {
   /// The subcommands are the fleet's shell/Python glue as first-class Dart:
   /// each one is a thin invocation a consumer repo can call instead of keeping
   /// its own forked copy.
-  Future<int> _runSubcommand(ArgResults command) async {
+  Future<int> _runSubcommand(ArgResults command, String root) async {
     if (command.flag('help')) {
       log(buildParser().commands[command.name]!.usage);
       return 0;
     }
     return switch (command.name) {
-      'delta' => _delta(command),
-      'tree-guard' => _treeGuard(command),
-      'ratchet' => _ratchet(command),
+      'delta' => _delta(command, root),
+      'tree-guard' => _treeGuard(command, root),
+      'ratchet' => _ratchet(command, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }

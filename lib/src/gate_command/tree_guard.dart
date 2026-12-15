@@ -11,8 +11,8 @@ part of '../gate_command.dart';
 /// gate itself runs before every sweep, exposed so a consumer's shell script can
 /// ask the same question without re-implementing `git status` + `git checkout`.
 extension _GateCommandTreeGuard on GateCommand {
-  Future<int> _treeGuard(ArgResults command) async {
-    final guard = await _WorkingTreeGuard.begin();
+  Future<int> _treeGuard(ArgResults command, String root) async {
+    final guard = await _WorkingTreeGuard.begin(directory: root);
     if (guard == null) {
       log('mutation_gate: not a git work tree — nothing to guard');
       return 0;

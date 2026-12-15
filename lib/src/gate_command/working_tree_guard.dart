@@ -54,10 +54,14 @@ final class _WorkingTreeGuard {
 
   const _WorkingTreeGuard(this.root, this.dirty);
 
-  /// The guard for the checkout [Directory.current] sits in, or null when it
-  /// is not a git work tree (or git is not installed).
-  static Future<_WorkingTreeGuard?> begin() async {
-    final root = await _git(<String>['rev-parse', '--show-toplevel']);
+  /// The guard for the checkout at [directory] (default: the process working
+  /// directory), or null when it is not a git work tree (or git is not
+  /// installed).
+  static Future<_WorkingTreeGuard?> begin({String? directory}) async {
+    final root = await _git(<String>[
+      'rev-parse',
+      '--show-toplevel',
+    ], directory: directory);
     if (root == null || root.trim().isEmpty) return null;
     final trimmed = root.trim();
     return _WorkingTreeGuard(trimmed, await _dirty(trimmed));
