@@ -16,6 +16,9 @@ dependencies:
 dev_dependencies:
   lints: ^6.0.0
   test: ^1.31.1
+  # The reusable workflow is a shipped artifact: the test parses it instead of
+  # trusting that a YAML edit kept it valid.
+  yaml: ^3.1.0
   # The gate's own gate: the package that grades every other repository's
   # mutants is graded by the same engine it drives, so a mutant in the
   # partition, the scope resolver or the grader cannot ship silently.

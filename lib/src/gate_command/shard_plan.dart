@@ -197,25 +197,26 @@ extension _GateCommandShardPlan3 on GateCommand {
 }
 
 extension _GateCommandShardPlan4 on GateCommand {
-  Future<int> _emitChangedConfig(
+  /// The scoped entries the `--base`/`--head` diff touches, or `(false, [])`
+  /// when git refuses the range.
+  ///
+  /// One resolver for both consumers of the same question: the
+  /// `--emit-changed-config` file and the `--changed-only` sweep slice. An
+  /// entry counts when its DIFF name changed (re-rooted through the config's
+  /// directory, bounded by `--lib-path`/`--exclude`), and a manifest
+  /// promotion counts as touched even though it changed no source: a newly
+  /// scoped file's first sweep is the one that decides whether its
+  /// assertions exist at all.
+  Future<(bool, List<String>)> _diffTouched(
     ArgResults options,
-    String changedOut,
     String configPath,
-    MutationScope scope,
     List<String> scopeFiles,
   ) async {
-    final base = options.option('base');
-    if (base == null) {
-      return _usage('--emit-changed-config needs --base (and --head)');
-    }
+    final base = options.option('base')!;
     final head = options.option('head')!;
     final changed = await _changedFiles(base, head);
     if (changed == null) {
-      stderr.writeln(
-        'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
-        'ref?), so the slice is unknown',
-      );
-      return 2;
+      return (false, const <String>[]);
     }
     final changedSet = changed.map(MutationScope.normalizePath).toSet();
     final libPaths = _normalizeLibPaths(options.multiOption('lib-path'));
@@ -234,11 +235,36 @@ extension _GateCommandShardPlan4 on GateCommand {
       // scope, the diff touched no scoped path, and this command answered
       // "touches no scoped file — nothing to sweep". The push twin then
       // skipped, the PR's shards were never assigned a runner, and those 61
-      // mutants were graded by nobody (arrrrny/zorphy#981). A newly scoped
-      // file's FIRST sweep is the one that decides whether its assertions
-      // exist at all, so it is part of what this diff asks for.
+      // mutants were graded by nobody (arrrrny/zorphy#981).
       ...await _addedEntries(base, configPath, scopeFiles, libPaths: libPaths),
     }.toList()..sort();
+    return (true, touched);
+  }
+
+  Future<int> _emitChangedConfig(
+    ArgResults options,
+    String changedOut,
+    String configPath,
+    MutationScope scope,
+    List<String> scopeFiles,
+  ) async {
+    final base = options.option('base');
+    if (base == null) {
+      return _usage('--emit-changed-config needs --base (and --head)');
+    }
+    final head = options.option('head')!;
+    final (bool ok, List<String> touched) = await _diffTouched(
+      options,
+      configPath,
+      scopeFiles,
+    );
+    if (!ok) {
+      stderr.writeln(
+        'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
+        'ref?), so the slice is unknown',
+      );
+      return 2;
+    }
     if (touched.isEmpty) {
       log(
         'mutation_gate: $base..$head touches no scoped file — nothing to '

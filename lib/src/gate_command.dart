@@ -25,6 +25,9 @@ part 'gate_command/working_tree_guard.dart';
 part 'gate_command/delta.dart';
 part 'gate_command/tree_guard.dart';
 part 'gate_command/ratchet.dart';
+part 'gate_command/auto_scope.dart';
+part 'gate_command/init.dart';
+part 'gate_command/sync.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -314,6 +317,7 @@ final class GateCommand {
       // shared by every isolate in the process, so a chdir here races any
       // concurrent suite or lane that reads a relative path.
       return await _runSubcommand(
+        options,
         command,
         rootOption == null
             ? Directory.current.path
@@ -350,7 +354,11 @@ final class GateCommand {
   /// The subcommands are the fleet's shell/Python glue as first-class Dart:
   /// each one is a thin invocation a consumer repo can call instead of keeping
   /// its own forked copy.
-  Future<int> _runSubcommand(ArgResults command, String root) async {
+  Future<int> _runSubcommand(
+    ArgResults options,
+    ArgResults command,
+    String root,
+  ) async {
     if (command.flag('help')) {
       log(buildParser().commands[command.name]!.usage);
       return 0;
@@ -359,25 +367,34 @@ final class GateCommand {
       'delta' => _delta(command, root),
       'tree-guard' => _treeGuard(command, root),
       'ratchet' => _ratchet(command, root),
+      'init' => _init(command, options, root),
+      'sync' => _sync(command, options, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }
 
   /// Everything after option parsing, with `--root` already in effect.
   Future<int> _execute(ArgResults options) async {
-    final configPath = options.option('config')!;
-    final scopeFile = File(configPath);
-    if (!scopeFile.existsSync()) {
-      stderr.writeln('mutation_gate: no scope manifest at $configPath');
-      return 2;
-    }
-
+    final autoScope = options.flag('auto-scope');
+    var configPath = options.option('config')!;
+    String? autoManifest;
     final MutationScope parsed;
-    try {
-      parsed = MutationScope.parse(scopeFile.readAsStringSync());
-    } on FormatException catch (error) {
-      stderr.writeln('mutation_gate: $error');
-      return 2;
+    if (autoScope) {
+      final scope = _resolveAutoScope(options);
+      if (scope == null) return 2;
+      (parsed, autoManifest) = scope;
+    } else {
+      final scopeFile = File(configPath);
+      if (!scopeFile.existsSync()) {
+        stderr.writeln('mutation_gate: no scope manifest at $configPath');
+        return 2;
+      }
+      try {
+        parsed = MutationScope.parse(scopeFile.readAsStringSync());
+      } on FormatException catch (error) {
+        stderr.writeln('mutation_gate: $error');
+        return 2;
+      }
     }
     final scope = _withWorkspace(
       parsed.withGenerated(include: options.flag('include-generated')),
@@ -392,25 +409,19 @@ final class GateCommand {
       );
     }
 
-    // The manifest is the REPORT's namespace, not the diff's: `mutation_test`
-    // writes each file's `classname` exactly as the manifest spells it, so the
-    // entries are taken verbatim and never re-rooted. A repo whose manifest
-    // names paths from the repo root (`zorphy/lib/...`) says so through
-    // `--lib-path`/`--exclude` — the diff side — and keeps the manifest in its
-    // package's own spelling. Prefixing the manifest would break the
-    // completeness pass against a report that never used the prefix.
-    final scopeFiles = scope.explicitFiles.isNotEmpty
-        ? (<String>[
-            for (final file in scope.explicitFiles)
-              if (scope.admits(file)) MutationScope.normalizePath(file),
-          ]..sort())
-        : scope.resolve(_candidateFiles());
-    if (scopeFiles.isEmpty) {
-      stderr.writeln(
-        'mutation_gate: $configPath resolves to zero files — refusing to '
-        'report green over an empty scope',
-      );
-      return 2;
+    var scopeFiles = _resolvedScopeFiles(scope, configPath);
+    if (scopeFiles == null) return 2;
+
+    // A PR gate wants the slice, not the scope: --changed-only keeps only the
+    // entries the diff touches, and a diff that touches none skips the sweep
+    // instead of sweeping everything. The manifest's own promotions are part
+    // of "touched" (a new scope entry has no source diff), which is why this
+    // reads through the same resolver --emit-changed-config uses.
+    if (options.flag('changed-only')) {
+      final narrowed = await _changedOnlyScope(options, configPath, scopeFiles);
+      if (narrowed == null) return 2;
+      if (narrowed.isEmpty) return 0;
+      scopeFiles = narrowed;
     }
 
     // The scope manifest owns the default: with neither the flag nor the
@@ -453,6 +464,13 @@ final class GateCommand {
         scope,
         scopeFiles,
       );
+    }
+
+    // The sweep needs a manifest on disk, and an auto scope only exists in
+    // memory: write it under the out directory before anything reads the
+    // config path. A report-only run reads no manifest, so it writes none.
+    if (autoScope && options.option('report') == null) {
+      configPath = _materializeAutoScope(options.option('out')!, autoManifest!);
     }
 
     final measure = options.option('measure-weights');
@@ -555,38 +573,4 @@ final class GateCommand {
   /// and the empty-report failure is decided before this is ever consulted.
   static int killRate(int total, int notKilled) =>
       total <= 0 ? 100 : ((total - notKilled) * 100) ~/ total;
-
-  /// [scope] with the workspace routing table discovered from the tree.
-  ///
-  /// Explicit `<package>` blocks win per root: a manifest that pins a package's
-  /// command is a decision, and discovery only fills the roots it did not.
-  MutationScope _withWorkspace(MutationScope scope, bool discover) {
-    if (!discover) {
-      return scope;
-    }
-    final discovered = Workspace.discover().packages;
-    return scope.withPackages(<WorkspacePackage>[
-      ...scope.packages,
-      for (final package in discovered)
-        if (!scope.packages.any(
-          (WorkspacePackage declared) => declared.root == package.root,
-        ))
-          package,
-    ]);
-  }
-
-  /// Every Dart source under `lib/`, normalized — the candidate set the
-  /// manifest narrows down. A repo that scopes other trees can override this
-  /// by passing an explicit `<file>` list that names them.
-  List<String> _candidateFiles() {
-    final root = Directory('lib');
-    if (!root.existsSync()) {
-      return const <String>[];
-    }
-    return <String>[
-      for (final entity in root.listSync(recursive: true))
-        if (entity is File && entity.path.endsWith('.dart'))
-          MutationScope.normalizePath(entity.path),
-    ];
-  }
 }

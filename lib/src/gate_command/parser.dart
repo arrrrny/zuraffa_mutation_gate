@@ -108,6 +108,22 @@ ArgParser _buildParser() => ArgParser()
         'command. Explicit `<package>` blocks in the scope manifest win per '
         'root.',
   )
+  ..addFlag(
+    'auto-scope',
+    negatable: false,
+    help:
+        'Discover the scope from the tree instead of a manifest: every '
+        'hand-written Dart source under lib/ (or each package\'s lib/ with '
+        '--auto-workspace), excluding generated files and export-only '
+        'barrels.',
+  )
+  ..addFlag(
+    'changed-only',
+    negatable: false,
+    help:
+        'Narrow the resolved scope to the files the --base/--head diff '
+        'touches. A diff that touches none skips the gate (exit 0).',
+  )
   ..addOption(
     'min-kill-rate',
     defaultsTo: '100',
@@ -259,6 +275,50 @@ ArgParser _buildParser() => ArgParser()
         'dry-run',
         negatable: false,
         help: 'Print the batch and change nothing.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
+  ..addCommand(
+    'init',
+    ArgParser()
+      ..addFlag(
+        'workspace',
+        negatable: false,
+        help: 'Discover the federated packages under packages/ too.',
+      )
+      ..addFlag(
+        'weights',
+        negatable: false,
+        help:
+            'Census the new scope and write mutation-weights.txt beside the '
+            'manifest.',
+      )
+      ..addFlag(
+        'workflow',
+        defaultsTo: true,
+        help:
+            'Write the .github/workflows/mutation.yml caller (--no-workflow '
+            'skips it).',
+      )
+      ..addFlag(
+        'force',
+        negatable: false,
+        help: 'Overwrite files that already exist.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
+  ..addCommand(
+    'sync',
+    ArgParser()
+      ..addFlag(
+        'workspace',
+        negatable: false,
+        help: 'Discover the federated packages under packages/ too.',
+      )
+      ..addFlag(
+        'dry-run',
+        negatable: false,
+        help: 'Print the entries that would change and write nothing.',
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
