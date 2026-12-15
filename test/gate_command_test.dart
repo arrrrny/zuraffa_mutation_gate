@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -2031,6 +2032,13 @@ Mutation: if (a || b) return 1;
         '`mutation-run.head` per subdirectory',
         'Read with --aggregate-shards:',
         'HEAD. Read with --aggregate-shards.',
+        'Sweep only the scoped files the --base/--head diff touches.',
+        'A PR gate then costs the diff, not the scope',
+        'master and nightly keep the full sweep by omitting it.',
+        'Stop at the first failing package of a federated sweep.',
+        'Without it every package still runs and the whole report is printed.',
+        'List the <exclude><regex> proofs that no longer match any scoped',
+        'With --strict, exit 1 when any proof is inert.',
       ]) {
         expect(usage, contains(fragment), reason: fragment);
       }
@@ -2299,6 +2307,29 @@ Mutation: if (a || b) return 1;
       expect(code, 1);
       expect(err, contains('no mutation report at'));
     });
+
+    test(
+      'the command-timeout manifest is never graded as the report',
+      () async {
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(
+            log: (_) {},
+            sweepRunner: (String config, String out, String package) async => 3,
+          ),
+          <String>[
+            '--run',
+            'mutation-scope.xml',
+            '--out',
+            'timeout-out',
+            '--command-timeout',
+            '60',
+          ],
+        );
+
+        expect(code, 2);
+        expect(err, contains('wrote no xunit report'));
+      },
+    );
 
     test(
       '--require-report names the flag when no report was supplied',
@@ -3974,5 +4005,812 @@ Future<void> main() async {
       expect(err, contains('mutation_gate:'));
       expect(err, isNot(contains('Unhandled exception')));
     });
+  });
+
+  group('--changed-only', () {
+    void initGit() {
+      wsGit(<String>['init', '-q']);
+      wsCommit('one');
+    }
+
+    test('needs --base', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--changed-only'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('--changed-only needs --base'));
+    });
+
+    test('sweeps only the scoped files the diff touches', () async {
+      initGit();
+      wsWrite('lib/a.dart', '// changed\n');
+      wsCommit('two');
+      final written = <String>[];
+      Future<int> runner(String config, String out, String package) async {
+        written.add(File(config).readAsStringSync());
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+        <String>[
+          '--changed-only',
+          '--base',
+          'HEAD~1',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'changed-out',
+        ],
+      );
+
+      expect(code, 0);
+      expect(written, hasLength(1));
+      expect(written.single, contains('<file>lib/a.dart</file>'));
+      expect(
+        written.single,
+        isNot(contains('lib/src/b.dart')),
+        reason: 'an untouched scoped file must not be swept',
+      );
+    });
+
+    test(
+      'a promotion is part of the slice even when no source changed',
+      () async {
+        File('${project.path}/mutation-scope.xml').writeAsStringSync(
+          '<mutations version="1.2"><files><file>lib/a.dart</file></files>'
+          '</mutations>',
+        );
+        initGit();
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+</mutations>
+''');
+        wsCommit('promote b');
+        var swept = false;
+        Future<int> runner(String config, String out, String package) async {
+          swept = true;
+          expect(File(config).readAsStringSync(), contains('lib/src/b.dart'));
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite>'
+            '<testcase classname="lib/src/b.dart:1" name="m"/>'
+            '</testsuite></testsuites>',
+          );
+          return 0;
+        }
+
+        final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+          <String>[
+            '--changed-only',
+            '--base',
+            'HEAD~1',
+            '--run',
+            'mutation-scope.xml',
+            '--out',
+            'promote-out',
+          ],
+        );
+
+        expect(code, 0);
+        expect(
+          swept,
+          isTrue,
+          reason:
+              'the plain diff gate would answer "nothing changed" for a '
+              'manifest-only promotion',
+        );
+      },
+    );
+
+    test('skips when the diff touches nothing scoped', () async {
+      initGit();
+      wsWrite('README.md', 'docs\n');
+      wsCommit('docs');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--changed-only', '--base', 'HEAD~1']);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('SKIPPED: diff touches no scoped'));
+    });
+
+    test('--json prints one skip document', () async {
+      initGit();
+      wsWrite('README.md', 'docs\n');
+      wsCommit('docs');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--changed-only', '--base', 'HEAD~1', '--json']);
+
+      expect(code, 0);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['skipped'], isTrue);
+      expect(document['reason'], contains('diff touches no scoped files'));
+    });
+
+    test('an unresolvable base is a configuration error', () async {
+      initGit();
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--changed-only', '--base', 'no-such-ref'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('so the slice is unknown'));
+    });
+
+    test('the slice manifest is never graded as the report', () async {
+      initGit();
+      wsWrite('lib/a.dart', '// changed\n');
+      wsCommit('two');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          // The gate itself writes changed-scope.xml into the out dir; the
+          // sweep writes nothing, so the manifest is the only XML there.
+          sweepRunner: (String config, String out, String package) async => 7,
+        ),
+        <String>[
+          '--changed-only',
+          '--base',
+          'HEAD~1',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'no-report-out',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('wrote no xunit report'));
+    });
+
+    test('--json keeps one document on a non-empty slice', () async {
+      initGit();
+      wsWrite('lib/a.dart', '// changed\n');
+      wsCommit('two');
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--changed-only',
+          '--base',
+          'HEAD~1',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'json-slice-out',
+          '--json',
+        ],
+      );
+
+      expect(code, 0);
+      expect(jsonDecode(lines.join('\n')), isA<Map<String, Object?>>());
+    });
+
+    test('--require-report is not bypassed by an empty slice', () async {
+      initGit();
+      wsWrite('README.md', 'docs\n');
+      wsCommit('docs');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--changed-only', '--base', 'HEAD~1', '--require-report'],
+      );
+
+      expect(code, 1);
+      expect(
+        err,
+        contains('no mutation report was supplied (--require-report)'),
+      );
+    });
+  });
+
+  group('--fail-fast', () {
+    setUp(() {
+      File('${project.path}/packages/foo/lib/a.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// foo\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>packages/foo/lib/a.dart</file></files>
+  <commands><command group="test">dart test</command></commands>
+  <package root="." test-command="dart test"/>
+  <package root="packages/foo" test-command="dart test"/>
+</mutations>
+''');
+    });
+
+    test('the default runs every package and reports all failures', () async {
+      final ran = <String>[];
+      Future<int> runner(String config, String out, String package) async {
+        ran.add(package);
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(sweepRunner: runner, log: (_) {}),
+        <String>['--run', 'mutation-scope.xml', '--out', 'full-out'],
+      );
+
+      expect(code, 2);
+      expect(ran, <String>['.', 'packages/foo']);
+      expect(err, contains('sweep exited 1 and wrote no xunit report'));
+    });
+
+    test('--fail-fast stops at the first failed package', () async {
+      final ran = <String>[];
+      Future<int> runner(String config, String out, String package) async {
+        ran.add(package);
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final (code, _) = await _runCapturingStderr(
+        GateCommand(sweepRunner: runner, log: (_) {}),
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'fast-out',
+          '--fail-fast',
+        ],
+      );
+
+      expect(code, 2);
+      expect(ran, <String>['.']);
+    });
+
+    test('--fail-fast stops on a malformed report too', () async {
+      final ran = <String>[];
+      Future<int> runner(String config, String out, String package) async {
+        ran.add(package);
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          package == '.' ? '<x>' : '<testsuites><testsuite/></testsuites>',
+        );
+        return 0;
+      }
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(sweepRunner: runner, log: (_) {}),
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'malformed-out',
+          '--fail-fast',
+        ],
+      );
+
+      expect(code, 2);
+      expect(ran, <String>['.']);
+      expect(err, contains('is not a mutation_test report'));
+    });
+
+    test('an empty report fails the run but not the next package', () async {
+      final ran = <String>[];
+      Future<int> runner(String config, String out, String package) async {
+        ran.add(package);
+        Directory(out).createSync(recursive: true);
+        final rows = package == '.'
+            ? ''
+            : '<testcase classname="lib/a.dart:1" name="m"/>';
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>$rows</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(sweepRunner: runner, log: (_) {}),
+        <String>['--run', 'mutation-scope.xml', '--out', 'empty-out'],
+      );
+
+      expect(code, 1);
+      expect(ran, <String>['.', 'packages/foo']);
+      expect(err, contains('recorded 0 mutants'));
+    });
+
+    test('a configuration failure outranks a package failure', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml')
+            .writeAsStringSync('<testsuites><testsuite/></testsuites>');
+        return 0;
+      }
+
+      final (code, _) = await _runCapturingStderr(
+        GateCommand(sweepRunner: runner, log: (_) {}),
+        <String>['--run', 'mutation-scope.xml', '--out', 'worst-out'],
+      );
+
+      expect(code, 2);
+    });
+
+    test('--json --fail-fast emits the document it stops on', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'fast-json-out',
+          '--fail-fast',
+          '--json',
+        ],
+      );
+
+      expect(code, 2);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['passed'], isFalse);
+      final failures = (document['failures'] as List)
+          .cast<Map<String, Object?>>();
+      expect(failures.single['package'], '.');
+      expect(failures.single['reason'], contains('no xunit report'));
+    });
+
+    test('a failed package is named in the federated document', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        if (package == '.') return 1;
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'full-json-out',
+          '--json',
+        ],
+      );
+
+      expect(code, 2);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['passed'], isFalse);
+      final failures = (document['failures'] as List)
+          .cast<Map<String, Object?>>();
+      expect(failures.single['package'], '.');
+      final packages = (document['packages'] as List)
+          .cast<Map<String, Object?>>();
+      expect(packages.single['package'], 'packages/foo');
+    });
+  });
+
+  group('--json is one document everywhere', () {
+    Map<String, Object?> onlyDocument(List<String> lines) =>
+        jsonDecode(lines.join('\n')) as Map<String, Object?>;
+
+    test('--list-scope prints one document', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--list-scope', '--json']);
+
+      expect(code, 0);
+      expect(onlyDocument(lines)['files'], <String>[
+        'lib/a.dart',
+        'lib/src/b.dart',
+      ]);
+    });
+
+    test('--emit-shard-plan prints one document', () async {
+      File('${project.path}/weights.txt')
+          .writeAsStringSync('lib/a.dart 3\nlib/src/b.dart 1\n');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--weights',
+        'weights.txt',
+        '--emit-shard-plan',
+        '0/1',
+        '--json',
+      ]);
+
+      expect(code, 0);
+      expect(onlyDocument(lines), <String, Object?>{
+        'shard': '0/1',
+        'mass': 4,
+        'files': <Map<String, Object?>>[
+          <String, Object?>{'file': 'lib/a.dart', 'weight': 3},
+          <String, Object?>{'file': 'lib/src/b.dart', 'weight': 1},
+        ],
+      });
+    });
+
+    test('--survey prints one document', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m1"><failure/></testcase>'
+          '<testcase classname="lib/a.dart:2" name="m2"/>'
+          '</testsuite></testsuites>',
+        );
+        return 1;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: lines.add,
+      ).run(<String>['--survey', '--command', 'dart test', '--json']);
+
+      expect(code, 1);
+      expect(onlyDocument(lines), <String, Object?>{
+        'surveyed': <String>['lib/a.dart', 'lib/src/b.dart'],
+        'mutants': 2,
+        'survivors': <Map<String, Object?>>[
+          <String, Object?>{
+            'file': 'lib/a.dart',
+            'line': 1,
+            'mutator': 'm1',
+            'detail': '',
+          },
+        ],
+        'unmuted': <String>['lib/src/b.dart'],
+        'passed': false,
+      });
+    });
+
+    test('--aggregate-shards prints one passing document', () async {
+      final shard = Directory('${project.path}/shards/mutation-shard-0')
+        ..createSync(recursive: true);
+      File('${shard.path}/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="2" failures="0" errors="0"/>'
+        '</testsuites>',
+      );
+      File('${shard.path}/mutation-run.head').writeAsStringSync('abc123\n');
+      File('${shard.path}/mutation-shard-files')
+          .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--aggregate-shards',
+        '${project.path}/shards',
+        '--shards',
+        '1',
+        '--expect-head',
+        'abc123',
+        '--json',
+      ]);
+
+      expect(code, 0);
+      expect(onlyDocument(lines), <String, Object?>{
+        'shards': <Map<String, Object?>>[
+          <String, Object?>{
+            'shard': 'mutation-shard-0',
+            'mutants': 2,
+            'undetected': 0,
+            'blocked': 0,
+            'head': 'abc123',
+            'files': 2,
+          },
+        ],
+        'mutants': 2,
+        'undetected': 0,
+        'blocked': 0,
+        'problems': <String>[],
+        'passed': true,
+      });
+    });
+
+    test('--aggregate-shards prints one failing document', () async {
+      final shard = Directory('${project.path}/shards/mutation-shard-0')
+        ..createSync(recursive: true);
+      File('${shard.path}/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="1" failures="1" errors="0"/>'
+        '</testsuites>',
+      );
+      File('${shard.path}/mutation-run.head').writeAsStringSync('abc123\n');
+      File('${shard.path}/mutation-shard-files')
+          .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--aggregate-shards',
+        '${project.path}/shards',
+        '--shards',
+        '1',
+        '--expect-head',
+        'abc123',
+        '--json',
+      ]);
+
+      expect(code, 1);
+      expect(onlyDocument(lines), <String, Object?>{
+        'shards': <Map<String, Object?>>[
+          <String, Object?>{
+            'shard': 'mutation-shard-0',
+            'mutants': 1,
+            'undetected': 1,
+            'blocked': 0,
+            'head': 'abc123',
+            'files': 2,
+          },
+        ],
+        'mutants': 1,
+        'undetected': 1,
+        'blocked': 0,
+        'problems': <String>[],
+        'passed': false,
+      });
+    });
+
+    test('--aggregate-shards names an empty shard unless overridden', () async {
+      final shard = Directory('${project.path}/shards/mutation-shard-0')
+        ..createSync(recursive: true);
+      File('${shard.path}/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="0" failures="0" errors="0"/>'
+        '</testsuites>',
+      );
+      File('${shard.path}/mutation-run.head').writeAsStringSync('abc123\n');
+      File('${shard.path}/mutation-shard-files')
+          .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+
+      Future<Map<String, Object?>> aggregate(List<String> extra) async {
+        final lines = <String>[];
+        await GateCommand(log: lines.add).run(<String>[
+          '--aggregate-shards',
+          '${project.path}/shards',
+          '--shards',
+          '1',
+          '--expect-head',
+          'abc123',
+          '--json',
+          ...extra,
+        ]);
+        return onlyDocument(lines);
+      }
+
+      final refused = await aggregate(<String>[]);
+      expect(refused['passed'], isFalse);
+      expect(refused['problems'], <String>['mutation-shard-0']);
+      final overridden = await aggregate(<String>['--allow-zero-mutants']);
+      expect(overridden['passed'], isTrue);
+      expect(overridden['problems'], <String>[]);
+    });
+
+    test('a federated sweep prints one document', () async {
+      File('${project.path}/packages/foo/lib/a.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// foo\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>packages/foo/lib/a.dart</file></files>
+  <commands><command group="test">dart test</command></commands>
+  <package root="." test-command="dart test"/>
+  <package root="packages/foo" test-command="dart test"/>
+</mutations>
+''');
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'routed-json',
+          '--json',
+        ],
+      );
+
+      expect(code, 0);
+      const verdict = <String, Object?>{
+        'passed': true,
+        'total': 1,
+        'killed': 1,
+        'excluded': 0,
+        'survived': 0,
+        'zeroMutantFiles': <String>[],
+        'survivors': <Object?>[],
+      };
+      expect(onlyDocument(lines), <String, Object?>{
+        'packages': <Map<String, Object?>>[
+          <String, Object?>{'package': '.', ...verdict},
+          <String, Object?>{'package': 'packages/foo', ...verdict},
+        ],
+        'failures': <Object?>[],
+        'killRate': 100,
+        'minKillRate': 100,
+        'passed': true,
+      });
+    });
+
+    test(
+      '--json keeps one document when a command timeout is applied',
+      () async {
+        final lines = <String>[];
+        final code =
+            await GateCommand(
+              log: lines.add,
+              sweepRunner: (String config, String out, String package) async {
+                Directory(out).createSync(recursive: true);
+                File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                  '<testsuites><testsuite>'
+                  '<testcase classname="lib/a.dart:1" name="m"/>'
+                  '</testsuite></testsuites>',
+                );
+                return 0;
+              },
+            ).run(<String>[
+              '--run',
+              'mutation-scope.xml',
+              '--command-timeout',
+              '60',
+              '--json',
+            ]);
+
+        expect(code, 0);
+        expect(onlyDocument(lines), isA<Map<String, Object?>>());
+      },
+    );
+
+    test('a survivor report writes the full survivor artifact', () async {
+      final cases = <String>[
+        for (var i = 0; i < 25; i++)
+          '<testcase classname="lib/a.dart:${i + 1}" name="m$i"><failure/>'
+              '</testcase>',
+      ].join();
+      final report = File('${project.path}/many.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="25" failures="25" errors="0">'
+          '$cases</testsuite></testsuites>',
+        );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--report', report.path, '--out', 'survivor-out']);
+
+      expect(code, 1);
+      expect(
+        lines.where((String line) => line.startsWith('survived')).length,
+        20,
+        reason: 'stdout stays a readable excerpt',
+      );
+      final artifact = jsonDecode(
+        File('${project.path}/survivor-out/mutation-survivors.json')
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect((artifact['survivors'] as List), hasLength(25));
+    });
+  });
+
+  group('--inert-exclusions', () {
+    setUp(() {
+      File('${project.path}/lib/a.dart').writeAsStringSync('// live proof\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+  <exclude>
+    <regex pattern="live proof" reason="equivalent" owner="team-a"/>
+    <regex pattern="gone\\.dart" reason="stale" owner="team-b"/>
+  </exclude>
+</mutations>
+''');
+    });
+
+    test('lists the proof no source matches, and only that one', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--inert-exclusions']);
+
+      expect(code, 0);
+      final joined = lines.join('\n');
+      expect(joined, contains('gone\\.dart'));
+      expect(joined, contains('reason: stale'));
+      expect(joined, contains('owner: team-b'));
+      expect(joined, isNot(contains('live proof')));
+      expect(joined, contains('1 inert of 2 exclusion proof(s)'));
+    });
+
+    test('--strict fails when a proof is inert', () async {
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--inert-exclusions', '--strict']);
+
+      expect(code, 1);
+    });
+
+    test('--json carries the proof metadata', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--inert-exclusions', '--json']);
+
+      expect(code, 0);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['proofs'], 2);
+      final inert = (document['inert'] as List).cast<Map<String, Object?>>();
+      expect(inert, hasLength(1));
+      expect(inert.single['reason'], 'stale');
+      expect(inert.single['owner'], 'team-b');
+      expect(inert.single['pattern'], 'gone\\.dart');
+    });
+
+    test(
+      'a whole-file exclusion stays live while it excludes a file',
+      () async {
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+  <exclude>
+    <regex pattern="^lib/src/b\\.dart\$" reason="generated" owner="team-a"/>
+  </exclude>
+</mutations>
+''');
+        final lines = <String>[];
+
+        final code = await GateCommand(log: lines.add)
+            .run(<String>['--inert-exclusions']);
+
+        expect(code, 0);
+        expect(lines.join('\n'), contains('0 inert of 1 exclusion proof(s)'));
+      },
+    );
   });
 }

@@ -47,6 +47,27 @@ diff touches, commands and exclusions carried through. A post-merge sweep costs
 the diff then, not the scope — which is the difference between minutes and
 running into GitHub's six-hour per-job cap on a wide scope.
 
+`--changed-only --base <ref>` does that slicing inline: the sweep runs against
+the diff's subset (manifest promotions included), so a PR job costs the diff
+while a master/nightly sweep keeps the full scope by omitting the flag.
+`--require-report` still wins over the empty-slice skip: when the diff touches
+nothing scoped, the run keeps the full scope and demands the evidence, exactly
+as the plain `--base` path does.
+
+`--fail-fast` stops a federated `--run` at the first failing package. Without
+it every package still runs and the whole report is printed, and the worst
+package exit code wins (`2` over `1`).
+
+`--json` prints ONE machine document for every subcommand that answers on
+stdout: `--list-scope`, `--emit-shard-plan`, `--survey`, `--aggregate-shards`,
+a routed sweep, a graded report and the diff skip. A failed evidence grade also
+writes the full survivor list to `<out>/mutation-survivors.json`, while stdout
+stays a readable excerpt.
+
+`--inert-exclusions` lists the `<exclude><regex>` proofs that no longer match
+any scoped source; each proof may carry `reason=` and `owner=` attributes, and
+`--strict` makes an inert proof a failure.
+
 ## Federated workspaces
 
 A monorepo roots each package at its own `pubspec.yaml`. Declare the routing in

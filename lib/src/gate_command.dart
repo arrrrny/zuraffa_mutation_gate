@@ -399,7 +399,7 @@ final class GateCommand {
     // `--lib-path`/`--exclude` — the diff side — and keeps the manifest in its
     // package's own spelling. Prefixing the manifest would break the
     // completeness pass against a report that never used the prefix.
-    final scopeFiles = scope.explicitFiles.isNotEmpty
+    var scopeFiles = scope.explicitFiles.isNotEmpty
         ? (<String>[
             for (final file in scope.explicitFiles)
               if (scope.admits(file)) MutationScope.normalizePath(file),
@@ -433,10 +433,36 @@ final class GateCommand {
     }
 
     if (options.flag('list-scope')) {
-      for (final file in scopeFiles) {
-        log(file);
+      if (options.flag('json')) {
+        _logJson(<String, Object?>{'files': scopeFiles});
+      } else {
+        for (final file in scopeFiles) {
+          log(file);
+        }
       }
       return 0;
+    }
+
+    if (options.flag('inert-exclusions')) {
+      return _inertExclusions(options, scope, scopeFiles);
+    }
+    if (options.flag('changed-only')) {
+      if (options.option('base') == null) {
+        return _usage('--changed-only needs --base (and --head)');
+      }
+      final slice = await _diffSlice(options, configPath, scopeFiles);
+      if (slice == null) return 2;
+      // `--require-report` is the caller forcing verification: an empty slice
+      // must not short-circuit it, exactly as the plain `--base` path keeps
+      // going (and then demands the report) when the diff touches nothing.
+      // With nothing to slice the whole scope stays in charge of the check.
+      if (slice.isEmpty && !options.flag('require-report')) {
+        _logSkip(options, 'diff touches no scoped files');
+        return 0;
+      }
+      if (slice.isNotEmpty) {
+        scopeFiles = slice;
+      }
     }
 
     final aggregateDir = options.option('aggregate-shards');
@@ -466,6 +492,7 @@ final class GateCommand {
         options.option('out')!,
         configPath,
         scopeFiles,
+        json: options.flag('json'),
       );
     }
 
@@ -508,7 +535,12 @@ final class GateCommand {
 
     final planSpec = options.option('emit-shard-plan');
     if (planSpec != null) {
-      return _emitShardPlan(planSpec, scopeFiles, weights);
+      return _emitShardPlan(
+        planSpec,
+        scopeFiles,
+        weights,
+        json: options.flag('json'),
+      );
     }
 
     final emitSpec = options.option('emit-shard-config');
@@ -555,38 +587,4 @@ final class GateCommand {
   /// and the empty-report failure is decided before this is ever consulted.
   static int killRate(int total, int notKilled) =>
       total <= 0 ? 100 : ((total - notKilled) * 100) ~/ total;
-
-  /// [scope] with the workspace routing table discovered from the tree.
-  ///
-  /// Explicit `<package>` blocks win per root: a manifest that pins a package's
-  /// command is a decision, and discovery only fills the roots it did not.
-  MutationScope _withWorkspace(MutationScope scope, bool discover) {
-    if (!discover) {
-      return scope;
-    }
-    final discovered = Workspace.discover().packages;
-    return scope.withPackages(<WorkspacePackage>[
-      ...scope.packages,
-      for (final package in discovered)
-        if (!scope.packages.any(
-          (WorkspacePackage declared) => declared.root == package.root,
-        ))
-          package,
-    ]);
-  }
-
-  /// Every Dart source under `lib/`, normalized — the candidate set the
-  /// manifest narrows down. A repo that scopes other trees can override this
-  /// by passing an explicit `<file>` list that names them.
-  List<String> _candidateFiles() {
-    final root = Directory('lib');
-    if (!root.existsSync()) {
-      return const <String>[];
-    }
-    return <String>[
-      for (final entity in root.listSync(recursive: true))
-        if (entity is File && entity.path.endsWith('.dart'))
-          MutationScope.normalizePath(entity.path),
-    ];
-  }
 }

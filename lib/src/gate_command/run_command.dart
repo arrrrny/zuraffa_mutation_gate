@@ -127,7 +127,10 @@ extension _GateCommandRun4 on GateCommand {
     ];
     final requireReport = options.flag('require-report');
     final base = options.option('base');
-    if (base != null) {
+    // With --changed-only the slice already made this decision (and it can be
+    // a promotion, which touches no source at all): the plain diff gate would
+    // answer "nothing changed" for a manifest edit. Skip it there.
+    if (base != null && !options.flag('changed-only')) {
       final head = options.option('head')!;
       final changed = await _changedFiles(base, head);
       if (changed == null) {
@@ -149,8 +152,9 @@ extension _GateCommandRun4 on GateCommand {
       // `--require-report` is the caller forcing verification: a diff that
       // reaches nothing gated still has to produce the evidence it committed.
       if (touched.isEmpty && !requireReport) {
-        log(
-          'mutation_gate: SKIPPED: diff touches no scoped files '
+        _logSkip(
+          options,
+          'diff touches no scoped files '
           '($base..$head outside ${gatedPaths.join(', ')})',
         );
         return 0;
@@ -160,26 +164,46 @@ extension _GateCommandRun4 on GateCommand {
     var shardFiles = scopeFiles;
     var effectiveConfig = configPath;
     final runConfig = options.option('run');
+    final reportPath = options.option('report');
     if (runConfig != null) {
-      if (options.option('report') != null) {
+      if (reportPath != null) {
         return _usage(
           '--run sweeps; --report grades an existing sweep — pass one',
         );
       }
       effectiveConfig = runConfig;
-      if (commandTimeout != null) {
-        // The caller supplied a manifest; honour the bound on a copy rather
-        // than editing a file this run does not own.
-        final outDir = options.option('out') ?? 'mutation-out';
-        final patched = File('$outDir/command-timeout-scope.xml')
-          ..parent.createSync(recursive: true)
-          ..writeAsStringSync(
-            ShardPlan.withCommandTimeout(
-              File(runConfig).readAsStringSync(),
-              commandTimeout,
-            ),
-          );
-        effectiveConfig = patched.path;
+    }
+    if (options.flag('changed-only') &&
+        reportPath == null &&
+        shardSpec == null) {
+      // The sweep mutates the manifest it is handed, so the slice has to BE
+      // the manifest: sweeping the full scope and grading a slice would pay
+      // the scope's wall time for the diff's answer.
+      final subset = File('${options.option('out')!}/changed-scope.xml')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(scope.emitSubset(scopeFiles));
+      effectiveConfig = subset.path;
+      if (!options.flag('json')) {
+        log(
+          'mutation_gate: changed-only slice: ${scopeFiles.length} file(s) -> '
+          '${subset.path}',
+        );
+      }
+    }
+    if (runConfig != null && commandTimeout != null) {
+      // The caller supplied a manifest; honour the bound on a copy rather
+      // than editing a file this run does not own.
+      final outDir = options.option('out') ?? 'mutation-out';
+      final patched = File('$outDir/command-timeout-scope.xml')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          ShardPlan.withCommandTimeout(
+            File(effectiveConfig).readAsStringSync(),
+            commandTimeout,
+          ),
+        );
+      effectiveConfig = patched.path;
+      if (!options.flag('json')) {
         log(
           'mutation_gate: command timeout ${commandTimeout}s applied to '
           '${patched.path}',
@@ -208,7 +232,6 @@ extension _GateCommandRun4 on GateCommand {
       effectiveConfig = shardConfig.path;
     }
 
-    final reportPath = options.option('report');
     // Federated routing: every mutant runs its OWN package's test command in
     // that package's directory. Grading the root suite for a sub-package mutant
     // reports a survivor that is only an import the root suite never had.
@@ -224,6 +247,7 @@ extension _GateCommandRun4 on GateCommand {
               outDir: options.option('out')!,
               minKillRate: minKillRate,
               json: options.flag('json'),
+              failFast: options.flag('fail-fast'),
             ),
           ) ??
           2;
@@ -340,11 +364,35 @@ extension _GateCommandRun4 on GateCommand {
         for (final line in evidence.describe()) {
           log(line);
         }
-        if (!evidence.passed) {
-          final rows = _tryRows(source);
-          for (final survivor
-              in rows?.survivors.take(20) ?? const <MutantResult>[]) {
-            log('survived  $survivor');
+      }
+      if (!evidence.passed) {
+        final rows = _tryRows(source);
+        if (rows != null) {
+          // The whole list, not the stdout excerpt: a survivor that scrolls
+          // off the terminal is still one a fixes round must see.
+          final artifact =
+              File('${options.option('out')!}/mutation-survivors.json')
+                ..parent.createSync(recursive: true)
+                ..writeAsStringSync(
+                  const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+                    'total': evidence.tests,
+                    'notKilled': evidence.notKilled,
+                    'survivors': <Map<String, Object?>>[
+                      for (final survivor in rows.survivors)
+                        _mutantJson(survivor),
+                    ],
+                  }),
+                );
+          if (!options.flag('json')) {
+            for (final survivor in rows.survivors.take(20)) {
+              log('survived  $survivor');
+            }
+            if (rows.survivors.length > 20) {
+              log(
+                '... ${rows.survivors.length - 20} more survivor(s) in '
+                '${artifact.path}',
+              );
+            }
           }
         }
       }
@@ -383,5 +431,78 @@ extension _GateCommandRun4 on GateCommand {
       strict: options.flag('strict'),
       minKillRate: minKillRate,
     );
+  }
+}
+
+/// One mutant as the JSON documents spell it.
+Map<String, Object?> _mutantJson(MutantResult mutant) => <String, Object?>{
+  'file': mutant.file,
+  'line': mutant.line,
+  'mutator': mutant.mutator,
+  'detail': mutant.detail,
+};
+
+extension _GateCommandRun5 on GateCommand {
+  /// One JSON document on the log stream.
+  ///
+  /// Every `--json` path funnels through here: a machine consumer parses the
+  /// output once, so several concatenated objects (one per package, say) are
+  /// not a document at all.
+  void _logJson(Map<String, Object?> document) =>
+      log(const JsonEncoder.withIndent('  ').convert(document));
+
+  /// The skip verdict, as JSON when the caller asked for a machine document
+  /// and as prose otherwise.
+  void _logSkip(ArgResults options, String reason) {
+    if (options.flag('json')) {
+      _logJson(<String, Object?>{'skipped': true, 'reason': reason});
+    } else {
+      log('mutation_gate: SKIPPED: $reason');
+    }
+  }
+
+  /// Lists the exclusion proofs no scoped source matches any more.
+  ///
+  /// An exclusion is a proof of equivalence, so one that masks nothing is
+  /// stale: the mutant it was proved against is no longer excluded, or the
+  /// source moved and the proof needs re-deriving. `--strict` turns that into
+  /// a failure, the shape `--survey` already uses.
+  int _inertExclusions(
+    ArgResults options,
+    MutationScope scope,
+    List<String> scopeFiles,
+  ) {
+    final sources = <String, String>{
+      for (final path in scopeFiles)
+        if (File(path).existsSync()) path: File(path).readAsStringSync(),
+    };
+    final inert = scope.inertExclusions(
+      sources,
+      candidateFiles: _candidateFiles(),
+    );
+    if (options.flag('json')) {
+      _logJson(<String, Object?>{
+        'checked': sources.length,
+        'proofs': scope.exclusions.length,
+        'inert': <Map<String, Object?>>[
+          for (final exclusion in inert)
+            <String, Object?>{
+              'pattern': exclusion.pattern,
+              'dotAll': exclusion.dotAll,
+              'reason': exclusion.reason,
+              'owner': exclusion.owner,
+            },
+        ],
+      });
+    } else {
+      for (final exclusion in inert) {
+        log('inert  $exclusion');
+      }
+      log(
+        'mutation_gate: ${inert.length} inert of ${scope.exclusions.length} '
+        'exclusion proof(s), ${sources.length} source(s) checked',
+      );
+    }
+    return options.flag('strict') && inert.isNotEmpty ? 1 : 0;
   }
 }

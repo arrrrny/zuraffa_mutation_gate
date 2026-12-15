@@ -103,12 +103,15 @@ extension _GateCommandAggregate1 on GateCommand {
       );
     }
 
+    final json = options.flag('json');
     final aggregate = ShardAggregate(shards);
-    for (final shard in aggregate.shards) {
-      log(
-        'mutation_gate: ${shard.shard} — ${shard.mutants} mutants, '
-        '${shard.undetected} undetected, ${shard.blocked} blocked',
-      );
+    if (!json) {
+      for (final shard in aggregate.shards) {
+        log(
+          'mutation_gate: ${shard.shard} — ${shard.mutants} mutants, '
+          '${shard.undetected} undetected, ${shard.blocked} blocked',
+        );
+      }
     }
     final totals =
         '${aggregate.mutants} mutants, ${aggregate.undetected} undetected, '
@@ -118,6 +121,46 @@ extension _GateCommandAggregate1 on GateCommand {
       expectedHead: expectedHead,
       scopeFiles: scopeFiles,
     );
+    final empty = <String>[
+      for (final shard in aggregate.shards)
+        if (shard.mutants == 0) shard.shard,
+    ];
+    // A sweep of empty reports is not a green sweep: an empty report is how a
+    // shard that swept nothing reads as clean, and only a human override with
+    // evidence may pass it.
+    final zeroFailure =
+        !options.flag('allow-zero-mutants') &&
+        (empty.isNotEmpty || aggregate.mutants == 0);
+    if (json) {
+      _logJson(<String, Object?>{
+        'shards': <Map<String, Object?>>[
+          for (final shard in aggregate.shards)
+            <String, Object?>{
+              'shard': shard.shard,
+              'mutants': shard.mutants,
+              'undetected': shard.undetected,
+              'blocked': shard.blocked,
+              'head': shard.head,
+              'files': shard.files.length,
+            },
+        ],
+        'mutants': aggregate.mutants,
+        'undetected': aggregate.undetected,
+        'blocked': aggregate.blocked,
+        'problems': <String>[
+          ...problems,
+          ...strictMissing,
+          if (zeroFailure && empty.isEmpty) 'no shard report produced a mutant',
+          if (zeroFailure) ...empty,
+        ],
+        'passed':
+            problems.isEmpty &&
+            strictMissing.isEmpty &&
+            !zeroFailure &&
+            aggregate.undetected == 0 &&
+            aggregate.blocked == 0,
+      });
+    }
     if (problems.isNotEmpty) {
       stderr.writeln('mutation_gate: FAIL — the shard evidence is incomplete:');
       for (final problem in problems) {
@@ -136,41 +179,36 @@ extension _GateCommandAggregate1 on GateCommand {
       }
       return 1;
     }
-    // Suite totals of zero are not a green sweep: an empty report is how a
-    // shard that swept nothing reads as clean. Judge every shard, not only the
-    // total: one empty shard among healthy ones would otherwise pass with its
-    // slice covered. The single-report path refuses it too, and only a human
-    // override with evidence may pass it.
-    if (!options.flag('allow-zero-mutants')) {
-      final empty = <String>[
-        for (final shard in aggregate.shards)
-          if (shard.mutants == 0) shard.shard,
-      ];
-      if (empty.isNotEmpty || aggregate.mutants == 0) {
-        final named = empty.isEmpty
-            ? 'no shard report produced a mutant'
-            : '${empty.join(', ')} swept no mutant';
-        stderr.writeln(
-          'mutation_gate: FAIL — $totals: $named; a sweep of empty reports is '
-          'not a pass; pass --allow-zero-mutants when the scope is all barrels',
-        );
-        return 1;
-      }
+    // Judge every shard, not only the total: one empty shard among healthy
+    // ones would otherwise pass with its slice covered. The single-report path
+    // refuses it too, and only a human override with evidence may pass it.
+    if (zeroFailure) {
+      final named = empty.isEmpty
+          ? 'no shard report produced a mutant'
+          : '${empty.join(', ')} swept no mutant';
+      stderr.writeln(
+        'mutation_gate: FAIL — $totals: $named; a sweep of empty reports is '
+        'not a pass; pass --allow-zero-mutants when the scope is all barrels',
+      );
+      return 1;
     }
     if (aggregate.undetected > 0 || aggregate.blocked > 0) {
       stderr.writeln('mutation_gate: FAIL — $totals');
       return 1;
     }
-    if (aggregate.mutants == 0) {
+    if (!json) {
+      if (aggregate.mutants == 0) {
+        log(
+          'mutation_gate: pass — ${aggregate.shards.length} shard reports, '
+          '$totals, with the shard file lists covering the scope',
+        );
+        return 0;
+      }
       log(
         'mutation_gate: pass — ${aggregate.shards.length} shard reports, '
-        '$totals, with the shard file lists covering the scope',
+        '$totals',
       );
-      return 0;
     }
-    log(
-      'mutation_gate: pass — ${aggregate.shards.length} shard reports, $totals',
-    );
     return 0;
   }
 

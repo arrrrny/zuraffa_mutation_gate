@@ -21,6 +21,14 @@ ArgParser _buildParser() => ArgParser()
     help: 'Diff base ref. Gates only when the diff touches the scope.',
   )
   ..addOption('head', defaultsTo: 'HEAD', help: 'Diff head ref.')
+  ..addFlag(
+    'changed-only',
+    negatable: false,
+    help:
+        'Sweep only the scoped files the --base/--head diff touches. A PR '
+        'gate then costs the diff, not the scope; master and nightly keep the '
+        'full sweep by omitting it.',
+  )
   ..addMultiOption(
     'lib-path',
     help:
@@ -108,6 +116,13 @@ ArgParser _buildParser() => ArgParser()
         'command. Explicit `<package>` blocks in the scope manifest win per '
         'root.',
   )
+  ..addFlag(
+    'fail-fast',
+    negatable: false,
+    help:
+        'Stop at the first failing package of a federated sweep. Without it '
+        'every package still runs and the whole report is printed.',
+  )
   ..addOption(
     'min-kill-rate',
     defaultsTo: '100',
@@ -152,6 +167,13 @@ ArgParser _buildParser() => ArgParser()
     'list-scope',
     negatable: false,
     help: 'Print the resolved scope files, one per line, and exit.',
+  )
+  ..addFlag(
+    'inert-exclusions',
+    negatable: false,
+    help:
+        'List the <exclude><regex> proofs that no longer match any scoped '
+        'source, and exit. With --strict, exit 1 when any proof is inert.',
   )
   ..addOption(
     'run',

@@ -209,36 +209,10 @@ extension _GateCommandShardPlan4 on GateCommand {
       return _usage('--emit-changed-config needs --base (and --head)');
     }
     final head = options.option('head')!;
-    final changed = await _changedFiles(base, head);
-    if (changed == null) {
-      stderr.writeln(
-        'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
-        'ref?), so the slice is unknown',
-      );
+    final touched = await _diffSlice(options, configPath, scopeFiles);
+    if (touched == null) {
       return 2;
     }
-    final changedSet = changed.map(MutationScope.normalizePath).toSet();
-    final libPaths = _normalizeLibPaths(options.multiOption('lib-path'));
-    final names = _diffNames(configPath, scopeFiles);
-    final touched = <String>{
-      // The declared trees bound BOTH sources of the slice. Filtering only
-      // the promotions left the invariant "slice ⊆ declared lib-paths"
-      // false whenever a sibling file outside them changed: the diff
-      // intersection kept it because the manifest names it.
-      for (final entry in names.entries)
-        if (changedSet.contains(entry.key) &&
-            _underLibPaths(entry.key, libPaths))
-          entry.value,
-      // A promotion edits the MANIFEST, never a source: #978 added
-      // `zorphy_migrator/lib/src/freezed_detector.dart` to the migrator
-      // scope, the diff touched no scoped path, and this command answered
-      // "touches no scoped file — nothing to sweep". The push twin then
-      // skipped, the PR's shards were never assigned a runner, and those 61
-      // mutants were graded by nobody (arrrrny/zorphy#981). A newly scoped
-      // file's FIRST sweep is the one that decides whether its assertions
-      // exist at all, so it is part of what this diff asks for.
-      ...await _addedEntries(base, configPath, scopeFiles, libPaths: libPaths),
-    }.toList()..sort();
     if (touched.isEmpty) {
       log(
         'mutation_gate: $base..$head touches no scoped file — nothing to '
@@ -258,8 +232,9 @@ extension _GateCommandShardPlan4 on GateCommand {
   int _emitShardPlan(
     String planSpec,
     List<String> scopeFiles,
-    MutationWeights weights,
-  ) {
+    MutationWeights weights, {
+    required bool json,
+  }) {
     final parsed = _tryShardSpec(planSpec);
     if (parsed == null) {
       return _usage('`$planSpec` is not a valid `<index>/<count>` shard spec');
@@ -274,15 +249,27 @@ extension _GateCommandShardPlan4 on GateCommand {
       return _usage('shard $planSpec owns no scope files');
     }
     var mass = 0;
+    final files = <Map<String, Object?>>[];
     for (final file in plan.shards[index]) {
       final weight = weights.byPath[file] ?? 0;
       mass += weight;
-      log('$weight\t$file');
+      files.add(<String, Object?>{'file': file, 'weight': weight});
+      if (!json) {
+        log('$weight\t$file');
+      }
     }
-    log(
-      'mutation_gate: shard $planSpec mass $mass across '
-      '${plan.shards[index].length} file(s)',
-    );
+    if (json) {
+      _logJson(<String, Object?>{
+        'shard': planSpec,
+        'mass': mass,
+        'files': files,
+      });
+    } else {
+      log(
+        'mutation_gate: shard $planSpec mass $mass across '
+        '${plan.shards[index].length} file(s)',
+      );
+    }
     return 0;
   }
 
@@ -329,6 +316,61 @@ extension _GateCommandShardPlan4 on GateCommand {
   }
 }
 
+extension _GateCommandShardPlan5 on GateCommand {
+  /// Every Dart source under `lib/`, normalized — the candidate set the
+  /// manifest narrows down. A repo that scopes other trees can override this
+  /// by passing an explicit `<file>` list that names them.
+  List<String> _candidateFiles() {
+    final root = Directory('lib');
+    if (!root.existsSync()) {
+      return const <String>[];
+    }
+    return <String>[
+      for (final entity in root.listSync(recursive: true))
+        if (entity is File && entity.path.endsWith('.dart'))
+          MutationScope.normalizePath(entity.path),
+    ];
+  }
+
+  /// The scoped entries the `--base`/`--head` diff touches, or null when git
+  /// cannot answer.
+  ///
+  /// This is the slice `--emit-changed-config` writes, computed inline for
+  /// `--changed-only`: a source the diff touched, bounded by the declared
+  /// lib-paths, plus every manifest promotion (a newly scoped file's first
+  /// sweep is the one that decides whether its assertions exist at all).
+  Future<List<String>?> _diffSlice(
+    ArgResults options,
+    String configPath,
+    List<String> scopeFiles,
+  ) async {
+    final base = options.option('base')!;
+    final head = options.option('head')!;
+    final changed = await _changedFiles(base, head);
+    if (changed == null) {
+      stderr.writeln(
+        'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
+        'ref?), so the slice is unknown',
+      );
+      return null;
+    }
+    final changedSet = changed.map(MutationScope.normalizePath).toSet();
+    final libPaths = _normalizeLibPaths(options.multiOption('lib-path'));
+    final names = _diffNames(configPath, scopeFiles);
+    return <String>{
+      // The declared trees bound BOTH sources of the slice. Filtering only
+      // the promotions left the invariant "slice ⊆ declared lib-paths"
+      // false whenever a sibling file outside them changed: the diff
+      // intersection kept it because the manifest names it.
+      for (final entry in names.entries)
+        if (changedSet.contains(entry.key) &&
+            _underLibPaths(entry.key, libPaths))
+          entry.value,
+      ...await _addedEntries(base, configPath, scopeFiles, libPaths: libPaths),
+    }.toList()..sort();
+  }
+}
+
 /// The xunit report a sweep left in [outDir], preferring a name that says so.
 ///
 /// `mutation_test` names its output after the requested format and the tool
@@ -341,7 +383,15 @@ extension _GateCommandShardPlan4 on GateCommand {
 File? _findReport(String outDir) {
   final dir = Directory(outDir);
   if (!dir.existsSync()) return null;
-  const manifests = <String>{'scope.xml', 'shard-scope.xml'};
+  // Every manifest the gate itself writes into a sweep directory: the scope
+  // it narrows, the shard slice, the changed-only slice and the
+  // command-timeout copy.
+  const manifests = <String>{
+    'scope.xml',
+    'shard-scope.xml',
+    'changed-scope.xml',
+    'command-timeout-scope.xml',
+  };
   final reports = <File>[
     for (final entity in dir.listSync())
       if (entity is File &&
