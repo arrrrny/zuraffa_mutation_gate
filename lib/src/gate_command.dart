@@ -432,7 +432,12 @@ final class GateCommand {
         // mutants were graded by nobody (arrrrny/zorphy#981). A newly scoped
         // file's FIRST sweep is the one that decides whether its assertions
         // exist at all, so it is part of what this diff asks for.
-        ...await _addedEntries(base, configPath, scopeFiles),
+        ...await _addedEntries(
+          base,
+          configPath,
+          scopeFiles,
+          libPaths: options.multiOption('lib-path'),
+        ),
       }.toList()..sort();
       if (touched.isEmpty) {
         log(
@@ -892,11 +897,19 @@ final class GateCommand {
   /// Entries are compared manifest-relative and normalized, which is the form
   /// both sides are in: the parsed base manifest and [scopeFiles] name the same
   /// document, so no repository-relative conversion is due here.
+  ///
+  /// [libPaths] is the caller's declaration of the trees its sweep owns. When
+  /// non-empty, a promoted entry is kept only if it resolves under one of
+  /// them: the manifest may name a sibling repository's tree, and widening the
+  /// slice with it hands the sweep a path outside its write namespace. The
+  /// entry is resolved the way the diff side resolves it ([_diffNames]), so
+  /// the filter compares repository-relative paths.
   Future<List<String>> _addedEntries(
     String ref,
     String manifestPath,
-    List<String> scopeFiles,
-  ) async {
+    List<String> scopeFiles, {
+    List<String> libPaths = const <String>[],
+  }) async {
     final String baseManifest;
     try {
       final result = await Process.run('git', <String>[
@@ -911,9 +924,16 @@ final class GateCommand {
     final before = MutationScope.parse(baseManifest).explicitFiles
         .map(MutationScope.normalizePath)
         .toSet();
+    final directory = _dirOf(MutationScope.normalizePath(manifestPath));
     return <String>[
       for (final entry in scopeFiles)
-        if (!before.contains(MutationScope.normalizePath(entry))) entry,
+        if (!before.contains(MutationScope.normalizePath(entry)) &&
+            (libPaths.isEmpty ||
+                libPaths.any(
+                  (String tree) =>
+                      _resolveUnder(directory, entry).startsWith(tree),
+                )))
+          entry,
     ];
   }
 

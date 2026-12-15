@@ -860,6 +860,54 @@ Mutation: if (a || b) return 1;
       );
     });
 
+    test('a promotion outside --lib-path stays out of the slice', () async {
+      // The caller declares the trees its sweep owns. A promotion that names
+      // another repository's tree must not widen the slice past that
+      // namespace: a sweep handed it would try to mutate a path outside its
+      // write scope (arrrrny/zorphy's tree guard only covers LIB_PATHS).
+      Directory('${project.path}/other/lib').createSync(recursive: true);
+      File('${project.path}/other/lib/x.dart')
+          .writeAsStringSync('// sibling\n');
+      File('${project.path}/lib/src/c.dart').writeAsStringSync('// own\n');
+      commitAll('add sources');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/src/b.dart</file>
+    <file>lib/src/c.dart</file>
+    <file>../other/lib/x.dart</file>
+  </files>
+</mutations>
+''');
+      commitAll('promote c and the sibling');
+
+      final code = await GateCommand(log: (String _) {}).run(<String>[
+        '--base',
+        'HEAD~1',
+        '--lib-path',
+        'lib/',
+        // A second declared tree that owns nothing in this promotion: the
+        // entry is kept because ONE declared tree covers it, not because
+        // every one does.
+        '--lib-path',
+        'otherlib/',
+        '--emit-changed-config',
+        'changed-scope.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed-scope.xml')
+          .readAsStringSync();
+      expect(emitted, contains('<file>lib/src/c.dart</file>'));
+      expect(
+        emitted,
+        isNot(contains('<file>../other/lib/x.dart</file>')),
+        reason:
+            'the caller declared lib/ as the tree its sweep owns:\n$emitted',
+      );
+    });
+
     test('a manifest that did not exist at the base sweeps nothing', () async {
       // A NEW manifest is a new scope, not a promotion: sweeping the whole tree
       // because somebody created the file is not what this gate is for.

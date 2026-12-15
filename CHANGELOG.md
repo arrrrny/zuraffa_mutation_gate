@@ -24,6 +24,16 @@
   scoped `lib/` file reports `SKIPPED: diff touches no scoped files` and exits
   `0`; an empty report never passes on the rate alone.
 
+### Fixed
+
+- **`--emit-changed-config` honors `--lib-path` for manifest promotions.**
+  The promotion widening added in 0.11.x (#981) emitted every entry the head
+  manifest gained over the base's, including one naming another repository's
+  tree: a sweep handed that slice would try to mutate a path outside its write
+  namespace. A declared `--lib-path` now bounds the widening. The 0.11.x
+  widening itself is recorded here because the 0.11.0/0.11.1 notes did not
+  describe it.
+
 ## [0.11.1] - 2026-12-11
 
 ### Fixed
