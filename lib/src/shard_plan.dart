@@ -126,7 +126,7 @@ final class ShardPlan {
       ..writeln('<mutations version="1.2">')
       ..writeln('  <files>');
     for (final file in shards[shardIndex]) {
-      buffer.writeln('    <file>$file</file>');
+      buffer.writeln('    <file>${MutationScope.escapeText(file)}</file>');
     }
     buffer.writeln('  </files>');
     if (scope.exclusions.isNotEmpty) {

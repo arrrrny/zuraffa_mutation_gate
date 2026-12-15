@@ -41,7 +41,6 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
-  actions: read
 
 env:
   BUDGET: ${{ github.event.inputs.budget || '60' }}
@@ -53,11 +52,11 @@ jobs:
   ratchet:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
-      - uses: dart-lang/setup-dart@v1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
 

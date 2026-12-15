@@ -489,5 +489,22 @@ void main() {
         '</mutations>\n',
       );
     });
+
+    test('escapes a file name in a fresh manifest', () {
+      const scope = MutationScope(
+        explicitFiles: <String>['lib/a&b.dart'],
+        includePatterns: <String>[],
+        exclusions: <ScopeExclusion>[],
+      );
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a&b.dart'],
+        count: 1,
+      );
+
+      expect(
+        plan.emitConfig(scope: scope, shardIndex: 0),
+        contains('<file>lib/a&amp;b.dart</file>'),
+      );
+    });
   });
 }

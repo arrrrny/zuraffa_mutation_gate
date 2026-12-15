@@ -250,6 +250,19 @@ void main() {
       expect(subset, contains('<file>lib/a.dart</file>'));
     });
 
+    test('emitSubset escapes a file that carries XML specials', () {
+      const scope = MutationScope(
+        explicitFiles: <String>['lib/a&b.dart'],
+        includePatterns: <String>[],
+        exclusions: <ScopeExclusion>[],
+      );
+
+      expect(
+        scope.emitSubset(<String>['lib/a&b.dart']),
+        contains('<file>lib/a&amp;b.dart</file>'),
+      );
+    });
+
     test('emitSubset synthesizes a complete manifest when there is no raw '
         'source', () {
       const scope = MutationScope(

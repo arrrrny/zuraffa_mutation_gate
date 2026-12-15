@@ -1,4 +1,5 @@
 import 'mutation_grade.dart';
+import 'mutation_scope.dart';
 
 /// A one-off sweep over a subset of the scope: "which mutants survive in these
 /// files, and what does each one change?"
@@ -40,13 +41,18 @@ final class MutationSurvey {
        commands = List<String>.unmodifiable(commands.toList());
 
   /// The manifest this survey sweeps.
+  ///
+  /// Every interpolated value is XML-escaped: a file path may carry `&`, and a
+  /// command is shell text that routinely carries `<`, `>` or `&` (`2>&1`,
+  /// `a < b`). Raw interpolation wrote a manifest `mutation_test` rejects, so
+  /// the survey died before grading anything.
   String get manifest =>
       '<mutations version="1.2">\n'
       '  <files>\n'
-      '${files.map((String file) => '    <file>$file</file>\n').join()}'
+      '${files.map((String file) => '    <file>${MutationScope.escapeText(file)}</file>\n').join()}'
       '  </files>\n'
       '  <commands>\n'
-      '${commands.map((String command) => '    <command group="test">$command</command>\n').join()}'
+      '${commands.map((String command) => '    <command group="test">${MutationScope.escapeText(command)}</command>\n').join()}'
       '  </commands>\n'
       '</mutations>\n';
 

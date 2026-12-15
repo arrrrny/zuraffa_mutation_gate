@@ -61,6 +61,22 @@ void main() {
         manifestOf(<String>['lib/b.dart', 'lib/c.dart', 'lib/a.dart']),
       );
     });
+
+    test('escapes a file or command that would break the XML', () {
+      // A path may carry `&`, and a shell command routinely carries `<`, `>`
+      // and `&` (`2>&1`, `a < b`). Interpolated raw, mutation_test rejects the
+      // manifest before grading anything.
+      final survey = MutationSurvey(
+        files: <String>['lib/a&b.dart'],
+        commands: <String>['echo "<&>"'],
+      );
+
+      expect(survey.manifest, contains('<file>lib/a&amp;b.dart</file>'));
+      expect(
+        survey.manifest,
+        contains('<command group="test">echo "&lt;&amp;&gt;"</command>'),
+      );
+    });
   });
 
   group('MutationSurvey — render', () {

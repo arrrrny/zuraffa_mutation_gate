@@ -658,6 +658,42 @@ Mutation: if (a || b) return 1;
       expect(lines.join('\n'), contains('every surveyed mutant was killed'));
     });
 
+    test(
+      'reads <command> through the XML parser, entities and CDATA too',
+      () async {
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <commands>
+    <command group="test">echo a &amp;&amp; b</command>
+    <command group="test"><![CDATA[test a < b]]></command>
+  </commands>
+</mutations>
+''');
+        String? swept;
+        final code = await GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            swept = File(config).readAsStringSync();
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml').writeAsStringSync(
+              '<testsuites><testsuite>'
+              '<testcase classname="lib/a.dart:1" name="m"/>'
+              '</testsuite></testsuites>',
+            );
+            return 0;
+          },
+        ).run(<String>['--survey', '--out', '${project.path}/survey-out-xml']);
+
+        expect(code, 0);
+        // Decoded by the parser, then re-escaped into the emitted manifest: a
+        // regex over the raw source would leave `&amp;&amp;` undecoded and truncate
+        // the CDATA command at its `<`.
+        expect(swept, contains('echo a &amp;&amp; b'));
+        expect(swept, contains('test a &lt; b'));
+      },
+    );
+
     test('carries every scope command into the survey, so a ladder is not cut '
         'to its first leg', () async {
       // `mutation_test` grades a mutant against each `<command>` in turn. A
@@ -2363,7 +2399,7 @@ Mutation: if (a || b) return 1;
       );
 
       expect(code, 2);
-      expect(err, contains(r'wrote no report under $sweepDir'));
+      expect(err, contains('wrote no report under mutation-out'));
     });
 
     test('a failed merge-base falls back to the named base', () async {
@@ -3451,5 +3487,217 @@ Future<void> main() async {
         );
       },
     );
+  });
+
+  group('working-tree guard', () {
+    void gitBase() {
+      wsGit(<String>['init', '-q']);
+      wsGit(<String>['add', '-A']);
+      wsGit(<String>['commit', '-qm', 'base']);
+    }
+
+    test('refuses to sweep a tree that already carries changes', () async {
+      gitBase();
+      File('${project.path}/lib/a.dart').writeAsStringSync('// edited\n');
+      var swept = false;
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            swept = true;
+            return 0;
+          },
+        ),
+        <String>['--run', 'mutation-config.xml'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('refusing to sweep a dirty working tree'));
+      expect(err, contains('lib/a.dart'));
+      expect(
+        swept,
+        isFalse,
+        reason: 'a pre-existing change cannot be told apart from a mutant',
+      );
+    });
+
+    test('restores a source the sweep mutated', () async {
+      gitBase();
+      final before = File('${project.path}/lib/a.dart').readAsStringSync();
+
+      final code = await GateCommand(
+        log: (_) {},
+        sweepRunner: (String config, String out, String package) async {
+          File('lib/a.dart').writeAsStringSync('int f() => 1; // mutant\n');
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>['--run', 'mutation-config.xml']);
+
+      expect(code, 0);
+      expect(File('${project.path}/lib/a.dart').readAsStringSync(), before);
+    });
+
+    test('restores after a sweep throws', () async {
+      gitBase();
+      final before = File('${project.path}/lib/a.dart').readAsStringSync();
+
+      await expectLater(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            File('lib/a.dart').writeAsStringSync('// mutant\n');
+            throw StateError('sweep exploded');
+          },
+        ).run(<String>['--run', 'mutation-config.xml']),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        File('${project.path}/lib/a.dart').readAsStringSync(),
+        before,
+        reason: 'the restore is a finally, not a success path',
+      );
+    });
+
+    test('--root is restored after the run', () async {
+      final other = Directory.systemTemp.createTempSync('zmg_other_');
+      addTearDown(() => other.deleteSync(recursive: true));
+      File('${other.path}/mutation-scope.xml').writeAsStringSync(
+        '<mutations version="1.2"><files><file>lib/a.dart</file></files></mutations>',
+      );
+      Directory('${other.path}/lib').createSync(recursive: true);
+      File('${other.path}/lib/a.dart').writeAsStringSync('// scoped\n');
+      final started = Directory.current.path;
+
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--root', other.path, '--list-scope']);
+
+      expect(code, 0);
+      expect(
+        Directory.current.path,
+        started,
+        reason: 'the process-wide cwd must not leak out of one gate run',
+      );
+    });
+  });
+
+  group('child process', () {
+    test('streams a child\'s output instead of buffering it', () async {
+      final script = File('${project.path}/say.dart')
+        ..writeAsStringSync("void main() { print('one'); print('two'); }");
+      final captured = _CapturedStdout();
+
+      final code = await IOOverrides.runZoned(
+        () => GateCommand.runChildProcess(Platform.resolvedExecutable, <String>[
+          script.path,
+        ]),
+        stdout: () => captured,
+      );
+
+      expect(code, 0);
+      expect(
+        captured.buffer.toString(),
+        allOf(contains('one'), contains('two')),
+      );
+    });
+
+    test('kills a child that outlives its timeout', () async {
+      final script = File('${project.path}/hang.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main() { sleep(const Duration(seconds: 60)); }',
+        );
+      final watch = Stopwatch()..start();
+
+      final code = await GateCommand.runChildProcess(
+        Platform.resolvedExecutable,
+        <String>[script.path],
+        timeout: const Duration(milliseconds: 1500),
+      );
+      watch.stop();
+
+      expect(code, 2, reason: 'a killed sweep produced no verdict');
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 30)),
+        reason: 'the bound must end the wait, not only start a kill',
+      );
+    });
+
+    test('kills the descendants too, not only the direct child', () async {
+      final pidFile = File('${project.path}/grandchild.pid');
+
+      final code = await GateCommand.runChildProcess('/bin/sh', <String>[
+        '-c',
+        "sleep 60 & echo \$! > '${pidFile.path}'; wait",
+      ], timeout: const Duration(milliseconds: 1000));
+
+      expect(code, 2);
+      final pid = int.parse(pidFile.readAsStringSync().trim());
+      Future<bool> alive() async =>
+          (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
+      var still = true;
+      for (var i = 0; i < 60 && still; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        still = await alive();
+      }
+      if (still) {
+        Process.killPid(pid, ProcessSignal.sigkill);
+      }
+      expect(still, isFalse, reason: 'the grandchild outlived a killed sweep');
+    });
+  });
+
+  group('malformed inputs are configuration errors', () {
+    test('a malformed weights table exits 2, not 255', () async {
+      File('${project.path}/bad-weights.txt').writeAsStringSync('not-a-row\n');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--weights', 'bad-weights.txt', '--emit-shard-plan', '0/1'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('is not "<path> <count>"'));
+      expect(err, isNot(contains('Unhandled exception')));
+    });
+
+    test('an invalid exclusion regex exits 2, not 255', () async {
+      File('${project.path}/bad-regex.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <exclude><regex pattern="("/></exclude>
+</mutations>
+''');
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--config', 'bad-regex.xml', '--list-scope'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation_gate:'));
+      expect(err, isNot(contains('Unhandled exception')));
+    });
+
+    test('an unwritable output path exits 2, not 255', () async {
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>[
+          '--emit-shard-config',
+          '0/1',
+          '--emit-out',
+          '${project.path}/missing-dir/shard.xml',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation_gate:'));
+      expect(err, isNot(contains('Unhandled exception')));
+    });
   });
 }

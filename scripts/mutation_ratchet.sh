@@ -61,9 +61,30 @@ done
 [ -f "$MANIFEST" ] || { echo "mutation_ratchet: no manifest at $MANIFEST" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 cp "$REGISTRY" "$WORK/registry.bak"
 cp "$MANIFEST" "$WORK/manifest.bak"
+
+# Every early exit must put the registry, the manifest and the weights table
+# back: a half-promoted batch (a file moved into the scope while its sweep never
+# ran, or an interrupt mid-sweep) is worse than no batch at all. A successful
+# run exits 0 and keeps the promotion. INT/TERM exit non-zero on purpose so the
+# same EXIT trap restores before the job dies.
+restore_backups() {
+    if [ -f "$WORK/registry.bak" ]; then cp "$WORK/registry.bak" "$REGISTRY"; fi
+    if [ -f "$WORK/manifest.bak" ]; then cp "$WORK/manifest.bak" "$MANIFEST"; fi
+    if [ -f "$WORK/weights.bak" ]; then cp "$WORK/weights.bak" "$WEIGHTS"; fi
+}
+cleanup() {
+    local status=$?
+    if [ "$status" -ne 0 ]; then
+        restore_backups
+    fi
+    rm -rf "$WORK"
+    return "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # --- 1. CENSUS -----------------------------------------------------------------
 # One census sweep over every backlog file: counts mutants without grading them.
@@ -212,18 +233,29 @@ git checkout -- lib 2>/dev/null || true
 
 : > "$REPORT"
 python3 - mutation-out "$REPORT" "$sweep_status" <<'PY'
-import glob, html, os, re, sys
+import glob, os, sys, xml.etree.ElementTree as ET
 outdir, report, status = sys.argv[1], sys.argv[2], sys.argv[3]
 candidates = sorted(glob.glob(os.path.join(outdir, '**', '*.xml'), recursive=True))
 rows = []
 for candidate in candidates:
-    source = open(candidate).read()
-    for m in re.finditer(r'<testcase\b([^>]*?)>(.*?)</testcase>', source, re.S):
-        if '<failure' not in m.group(2):
+    try:
+        root = ET.parse(candidate).getroot()
+    except ET.ParseError as error:
+        # A truncated report is a finding, not an empty sweep: name it instead
+        # of grading nothing and reporting a clean ratchet.
+        rows.append(
+            'UNREADABLE REPORT\n'
+            'File: %s\n'
+            'Line: 0\n'
+            'Mutation: %s\n' % (candidate, error))
+        continue
+    for testcase in root.iter('testcase'):
+        failure = testcase.find('failure')
+        if failure is None:
             continue
-        detail = re.search(r'<failure[^>]*>(.*?)</failure>', m.group(2), re.S)
+        detail = (failure.text or '').strip()
         if detail:
-            rows.append(html.unescape(detail.group(1)).strip())
+            rows.append(detail)
 if not candidates:
     rows.append(
         'MISSING REPORT\n'

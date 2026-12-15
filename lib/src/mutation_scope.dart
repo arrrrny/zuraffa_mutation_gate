@@ -137,7 +137,7 @@ final class MutationScope {
         ..writeln('<mutations version="1.2">')
         ..writeln('  <files>');
       for (final file in wanted) {
-        buffer.writeln('    <file>$file</file>');
+        buffer.writeln('    <file>${escapeText(file)}</file>');
       }
       buffer.writeln('  </files>');
       if (blocks.isNotEmpty) {
@@ -169,6 +169,17 @@ final class MutationScope {
         : pinned.replaceFirst('</mutations>', '$blocks\n</mutations>');
     return wellFormedComments(routed);
   }
+
+  /// [value] escaped for XML element text.
+  ///
+  /// Every emitted manifest goes through this: a `<file>` is a path and a
+  /// `<command>` is shell text, and either may carry `&`, `<` or `>` (a path
+  /// with an ampersand, a command redirecting `2>&1`). Interpolating them raw
+  /// writes a document `mutation_test` cannot parse.
+  static String escapeText(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
 
   /// [value] escaped for an XML attribute.
   static String _escapeAttribute(String value) => value
