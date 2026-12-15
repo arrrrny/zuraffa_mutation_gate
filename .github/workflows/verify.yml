@@ -86,7 +86,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        # Every slice the partition declares: a matrix narrower than
+        # shard_count leaves the extra slices unswept while the union check
+        # re-derives them and passes. `--aggregate-shards` reads the artifacts
+        # actually uploaded, so the two counts must agree.
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -164,29 +168,24 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable
-      - name: Every scoped file is covered by exactly one shard
+      - name: Download shard evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: shards
+          pattern: mutation-shard-*
+      - name: One verdict from the shard artifacts
         run: |
           set -euo pipefail
-          # The union check the fleet runs: the shard evidence must cover the
-          # scope exactly, or the "100%" is a claim about a smaller scope than the
-          # manifest declares.
           dart pub get >/dev/null
-          grep -o '<file>[^<]*</file>' "${{ env.scope }}" \
-            | sed 's:^<file>\(.*\)</file>$:\1:' | LC_ALL=C sort > scope-files.txt
-          : > shard-files.txt
-          count=0
-          for i in $(seq 0 $((${{ env.shard_count }} - 1))); do
-            if dart run bin/zmutation_gate.dart --config "${{ env.scope }}" \
-                --weights mutation-weights.txt \
-                --emit-shard-config "$i/${{ env.shard_count }}" \
-                --emit-out "shard-$i.xml" >/dev/null 2>&1; then
-              grep -o '<file>[^<]*</file>' "shard-$i.xml" \
-                | sed 's:^<file>\(.*\)</file>$:\1:' >> shard-files.txt
-              count=$((count + 1))
-            fi
-          done
-          [ "$count" -ge 1 ] || { echo "no shard owns a file"; exit 1; }
-          LC_ALL=C sort shard-files.txt > shard-union.txt
-          diff scope-files.txt shard-union.txt \
-            || { echo "shard union does not cover the scope manifest exactly"; exit 1; }
-          echo "mutation_gate: $count shard(s) cover all $(wc -l < scope-files.txt) scoped files"
+          # The aggregate reads what the shards ACTUALLY uploaded: their
+          # reports, the files each swept and the commit each swept at. A
+          # shard whose report is stale, the union not covering the scope
+          # exactly, or any surviving mutant is a failure. The bash loop this
+          # replaced re-derived every shard config from the manifest, so it
+          # proved nothing about the shards that ran (a 2-runner matrix over a
+          # 6-slice partition passed it).
+          dart run bin/zmutation_gate.dart \
+            --config "${{ env.scope }}" \
+            --aggregate-shards shards \
+            --shards "${{ env.shard_count }}" \
+            --expect-head "${{ github.sha }}"

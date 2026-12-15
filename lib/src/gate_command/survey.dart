@@ -12,8 +12,9 @@ extension _GateCommandSurvey1 on GateCommand {
     List<String> requestedCommands,
     String sweepDir,
     String configPath,
-    List<String> scopeFiles,
-  ) async {
+    List<String> scopeFiles, {
+    required bool json,
+  }) async {
     final files = requested.isEmpty ? scopeFiles : requested;
     if (files.isEmpty) {
       return _usage(
@@ -73,21 +74,32 @@ extension _GateCommandSurvey1 on GateCommand {
       for (final file in survey.files)
         if (!reported.contains(MutationScope.normalizePath(file))) file,
     ];
-    log(
-      'mutation_gate: surveyed ${survey.files.length} file(s) — '
-      '${grade.mutants.length} mutant(s), ${survivors.length} survivor(s)',
-    );
-    if (unmuted.isNotEmpty) {
-      log('mutation_gate: no mutants in ${unmuted.join(', ')}');
+    if (json) {
+      _logJson(<String, Object?>{
+        'surveyed': survey.files,
+        'mutants': grade.mutants.length,
+        'survivors': <Map<String, Object?>>[
+          for (final survivor in grade.survivors) _mutantJson(survivor),
+        ],
+        'unmuted': unmuted,
+        'passed': survivors.isEmpty,
+      });
+    } else {
+      log(
+        'mutation_gate: surveyed ${survey.files.length} file(s) — '
+        '${grade.mutants.length} mutant(s), ${survivors.length} survivor(s)',
+      );
+      if (unmuted.isNotEmpty) {
+        log('mutation_gate: no mutants in ${unmuted.join(', ')}');
+      }
+      for (final line in survivors) {
+        log(line);
+      }
+      if (survivors.isEmpty) {
+        log('mutation_gate: pass — every surveyed mutant was killed');
+      }
     }
-    for (final line in survivors) {
-      log(line);
-    }
-    if (survivors.isEmpty) {
-      log('mutation_gate: pass — every surveyed mutant was killed');
-      return 0;
-    }
-    return 1;
+    return survivors.isEmpty ? 0 : 1;
   }
 }
 

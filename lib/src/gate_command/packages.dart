@@ -1,5 +1,26 @@
 part of '../gate_command.dart';
 
+extension _GateCommandPackages0 on GateCommand {
+  /// [scope] with the workspace routing table discovered from the tree.
+  ///
+  /// Explicit `<package>` blocks win per root: a manifest that pins a package's
+  /// command is a decision, and discovery only fills the roots it did not.
+  MutationScope _withWorkspace(MutationScope scope, bool discover) {
+    if (!discover) {
+      return scope;
+    }
+    final discovered = Workspace.discover().packages;
+    return scope.withPackages(<WorkspacePackage>[
+      ...scope.packages,
+      for (final package in discovered)
+        if (!scope.packages.any(
+          (WorkspacePackage declared) => declared.root == package.root,
+        ))
+          package,
+    ]);
+  }
+}
+
 extension _GateCommandPackages1 on GateCommand {
   /// Sweeps each package's files with that package's own command and grades
   /// every report, aggregating one kill rate.
@@ -15,6 +36,7 @@ extension _GateCommandPackages1 on GateCommand {
     required String outDir,
     required int minKillRate,
     required bool json,
+    required bool failFast,
   }) async {
     final fallback = WorkspacePackage(
       root: '.',
@@ -30,6 +52,10 @@ extension _GateCommandPackages1 on GateCommand {
     final roots = groups.keys.toList()..sort();
     var judged = 0;
     var notKilled = 0;
+    // 0 pass, 1 gate failure, 2 configuration failure: the worst package wins,
+    // so a config error is never reported as a mere survivor.
+    var worst = 0;
+    final verdicts = <Map<String, Object?>>[];
     for (final root in roots) {
       final package = owners[root]!;
       final packageFiles = groups[root]!;
@@ -44,14 +70,18 @@ extension _GateCommandPackages1 on GateCommand {
           'mutation_gate: ${package.root} sweep exited $exit and wrote no '
           'xunit report under $dir',
         );
-        return 2;
+        if (failFast) return 2;
+        worst = 2;
+        continue;
       }
       final grade = _tryRows(report.readAsStringSync());
       if (grade == null) {
         stderr.writeln(
           'mutation_gate: ${report.path} is not a mutation_test report',
         );
-        return 2;
+        if (failFast) return 2;
+        worst = 2;
+        continue;
       }
       final graded = grade.withScope(<String>[
         for (final file in packageFiles) _under(package.root, file),
@@ -64,12 +94,17 @@ extension _GateCommandPackages1 on GateCommand {
           'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
           'recorded 0 mutants under $dir',
         );
-        return 1;
+        if (failFast) return 1;
+        if (worst < 2) worst = 1;
+        continue;
       }
       judged += graded.mutants.length - graded.excludedCount;
       notKilled += graded.survivors.length;
       if (json) {
-        log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+        verdicts.add(<String, Object?>{
+          'package': package.root,
+          ...graded.toJson(),
+        });
       } else {
         for (final line in graded.describe()) {
           log('${package.root}: $line');
@@ -81,6 +116,16 @@ extension _GateCommandPackages1 on GateCommand {
     // mutant excluded, say) prints `pass` and would fail the run silently, and
     // a low package beside a high one can still meet the documented floor.
     final rate = GateCommand.killRate(judged, notKilled);
+    final passed = worst == 0 && rate >= minKillRate;
+    if (json) {
+      _logJson(<String, Object?>{
+        'packages': verdicts,
+        'killRate': rate,
+        'minKillRate': minKillRate,
+        'passed': passed,
+      });
+    }
+    if (worst != 0) return worst;
     if (rate < minKillRate) {
       stderr.writeln(
         'mutation_gate: FAIL — kill rate $rate% is below the --min-kill-rate '
@@ -88,7 +133,9 @@ extension _GateCommandPackages1 on GateCommand {
       );
       return 1;
     }
-    log('mutation_gate: pass — ${roots.length} package(s), kill rate $rate%');
+    if (!json) {
+      log('mutation_gate: pass — ${roots.length} package(s), kill rate $rate%');
+    }
     return 0;
   }
 }

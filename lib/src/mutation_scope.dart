@@ -226,6 +226,8 @@ final class MutationScope {
         ScopeExclusion(
           pattern: element.getAttribute('pattern') ?? '',
           dotAll: element.getAttribute('dotAll') == 'true',
+          reason: (element.getAttribute('reason') ?? '').trim(),
+          owner: (element.getAttribute('owner') ?? '').trim(),
         ),
     ]..removeWhere((ScopeExclusion e) => e.pattern.isEmpty);
     final packages = <WorkspacePackage>[
@@ -354,12 +356,34 @@ final class ScopeExclusion {
   /// `dotAll="true"` maps the pattern onto a multi-line mutant.
   final bool dotAll;
 
-  const ScopeExclusion({required this.pattern, this.dotAll = false});
+  /// Why the proof exists: the equivalent-mutant argument.
+  ///
+  /// Carried as an attribute so the argument lives beside the regex it
+  /// justifies instead of in a commit message nobody reads when the proof
+  /// goes inert. `mutation_test` ignores the attribute.
+  final String reason;
+
+  /// Who owns re-deriving the proof when it stops covering anything.
+  final String owner;
+
+  const ScopeExclusion({
+    required this.pattern,
+    this.dotAll = false,
+    this.reason = '',
+    this.owner = '',
+  });
 
   RegExp compile() => RegExp(pattern, dotAll: dotAll);
 
   @override
-  String toString() => dotAll ? '$pattern (dotAll)' : pattern;
+  String toString() {
+    final base = dotAll ? '$pattern (dotAll)' : pattern;
+    return <String>[
+      base,
+      if (reason.isNotEmpty) 'reason: $reason',
+      if (owner.isNotEmpty) 'owner: $owner',
+    ].join(' — ');
+  }
 }
 
 /// Makes every XML comment in [xml] legal, keeping its text.

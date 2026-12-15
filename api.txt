@@ -90,9 +90,11 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     encode (method: String Function())
     merged (method: MutationWeights Function(MutationWeights))
   ScopeExclusion (class extends Object, final):
-    new (const constructor: ScopeExclusion Function({bool dotAll = false, required String pattern}))
+    new (const constructor: ScopeExclusion Function({bool dotAll = false, String owner = '', required String pattern, String reason = ''}))
     dotAll (getter: bool)
+    owner (getter: String)
     pattern (getter: String)
+    reason (getter: String)
     compile (method: RegExp Function())
     toString (method: String Function())
   ShardAggregate (class extends Object, final):
