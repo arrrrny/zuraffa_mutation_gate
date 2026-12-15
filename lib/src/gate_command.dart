@@ -412,17 +412,13 @@ final class GateCommand {
     var scopeFiles = _resolvedScopeFiles(scope, configPath);
     if (scopeFiles == null) return 2;
 
-    // A PR gate wants the slice, not the scope: --changed-only keeps only the
-    // entries the diff touches, and a diff that touches none skips the sweep
-    // instead of sweeping everything. The manifest's own promotions are part
-    // of "touched" (a new scope entry has no source diff), which is why this
-    // reads through the same resolver --emit-changed-config uses.
-    if (options.flag('changed-only')) {
-      final narrowed = await _changedOnlyScope(options, configPath, scopeFiles);
-      if (narrowed == null) return 2;
-      if (narrowed.isEmpty) return 0;
-      scopeFiles = narrowed;
-    }
+    final (changedExit, changedFiles) = await _applyChangedOnly(
+      options,
+      configPath,
+      scopeFiles,
+    );
+    if (changedExit != null) return changedExit;
+    scopeFiles = changedFiles;
 
     // The scope manifest owns the default: with neither the flag nor the
     // variable set, nothing is rewritten and each `<command>` keeps its own
@@ -444,10 +440,18 @@ final class GateCommand {
     }
 
     if (options.flag('list-scope')) {
-      for (final file in scopeFiles) {
-        log(file);
+      if (options.flag('json')) {
+        _logJson(<String, Object?>{'files': scopeFiles});
+      } else {
+        for (final file in scopeFiles) {
+          log(file);
+        }
       }
       return 0;
+    }
+
+    if (options.flag('inert-exclusions')) {
+      return _inertExclusions(options, scope, scopeFiles);
     }
 
     final aggregateDir = options.option('aggregate-shards');
@@ -484,6 +488,7 @@ final class GateCommand {
         options.option('out')!,
         configPath,
         scopeFiles,
+        json: options.flag('json'),
       );
     }
 
@@ -526,7 +531,12 @@ final class GateCommand {
 
     final planSpec = options.option('emit-shard-plan');
     if (planSpec != null) {
-      return _emitShardPlan(planSpec, scopeFiles, weights);
+      return _emitShardPlan(
+        planSpec,
+        scopeFiles,
+        weights,
+        json: options.flag('json'),
+      );
     }
 
     final emitSpec = options.option('emit-shard-config');

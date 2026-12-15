@@ -150,41 +150,6 @@ extension _GateCommandAutoScope on GateCommand {
 /// package's own spelling. Prefixing the manifest would break the completeness
 /// pass against a report that never used the prefix.
 extension _GateCommandAutoScopeFiles on GateCommand {
-  /// [scope] with the workspace routing table discovered from the tree.
-  ///
-  /// Explicit `<package>` blocks win per root: a manifest that pins a
-  /// package's command is a decision, and discovery only fills the roots it
-  /// did not.
-  MutationScope _withWorkspace(MutationScope scope, bool discover) {
-    if (!discover) {
-      return scope;
-    }
-    final discovered = Workspace.discover().packages;
-    return scope.withPackages(<WorkspacePackage>[
-      ...scope.packages,
-      for (final package in discovered)
-        if (!scope.packages.any(
-          (WorkspacePackage declared) => declared.root == package.root,
-        ))
-          package,
-    ]);
-  }
-
-  /// Every Dart source under `lib/`, normalized -- the candidate set a
-  /// manifest narrows down. A repo that scopes other trees can override this
-  /// by passing an explicit `<file>` list that names them.
-  List<String> _candidateFiles() {
-    final root = Directory('lib');
-    if (!root.existsSync()) {
-      return const <String>[];
-    }
-    return <String>[
-      for (final entity in root.listSync(recursive: true))
-        if (entity is File && entity.path.endsWith('.dart'))
-          MutationScope.normalizePath(entity.path),
-    ];
-  }
-
   List<String>? _resolvedScopeFiles(MutationScope scope, String configPath) {
     final files = scope.explicitFiles.isNotEmpty
         ? (<String>[
@@ -200,42 +165,6 @@ extension _GateCommandAutoScopeFiles on GateCommand {
       return null;
     }
     return files;
-  }
-
-  /// [scopeFiles] narrowed to the `--changed-only` diff.
-  ///
-  /// Null stops the run with exit 2 (a usage error or an unresolvable diff);
-  /// an empty list is the skip, which exits 0.
-  Future<List<String>?> _changedOnlyScope(
-    ArgResults options,
-    String configPath,
-    List<String> scopeFiles,
-  ) async {
-    final base = options.option('base');
-    final head = options.option('head');
-    if (base == null) {
-      _usage('--changed-only needs --base (and --head)');
-      return null;
-    }
-    final (bool ok, List<String> touched) = await _diffTouched(
-      options,
-      configPath,
-      scopeFiles,
-    );
-    if (!ok) {
-      stderr.writeln(
-        'mutation_gate: FAIL -- git diff $base..$head failed (invalid base '
-        'ref?), so the changed slice is unknown',
-      );
-      return null;
-    }
-    if (touched.isEmpty) {
-      log(
-        'mutation_gate: SKIPPED: --changed-only found no scoped file in '
-        '$base..$head',
-      );
-    }
-    return touched;
   }
 }
 
