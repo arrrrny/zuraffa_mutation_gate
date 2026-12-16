@@ -46,7 +46,9 @@ void main() {
         'flutter test --concurrency=2',
       );
       expect(
-        WorkspacePackage.commandFor('environment:\n  sdk: flutter\n'),
+        WorkspacePackage.commandFor(
+          'dependency_overrides:\n  flutter:\n    sdk: flutter\n',
+        ),
         'flutter test --concurrency=2',
       );
     });
@@ -55,6 +57,48 @@ void main() {
       expect(
         WorkspacePackage.commandFor('dependencies:\n  args: ^2.7.0\n'),
         'dart test -j 2',
+      );
+    });
+
+    test('environment.flutter alone is metadata, not a dependency', () {
+      expect(
+        WorkspacePackage.commandFor(
+          'name: pure_dart\n'
+          'environment:\n'
+          '  sdk: ^3.14.0\n'
+          '  flutter: ">=3.47.0"\n',
+        ),
+        'dart test -j 2',
+      );
+    });
+
+    test('a flutter.plugin section alone is registration metadata', () {
+      expect(
+        WorkspacePackage.commandFor(
+          'name: pure_dart\n'
+          'environment:\n'
+          '  sdk: ^3.14.0\n'
+          '  flutter: ">=3.47.0"\n'
+          'flutter:\n'
+          '  plugin:\n'
+          '    platforms:\n'
+          '      android:\n'
+          '        package: com.example.demo\n',
+        ),
+        'dart test -j 2',
+      );
+    });
+
+    test('sdk: flutter counts only inside a dependency section', () {
+      expect(
+        WorkspacePackage.dependsOnFlutter('environment:\n  sdk: flutter\n'),
+        isFalse,
+      );
+      expect(
+        WorkspacePackage.dependsOnFlutter(
+          'dependencies:\n  demo:\n    sdk: flutter\n',
+        ),
+        isTrue,
       );
     });
 
@@ -67,12 +111,15 @@ void main() {
         'flutter_web_plugins',
       ]) {
         expect(
-          WorkspacePackage.dependsOnFlutter('  $name:\n'),
+          WorkspacePackage.dependsOnFlutter('dependencies:\n  $name:\n'),
           isTrue,
           reason: name,
         );
       }
-      expect(WorkspacePackage.dependsOnFlutter('  args:\n'), isFalse);
+      expect(
+        WorkspacePackage.dependsOnFlutter('dependencies:\n  args:\n'),
+        isFalse,
+      );
     });
 
     test('normalize strips ./ and trailing slashes and folds backslashes', () {
