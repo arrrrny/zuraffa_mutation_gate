@@ -2270,6 +2270,19 @@ Mutation: if (a || b) return 1;
       expect(err, contains('git diff no-such-ref..HEAD failed'));
     });
 
+    test('a failed git diff quotes git on stderr', () async {
+      // The slice's failure line says the diff failed; git's own reason is
+      // what tells an operator WHY (a bad ref, a shallow clone, a corrupted
+      // object). Dropping it leaves the failure with nothing to act on.
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--base', 'no-such-ref', '--emit-changed-config', 'slice.xml'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('mutation_gate: git diff no-such-ref..HEAD:'));
+    });
+
     test('a bad shard spec is named back', () async {
       final (code, err) = await _runCapturingStderr(
         GateCommand(log: (_) {}),
