@@ -104,7 +104,7 @@ say "==> $PKG $VERSION ($ENVIRONMENT) at $SHA"
 
 # The top CHANGELOG section is either [Unreleased] or the version being
 # released. Anything else means pubspec and the changelog drifted.
-TOP_SECTION="$(grep -m1 '^## \[' CHANGELOG.md | sed -E 's/^## \[([^]]+)\].*/\1/')"
+TOP_SECTION="$(grep -m1 '^## \[' CHANGELOG.md | sed -E 's/^## \[([^]]+)\].*/\1/' || true)"
 [ "$TOP_SECTION" = "Unreleased" ] || [ "$TOP_SECTION" = "$VERSION" ] \
   || die "CHANGELOG.md's top section is '$TOP_SECTION', not [Unreleased] or [$VERSION]"
 grep -q "^## \[$VERSION\]" CHANGELOG.md \
@@ -214,6 +214,8 @@ case "$ENVIRONMENT" in
     fi
 
     if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+      [ "$(git rev-parse "$TAG^{commit}")" = "$SHA" ] \
+        || die "tag $TAG points at $(git rev-parse --short "$TAG^{commit}"), not the released $SHA"
       say "==> tag $TAG already exists locally"
     else
       run git tag "$TAG" "$SHA"
@@ -252,7 +254,7 @@ case "$ENVIRONMENT" in
       say "  [dry-run] verify $PKG $VERSION is served by $REGISTRY"
     else
       # pub.dev indexes a fresh upload asynchronously: retry before calling it red.
-      for attempt in $(seq 1 12); do
+      for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
         if registry_versions 2>/dev/null | grep -qx "$VERSION"; then
           ok "$PKG $VERSION is live on $REGISTRY"
           break
