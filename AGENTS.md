@@ -35,6 +35,8 @@ The shared 100% mutation gate for the Zuraffa v8 repos.
 ```
 mutation-scope.xml              the package's own scope (rule 6)
 mutation-weights.txt            committed mutant mass, the partition table
+PUBLISH.md                      the release contract: gate, publish, tag
+scripts/release.sh              the one release entrypoint (PUBLISH.md)
 scripts/mutation_scope_delta.sh does this diff change what the sweep judges?
                                 (byte-identical in zorphy, zuraffa_core,
                                 zuraffa_codegen and here)
