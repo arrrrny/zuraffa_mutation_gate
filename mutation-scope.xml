@@ -69,8 +69,19 @@
       `||` cannot be distinguished from `&&`. The `!` beside it is observable:
       the sub-package sweep test pins that a nested file resolves from its own
       root, so it is killed rather than masked.
+    * The two scanner loops (`_stripDartComments`, `_maskedXml`) advance one
+      character at a time and append it. Rewriting `index += 1` to `index = 1`
+      leaves the output unchanged on EVERY terminating execution: each time
+      the loop returns to index 1 the state (source, quote, index) is the same,
+      so it either exits with the text the original would append from there or
+      never exits. Only non-termination distinguishes the mutant, and a
+      non-terminating run is not an assertion a test can make: it grows the
+      buffer until the runner is killed, which is exactly how it took down
+      shards 2 and 5 of the self-sweep (arrrrny/zuraffa_mutation_gate#35).
   -->
   <exclude>
+    <regex pattern="index \+= 1;(?=\n\s*\}\n\s*return buffer\.toString\(\);)" dotAll="true"/>
+    <regex pattern="index \+= 1;(?=\n\s*continue;\n\s*\}\n\s*buffer\.write\(''\.padRight)" dotAll="true"/>
     <regex pattern="typedef SweepRunner = Future&lt;int&gt; Function\(.*?\);" dotAll="true"/>
     <regex pattern="index &gt;= plan\.count"/>
     <regex pattern="\?\? 'mutation-out'"/>
