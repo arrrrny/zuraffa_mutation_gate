@@ -2057,6 +2057,8 @@ Mutation: if (a || b) return 1;
     });
 
     test('the parser help texts are exact, not approximate', () {
+      // These strings are a contract: change parser.dart and this test
+      // together.
       final parser = GateCommand(log: (_) {}).buildParser();
       String help(ArgParser p, String option) => p.options[option]!.help!;
 
@@ -4051,6 +4053,23 @@ Future<void> main() async {
       return (code, err);
     }
 
+    /// Whether [pid] is gone within [bound]: process exit is asynchronous, so
+    /// a single sample right after a kill can still see it running (or as a
+    /// zombie awaiting its reaper).
+    Future<bool> goneWithin(
+      int pid, {
+      Duration bound = const Duration(seconds: 3),
+    }) async {
+      final deadline = DateTime.now().add(bound);
+      Future<bool> alive() async =>
+          (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
+      while (DateTime.now().isBefore(deadline)) {
+        if (!await alive()) return true;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      return !await alive();
+    }
+
     test('a child that cannot start names it and exits 2', () async {
       final (code, err) = await runCapturingStderr(
         '/no/such/executable-xyz',
@@ -4106,12 +4125,13 @@ Future<void> main() async {
         }
         final pid = int.parse(pidFile.readAsStringSync().trim());
 
-        await Future<void>.delayed(const Duration(seconds: 8));
+        // Await the verdict first: the future completes only after the child
+        // is gone and reaped, so this is a condition, not a fixed wait that
+        // races the five-second SIGKILL grace on a loaded runner.
+        expect(await future.timeout(const Duration(seconds: 20)), 2);
         final alive =
             (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
         if (alive) Process.killPid(pid, ProcessSignal.sigkill);
-
-        expect(await future, 2);
         expect(
           alive,
           isFalse,
@@ -4154,15 +4174,18 @@ Future<void> main() async {
 
         expect(code, 2);
         final pid = int.parse(pidFile.readAsStringSync().trim());
-        final alive =
-            (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
-        if (alive) Process.killPid(pid, ProcessSignal.sigkill);
+        final gone = await goneWithin(pid);
+        if (!gone) Process.killPid(pid, ProcessSignal.sigkill);
         expect(
-          alive,
-          isFalse,
+          gone,
+          isTrue,
           reason: 'the orphan left the pgrep tree but not the process group',
         );
       },
+      // setsid is util-linux-only; nothing else in this suite is Linux-only.
+      skip: Platform.isLinux
+          ? false
+          : 'setsid is util-linux-only; macOS has no such command',
     );
 
     test('a grandchild is reached by the recursive walk', () async {
@@ -4175,10 +4198,9 @@ Future<void> main() async {
 
       expect(code, 2);
       final pid = int.parse(pidFile.readAsStringSync().trim());
-      final alive =
-          (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
-      if (alive) Process.killPid(pid, ProcessSignal.sigkill);
-      expect(alive, isFalse, reason: 'the walk recurses into the whole tree');
+      final gone = await goneWithin(pid);
+      if (!gone) Process.killPid(pid, ProcessSignal.sigkill);
+      expect(gone, isTrue, reason: 'the walk recurses into the whole tree');
     });
 
     Future<ProcessResult> runSignalProbe(String signal, File marker) async {

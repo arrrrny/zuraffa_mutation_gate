@@ -287,13 +287,11 @@ void main() {
           return 0;
         },
       );
-      int scratchDirs() => Directory.systemTemp
+      Set<String> scratchDirs() => Directory.systemTemp
           .listSync()
-          .where(
-            (FileSystemEntity entity) =>
-                entity.path.split('/').last.startsWith('mutation_init_'),
-          )
-          .length;
+          .map((FileSystemEntity entity) => entity.path.split('/').last)
+          .where((String name) => name.startsWith('mutation_init_'))
+          .toSet();
       final before = scratchDirs();
 
       final (code, _, _) = await run(<String>[
@@ -304,8 +302,8 @@ void main() {
 
       expect(code, 0);
       expect(
-        scratchDirs(),
-        before,
+        scratchDirs().difference(before),
+        isEmpty,
         reason: 'the census scratch directory is removed in a finally',
       );
     });
