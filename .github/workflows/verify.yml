@@ -11,6 +11,18 @@ on:
   push:
     branches: [master]
   pull_request:
+  # On demand, and forced: a dispatch re-proves the whole scope even when the
+  # diff touches nothing the sweep judges. That is the re-verification this
+  # package owes itself after a survivor-killing change (arrrrny/zuraffa_mutation_gate#35):
+  # a test-only diff is exactly what can make a shard green, and it is exactly
+  # what the diff check exempts, so without this input the complete sweep could
+  # never be requested.
+  workflow_dispatch:
+    inputs:
+      full_sweep:
+        description: Run the six-shard mutation sweep regardless of the diff
+        type: boolean
+        default: true
 
 # Least privilege: the verify jobs only read the checkout and upload an
 # artifact. No top-level block meant every job ran with the repository's
@@ -58,8 +70,16 @@ jobs:
           fetch-depth: 0
       - id: scope
         name: Does the diff change anything the sweep judges?
+        env:
+          FULL_SWEEP: ${{ inputs.full_sweep }}
         run: |
           set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] \
+            && [ "$FULL_SWEEP" != "false" ]; then
+            echo "sweep=true" >> "$GITHUB_OUTPUT"
+            echo "full sweep forced by workflow_dispatch (full_sweep=$FULL_SWEEP)"
+            exit 0
+          fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="origin/${{ github.base_ref }}"
           else
