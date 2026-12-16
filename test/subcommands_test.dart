@@ -431,6 +431,7 @@ void main() {
     late Directory root;
     late List<String> lines;
     late List<String> ranConfigs;
+    String? lastSweepOut;
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('ratchet_subcommand_');
@@ -516,6 +517,7 @@ void main() {
           return censusExit;
         },
         sweepRunner: (String config, String out, String package) async {
+          lastSweepOut = out;
           final source = File(config).readAsStringSync();
           ranConfigs.add(source);
           XmlDocument.parse(source);
@@ -631,6 +633,11 @@ void main() {
       expect(output.join('\n'), contains('batch (mutants, file):'));
       expect(output.join('\n'), contains('backlog now 1 entries'));
       expect(output.join('\n'), contains('batch landed cleanly'));
+      expect(
+        lastSweepOut,
+        '${root.path}/mutation-out',
+        reason: 'the sweep report is read from <root>/mutation-out',
+      );
     });
 
     test('a survivor reverts the batch, restores the tree and fails', () async {
