@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:args/args.dart';
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
@@ -96,6 +97,11 @@ void main() {
 
     expect(code, 1);
     expect(lines.join('\n'), contains('survived  lib/a.dart:1 builtin.op.leq'));
+    expect(
+      lines.join('\n'),
+      isNot(contains('more survivor(s)')),
+      reason: 'a short survivor list is printed whole, with no elision',
+    );
   });
 
   test('exits 0 when every mutant is killed', () async {
@@ -674,6 +680,8 @@ Mutation: if (a || b) return 1;
   <commands>
     <command group="test">echo a &amp;&amp; b</command>
     <command group="test"><![CDATA[test a < b]]></command>
+    <command group="test">dart test \\
+  --coverage</command>
   </commands>
 </mutations>
 ''');
@@ -698,6 +706,9 @@ Mutation: if (a || b) return 1;
         // the CDATA command at its `<`.
         expect(swept, contains('echo a &amp;&amp; b'));
         expect(swept, contains('test a &lt; b'));
+        // A command is shell text: its own line break and indentation are
+        // collapsed to one space, never carried into the emitted manifest.
+        expect(swept, contains(r'dart test \ --coverage'));
       },
     );
 
@@ -2045,6 +2056,59 @@ Mutation: if (a || b) return 1;
       }
     });
 
+    test('the parser help texts are exact, not approximate', () {
+      final parser = GateCommand(log: (_) {}).buildParser();
+      String help(ArgParser p, String option) => p.options[option]!.help!;
+
+      // Exact equality: a help string is documentation an operator acts on,
+      // and a one-character rewrite (`lib/` -> `lib*`) is still a lie.
+      expect(
+        help(parser, 'lib-path'),
+        'Library tree a change must fall under to fire the gate. Repeatable. '
+        'When none is given the diff gate defaults to lib/, while a manifest '
+        'promotion is unbounded: with no declaration there is no namespace '
+        'to bound it to.',
+      );
+      expect(
+        help(parser, 'shard'),
+        'Gate one slice only, as `<index>/<count>`. A slice that owns no '
+        'files sweeps with 0/0 evidence and exits 0.',
+      );
+      expect(
+        help(parser, 'auto-scope'),
+        'Discover the scope from the tree instead of a manifest: every '
+        "hand-written Dart source under lib/ (or each package's lib/ with "
+        '--auto-workspace), excluding generated files and export-only '
+        'barrels.',
+      );
+      expect(
+        help(parser, 'allow-dirty'),
+        'Skip the working-tree guard for --measure-weights. The ratchet '
+        'promotes scope entries (a dirty tree by design) and then '
+        're-measures; a census writes no source, so nothing needs '
+        'restoring. A graded sweep still refuses a dirty tree.',
+      );
+      final init = parser.commands['init']!;
+      expect(
+        help(init, 'workspace'),
+        'Discover the federated packages under packages/ too.',
+      );
+      expect(
+        help(init, 'weights'),
+        'Census the new scope and write mutation-weights.txt beside the '
+        'manifest.',
+      );
+      expect(
+        help(init, 'workflow'),
+        'Write the .github/workflows/mutation.yml caller (--no-workflow '
+        'skips it).',
+      );
+      expect(
+        help(parser.commands['sync']!, 'workspace'),
+        'Discover the federated packages under packages/ too.',
+      );
+    });
+
     test('the defaults the parser advertises are the ones it returns', () {
       final parsed = GateCommand(log: (_) {}).buildParser().parse(<String>[]);
 
@@ -2100,6 +2164,16 @@ Mutation: if (a || b) return 1;
 
       expect(code, 0);
       expect(lines.join('\n'), contains('--min-kill-rate'));
+    });
+
+    test('a subcommand --help logs that subcommand usage', () async {
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['init', '--help']);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('--workspace'));
     });
 
     test('--root must name an existing directory', () async {
@@ -3957,6 +4031,192 @@ Future<void> main() async {
       }
       expect(still, isFalse, reason: 'the grandchild outlived a killed sweep');
     });
+
+    Future<(int, String)> runCapturingStderr(
+      String executable,
+      List<String> arguments, {
+      Duration? timeout,
+    }) async {
+      final captured = _CapturedStdout();
+      final code = await IOOverrides.runZoned(
+        () => GateCommand.runChildProcess(
+          executable,
+          arguments,
+          timeout: timeout,
+        ),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+      return (code, err);
+    }
+
+    test('a child that cannot start names it and exits 2', () async {
+      final (code, err) = await runCapturingStderr(
+        '/no/such/executable-xyz',
+        <String>[],
+      );
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('mutation_gate: cannot start /no/such/executable-xyz:'),
+      );
+    });
+
+    test('a timeout says how long the bound was and that it killed', () async {
+      final (code, err) = await runCapturingStderr('/bin/sh', <String>[
+        '-c',
+        'sleep 60',
+      ], timeout: const Duration(milliseconds: 300));
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('mutation_gate: the sweep timed out after 0s and was killed'),
+      );
+    });
+
+    test('a timeout asks the child to stop before force-killing', () async {
+      final marker = File('${project.path}/term-marker');
+
+      final code = await GateCommand.runChildProcess('/bin/sh', <String>[
+        '-c',
+        "trap 'echo handled > ${marker.path}; exit 7' TERM; sleep 60",
+      ], timeout: const Duration(milliseconds: 500));
+
+      expect(code, 2);
+      expect(
+        marker.existsSync(),
+        isTrue,
+        reason: 'the child gets SIGTERM, so its trap runs before any SIGKILL',
+      );
+    });
+
+    test(
+      'a child that ignores SIGTERM is force-killed after the grace',
+      () async {
+        final pidFile = File('${project.path}/stubborn.pid');
+        final future = GateCommand.runChildProcess('/bin/sh', <String>[
+          '-c',
+          "trap '' TERM; echo \$\$ > '${pidFile.path}'; exec sleep 60",
+        ], timeout: const Duration(milliseconds: 300));
+        while (!pidFile.existsSync()) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        final pid = int.parse(pidFile.readAsStringSync().trim());
+
+        await Future<void>.delayed(const Duration(seconds: 6));
+        final alive =
+            (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
+        if (alive) Process.killPid(pid, ProcessSignal.sigkill);
+
+        expect(await future, 2);
+        expect(
+          alive,
+          isFalse,
+          reason: 'the five-second grace ends in SIGKILL, not an endless wait',
+        );
+      },
+    );
+
+    test('output written after the child exits is still drained', () async {
+      final captured = _CapturedStdout();
+
+      final code = await IOOverrides.runZoned(
+        () => GateCommand.runChildProcess('/bin/sh', <String>[
+          '-c',
+          '(sleep 0.5; echo late-output) & exit 4',
+        ]),
+        stdout: () => captured,
+        stderr: () => captured,
+      );
+
+      expect(code, 4);
+      expect(
+        captured.buffer.toString(),
+        contains('late-output'),
+        reason: 'the pipes are awaited, not abandoned when the child exits',
+      );
+      await captured.close();
+    });
+
+    test(
+      'a reparented descendant is reached through the process group',
+      () async {
+        final pidFile = File('${project.path}/orphan.pid');
+
+        final code = await GateCommand.runChildProcess('setsid', <String>[
+          'sh',
+          '-c',
+          "(sleep 60 & echo \$! > '${pidFile.path}'); sleep 60",
+        ], timeout: const Duration(milliseconds: 1000));
+
+        expect(code, 2);
+        final pid = int.parse(pidFile.readAsStringSync().trim());
+        final alive =
+            (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
+        if (alive) Process.killPid(pid, ProcessSignal.sigkill);
+        expect(
+          alive,
+          isFalse,
+          reason: 'the orphan left the pgrep tree but not the process group',
+        );
+      },
+    );
+
+    test('a grandchild is reached by the recursive walk', () async {
+      final pidFile = File('${project.path}/grand.pid');
+
+      final code = await GateCommand.runChildProcess('/bin/sh', <String>[
+        '-c',
+        "sh -c 'sleep 60 & echo \$! > ${pidFile.path}; wait' & wait",
+      ], timeout: const Duration(milliseconds: 1000));
+
+      expect(code, 2);
+      final pid = int.parse(pidFile.readAsStringSync().trim());
+      final alive =
+          (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
+      if (alive) Process.killPid(pid, ProcessSignal.sigkill);
+      expect(alive, isFalse, reason: 'the walk recurses into the whole tree');
+    });
+
+    Future<ProcessResult> runSignalProbe(String signal, File marker) async {
+      final packages = (await Isolate.packageConfig)!.toFilePath();
+      final root = File(packages).parent.parent.path;
+      return Process.run(Platform.resolvedExecutable, <String>[
+        '--packages=$packages',
+        '$root/test/support/signal_probe.dart',
+        signal,
+        marker.path,
+      ]);
+    }
+
+    test('a delivered SIGTERM is forwarded and answered as 143', () async {
+      final marker = File('${project.path}/term-handled');
+
+      final result = await runSignalProbe('term', marker);
+
+      expect(result.stdout, contains('CODE=143'), reason: '${result.stderr}');
+      expect(
+        marker.existsSync(),
+        isTrue,
+        reason: 'the child received the signal the gate received',
+      );
+    });
+
+    test('a delivered SIGINT is forwarded and answered as 130', () async {
+      final marker = File('${project.path}/int-handled');
+
+      final result = await runSignalProbe('int', marker);
+
+      expect(result.stdout, contains('CODE=130'), reason: '${result.stderr}');
+      expect(
+        marker.existsSync(),
+        isTrue,
+        reason: 'the child received the signal the gate received',
+      );
+    });
   });
 
   group('malformed inputs are configuration errors', () {
@@ -4006,6 +4266,22 @@ Future<void> main() async {
       expect(err, contains('mutation_gate:'));
       expect(err, isNot(contains('Unhandled exception')));
     });
+
+    test('a filesystem error names the path it failed on', () async {
+      final target = '${project.path}/lib/a.dart/shard.xml';
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--emit-shard-config', '0/1', '--emit-out', target],
+      );
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('($target)'),
+        reason: 'a path-less message hides which file the run died on',
+      );
+    });
   });
 
   group('--auto-scope', () {
@@ -4013,6 +4289,30 @@ Future<void> main() async {
       for (final line in lines)
         if (line.startsWith('lib/') || line.startsWith('packages/')) line,
     ];
+
+    test('a report-only run materializes no auto-scope manifest', () async {
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="1" failures="0">'
+          '<testcase classname="lib/a.dart:1" name="m"/>'
+          '</testsuite></testsuites>',
+        );
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-scope',
+        '--report',
+        report.path,
+        '--out',
+        'auto-report-out',
+      ]);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/auto-report-out/auto-scope.xml').existsSync(),
+        isFalse,
+        reason: 'a report-only run reads no manifest, so it writes none',
+      );
+    });
 
     test(
       'discovers hand-written sources and excludes generated ones',
@@ -4231,6 +4531,7 @@ Future<void> main() async {
       wsWrite('lib/a.dart', '// changed\n');
       wsCommit('two');
       final written = <String>[];
+      final lines = <String>[];
       Future<int> runner(String config, String out, String package) async {
         written.add(File(config).readAsStringSync());
         Directory(out).createSync(recursive: true);
@@ -4242,7 +4543,7 @@ Future<void> main() async {
         return 0;
       }
 
-      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
         <String>[
           '--changed-only',
           '--base',
@@ -4261,6 +4562,18 @@ Future<void> main() async {
         written.single,
         isNot(contains('lib/src/b.dart')),
         reason: 'an untouched scoped file must not be swept',
+      );
+      expect(
+        File('${project.path}/changed-out/changed-scope.xml').existsSync(),
+        isTrue,
+        reason: 'the slice manifest is written under --out',
+      );
+      expect(
+        lines.join('\n'),
+        contains(
+          'mutation_gate: changed-only slice: 1 file(s) -> '
+          'changed-out/changed-scope.xml',
+        ),
       );
     });
 
@@ -4940,6 +5253,42 @@ Future<void> main() async {
             .readAsStringSync(),
       ) as Map<String, Object?>;
       expect((artifact['survivors'] as List), hasLength(25));
+      expect(
+        lines,
+        contains(
+          '... 5 more survivor(s) in '
+          'survivor-out/mutation-survivors.json',
+        ),
+        reason: 'the elision names how many it hid and where the rest are',
+      );
+    });
+
+    test('a short survivor list prints no elision line', () async {
+      final cases = <String>[
+        for (var i = 0; i < 5; i++)
+          '<testcase classname="lib/a.dart:${i + 1}" name="m$i"><failure/>'
+              '</testcase>',
+      ].join();
+      final report = File('${project.path}/few.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="5" failures="5" errors="0">'
+          '$cases</testsuite></testsuites>',
+        );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--report', report.path, '--out', 'few-out']);
+
+      expect(code, 1);
+      expect(
+        lines.where((String line) => line.startsWith('survived')).length,
+        5,
+      );
+      expect(
+        lines.join('\n'),
+        isNot(contains('more survivor(s)')),
+        reason: 'nothing was hidden, so there is nothing to point at',
+      );
     });
   });
 

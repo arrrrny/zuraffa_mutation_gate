@@ -188,6 +188,127 @@ void main() {
       expect(code, 2);
       expect(err, contains('no hand-written Dart sources'));
     });
+
+    test('the empty-tree message names the lib/ tree exactly', () async {
+      final (code, _, err) = await run(<String>['init', '--no-workflow']);
+
+      expect(code, 2);
+      expect(
+        err,
+        contains('no hand-written Dart sources discovered under lib/'),
+      );
+    });
+
+    test('a nested --config creates the manifest directory', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, err) = await run(<String>[
+        '--config',
+        'nested/dir/scope.xml',
+        'init',
+        '--no-workflow',
+      ]);
+
+      expect(code, 0, reason: err);
+      expect(
+        File('${project.path}/nested/dir/scope.xml').existsSync(),
+        isTrue,
+        reason: 'the parent directory is part of the write',
+      );
+    });
+
+    test('init logs the manifest it wrote and its source count', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+      expect(code, 0);
+      expect(
+        lines,
+        contains('mutation_gate: init wrote mutation-scope.xml (1 source(s))'),
+      );
+    });
+
+    test('init logs the caller workflow it wrote', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, _) = await run(<String>['init']);
+
+      expect(code, 0);
+      expect(
+        lines,
+        contains('mutation_gate: init wrote .github/workflows/mutation.yml'),
+      );
+    });
+
+    test('--workspace caller turns auto-workspace on, exactly', () async {
+      write('pubspec.yaml', 'name: root\nworkspace:\n  - packages/foo\n');
+      write('packages/foo/pubspec.yaml', 'name: foo\n');
+      write('lib/src/root.dart', 'int root() => 1;\n');
+      write('packages/foo/lib/src/foo.dart', 'int foo() => 1;\n');
+
+      final (code, _, _) = await run(<String>['init', '--workspace']);
+
+      expect(code, 0);
+      expect(
+        read('.github/workflows/mutation.yml'),
+        contains('      auto-workspace: true\n'),
+      );
+    });
+
+    test('a failed weights census fails init, not only the census', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+      final command = GateCommand(
+        log: lines.add,
+        drySweepRunner: (String config, String out, String package) async => 7,
+      );
+
+      final (code, _, err) = await run(<String>[
+        'init',
+        '--weights',
+        '--no-workflow',
+      ], command: command);
+
+      expect(code, 2, reason: 'the census exit code is init\'s exit code');
+      expect(err, contains('wrote no report'));
+    });
+
+    test('--weights deletes its scratch directory', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+      final command = GateCommand(
+        log: lines.add,
+        drySweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite>'
+            '<testcase classname="lib/src/a.dart:1" name="builtin.op.leq"/>'
+            '</testsuite></testsuites>',
+          );
+          return 0;
+        },
+      );
+      int scratchDirs() => Directory.systemTemp
+          .listSync()
+          .where(
+            (FileSystemEntity entity) =>
+                entity.path.split('/').last.startsWith('mutation_init_'),
+          )
+          .length;
+      final before = scratchDirs();
+
+      final (code, _, _) = await run(<String>[
+        'init',
+        '--weights',
+        '--no-workflow',
+      ], command: command);
+
+      expect(code, 0);
+      expect(
+        scratchDirs(),
+        before,
+        reason: 'the census scratch directory is removed in a finally',
+      );
+    });
   });
 
   group('zmutation_gate sync', () {
