@@ -24,7 +24,7 @@ Future<void> main(List<String> args) async {
   }
   // The watcher is registered after the child starts; the marker proves the
   // child is up, the pause gives the registration its turn.
-  await Future<void>.delayed(const Duration(milliseconds: 100));
+  await Future<void>.delayed(const Duration(milliseconds: 250));
   Process.killPid(pid, signal);
   stdout.writeln('CODE=${await sweep}');
 }

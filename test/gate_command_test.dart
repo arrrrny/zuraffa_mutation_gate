@@ -4106,7 +4106,7 @@ Future<void> main() async {
         }
         final pid = int.parse(pidFile.readAsStringSync().trim());
 
-        await Future<void>.delayed(const Duration(seconds: 6));
+        await Future<void>.delayed(const Duration(seconds: 8));
         final alive =
             (await Process.run('ps', <String>['-p', '$pid'])).exitCode == 0;
         if (alive) Process.killPid(pid, ProcessSignal.sigkill);
