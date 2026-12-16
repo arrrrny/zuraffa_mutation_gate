@@ -42,13 +42,56 @@ final class WorkspacePackage {
   ///
   /// `flutter_test` counts: a package that only dev-depends on it still needs
   /// the Flutter toolchain to run its tests.
-  static bool dependsOnFlutter(String pubspec) =>
-      RegExp(
-        r'^\s*(?:flutter|flutter_test|flutter_driver|flutter_localizations|'
-        r'flutter_web_plugins)\s*:',
-        multiLine: true,
-      ).hasMatch(pubspec) ||
-      RegExp(r'^\s*sdk:\s*flutter\s*$', multiLine: true).hasMatch(pubspec);
+  ///
+  /// Only dependency sections are inspected. `environment.flutter` is pub
+  /// metadata (required by `pub publish` when the endorsed
+  /// `flutter.plugin.platforms` key is present) and the top-level `flutter:`
+  /// plugin block is registration metadata, not a dependency: a pure-Dart
+  /// package may carry both and must still run the Dart runner.
+  static bool dependsOnFlutter(String pubspec) {
+    const dependencySections = <String>{
+      'dependencies',
+      'dev_dependencies',
+      'dependency_overrides',
+    };
+    const flutterPackages = <String>{
+      'flutter',
+      'flutter_test',
+      'flutter_driver',
+      'flutter_localizations',
+      'flutter_web_plugins',
+    };
+    final key = RegExp(r'^([A-Za-z_][\w-]*)\s*:(.*)$');
+    var inDependencySection = false;
+    for (final rawLine in pubspec.split('\n')) {
+      final line = rawLine.trimRight();
+      final trimmed = line.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('#')) {
+        continue;
+      }
+      final match = key.firstMatch(trimmed);
+      final indent = line.length - line.trimLeft().length;
+      if (indent == 0) {
+        // A top-level key opens (or closes) a section; nested lines never do.
+        inDependencySection =
+            match != null && dependencySections.contains(match.group(1));
+        continue;
+      }
+      if (!inDependencySection || match == null) {
+        continue;
+      }
+      if (flutterPackages.contains(match.group(1))) {
+        return true;
+      }
+      // `sdk: flutter` is the marker a Flutter SDK dependency carries, in any
+      // dependency entry; the same line under `environment:` is ignored.
+      final value = match.group(2)!.replaceFirst(RegExp(r'\s+#.*$'), '').trim();
+      if (match.group(1) == 'sdk' && value == 'flutter') {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// Normalizes a path: forward slashes, no leading `./`, no trailing slash.
   static String normalize(String path) => path
