@@ -86,7 +86,12 @@ jobs:
             base="${{ github.event.before }}"
             if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
               || ! git rev-parse --verify -q "$base" >/dev/null; then
-              base="HEAD~1"
+              # A dispatch carries no `before`: the diff that matters is the
+              # branch's total diff against the default branch, not the last
+              # commit -- a multi-commit branch can touch scoped files while
+              # HEAD~1 touches none.
+              base="$(git merge-base HEAD "origin/${{ github.event.repository.default_branch }}")" \
+                || base="HEAD~1"
             fi
           fi
           delta="$(bash scripts/mutation_scope_delta.sh "$base")"

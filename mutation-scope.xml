@@ -69,13 +69,15 @@
       `||` cannot be distinguished from `&&`. The `!` beside it is observable:
       the sub-package sweep test pins that a nested file resolves from its own
       root, so it is killed rather than masked.
-    * `_relativePath`'s root test: the early return only differs from the
-      prefix arm when base is '' or '.', and there `normalizePath(path)` strips
-      exactly the one leading `./` or `/` that the prefix arm strips -- so the
-      two arms agree for every path. That one fact proves both mutants of the
-      hoisted line: `||` -> `&&` flips the guard only when exactly one side
-      holds (base '' or '.'), and `==` -> `!=` flips it only when base is
-      exactly '.'; for any other base neither flips.
+    * `_relativePath`'s root test, `||` only: the early return only differs
+      from the prefix arm when base is '' or '.', and there
+      `normalizePath(path)` strips exactly the one leading `./` or `/` that the
+      prefix arm strips -- so the two arms agree for every path. `||` -> `&&`
+      flips the guard only when exactly one side holds (base '' or '.'), and
+      both agree there. The `==` -> `!=` mutant of the same line is not
+      equivalent -- it flips the guard for every base other than '', where the
+      two arms resolve differently -- and the suite kills it (11 failures in
+      test/init_sync_test.dart), so it is not excluded.
     * `_relativePath`'s trailing-slash strip: the root is `--root`'s
       `Directory(...).absolute.path`, so a trailing slash survives only when
       the operator typed one. The two spellings then differ only in a leading
@@ -97,7 +99,6 @@
     <regex pattern="index \+= 1;(?=\n\s*\}\n\s*return buffer\.toString\(\);)" dotAll="true"/>
     <regex pattern="index \+= 1;(?=\n\s*continue;\n\s*\}\n\s*buffer\.write\(''\.padRight)" dotAll="true"/>
     <regex pattern="(?&lt;=\|\|) base"/>
-    <regex pattern="(?&lt;=base )=="/>
     <regex pattern="(?&lt;=final base = root\.replaceFirst\(RegExp\(r'/)\+(?=\$&apos;)"/>
     <!-- `globToRegExp` advances `i` by the length of the token it consumed.
          `+=` rewritten to `=` never advances: `i = 1` appends to the buffer
