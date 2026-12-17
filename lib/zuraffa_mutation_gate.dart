@@ -8,6 +8,7 @@ library;
 
 export 'src/evidence_grade.dart' show EvidenceGrade;
 export 'src/gate_command.dart' show GateCommand, SweepRunner;
+export 'src/measure_plan.dart' show MeasurePlan, MeasureProgress, MeasureShard;
 export 'src/mutation_grade.dart' show MutantResult, MutationGrade;
 export 'src/mutation_scope.dart'
     show MutationScope, ScopeExclusion, wellFormedComments;

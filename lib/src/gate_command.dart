@@ -6,6 +6,7 @@ import 'package:args/args.dart';
 import 'package:xml/xml.dart';
 
 import 'evidence_grade.dart';
+import 'measure_plan.dart';
 import 'mutation_grade.dart';
 import 'mutation_scope.dart';
 import 'mutation_survey.dart';
@@ -28,6 +29,7 @@ part 'gate_command/ratchet.dart';
 part 'gate_command/auto_scope.dart';
 part 'gate_command/init.dart';
 part 'gate_command/sync.dart';
+part 'gate_command/measure.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -369,6 +371,7 @@ final class GateCommand {
       'ratchet' => _ratchet(command, root),
       'init' => _init(command, options, root),
       'sync' => _sync(command, options, root),
+      'measure' => _measure(command, options, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }
