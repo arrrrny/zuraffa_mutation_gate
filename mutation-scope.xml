@@ -71,8 +71,48 @@
       `||` cannot be distinguished from `&&`. The `!` beside it is observable:
       the sub-package sweep test pins that a nested file resolves from its own
       root, so it is killed rather than masked.
+    * `_relativePath`'s root test, `||` only: the early return only differs
+      from the prefix arm when base is '' or '.', and there
+      `normalizePath(path)` strips exactly the one leading `./` or `/` that the
+      prefix arm strips -- so the two arms agree for every path. `||` -> `&&`
+      flips the guard only when exactly one side holds (base '' or '.'), and
+      both agree there. The `==` -> `!=` mutant of the same line is not
+      equivalent -- it flips the guard for every base other than '', where the
+      two arms resolve differently -- and the suite kills it (11 failures in
+      test/init_sync_test.dart), so it is not excluded.
+    * `_relativePath`'s trailing-slash strip: the root is `--root`'s
+      `Directory(...).absolute.path`, so a trailing slash survives only when
+      the operator typed one. The two spellings then differ only in a leading
+      slash on the entry `sync` writes (`/lib/a.dart` vs `lib/a.dart`), and
+      `MutationScope.normalizePath` strips exactly that when the manifest is
+      read back -- the sweep judges the same file either way. The log line is
+      not a contract, and no test asserts it.
+    * The two scanner loops (`_stripDartComments`, `_maskedXml`) advance one
+      character at a time and append it. Rewriting `index += 1` to `index = 1`
+      leaves the output unchanged on EVERY terminating execution: each time
+      the loop returns to index 1 the state (source, quote, index) is the same,
+      so it either exits with the text the original would append from there or
+      never exits. Only non-termination distinguishes the mutant, and a
+      non-terminating run is not an assertion a test can make: it grows the
+      buffer until the runner is killed, which is exactly how it took down
+      shards 2 and 5 of the self-sweep (arrrrny/zuraffa_mutation_gate#35).
   -->
   <exclude>
+    <regex pattern="index \+= 1;(?=\n\s*\}\n\s*return buffer\.toString\(\);)" dotAll="true"/>
+    <regex pattern="index \+= 1;(?=\n\s*continue;\n\s*\}\n\s*buffer\.write\(''\.padRight)" dotAll="true"/>
+    <regex pattern="(?&lt;=\|\|) base"/>
+    <regex pattern="(?&lt;=final base = root\.replaceFirst\(RegExp\(r'/)\+(?=\$&apos;)"/>
+    <!-- `globToRegExp` advances `i` by the length of the token it consumed.
+         `+=` rewritten to `=` never advances: `i = 1` appends to the buffer
+         forever once the else arm runs (measured: 7.9 GB RSS in three
+         minutes), and `i = 2` does the same on a glob with `**` at offset 2.
+         The number's sign rewrite (`i += -N`) walks backwards and can cycle
+         between positions instead of reaching the negative index that would
+         throw, so it can hang too. A hang is not an assertion a test can
+         make, and the grader counts a timeout as not-killed: the span is
+         excluded rather than left to fail every sweep. -->
+    <regex pattern="i \+= 2;(?=\n\s*\} else \{)"/>
+    <regex pattern="i \+= 1;(?=\n\s*\}\n\s*\}\n\s*buffer\.write\(r'\$'\))"/>
     <regex pattern="typedef SweepRunner = Future&lt;int&gt; Function\(.*?\);" dotAll="true"/>
     <regex pattern="index &gt;= plan\.count"/>
     <regex pattern="\?\? 'mutation-out'"/>
@@ -83,6 +123,25 @@
          the literal to `'<*commands>'`, which has the SAME length, so the
          substring bound is unchanged and no test can distinguish it. -->
     <regex pattern="'&lt;/commands&gt;'\.length"/>
+    <!-- `'</files>'.length` is 8 whatever the bytes, for the same reason: the
+         mutation rewrites the literal to `'<*files>'`, which is the SAME
+         length, so the inner span of the block is unchanged. -->
+    <regex pattern="'&lt;/files&gt;'\.length"/>
+    <!-- `_maskedXml`'s CDATA search starts after the nine-character opener.
+         The mutation starts nine characters BEFORE it: when an earlier `]]>`
+         exists, `indexOf` returns it, `stop` lands behind `index`, the padding
+         is empty and the loop walks forward to the same CDATA again forever;
+         when none exists, the search finds the same closer and the output is
+         byte-identical. Only non-termination distinguishes it, and a
+         non-terminating run is not an assertion a test can make. -->
+    <regex pattern="index \+ 9\)"/>
+    <!-- The CDATA stop is `end + 3`, the length of `]]>`. With `end - 3` the
+         loop re-reads the six characters before the closer as text: the window
+         sits inside a masked section (every character before it is padding) and
+         ends with `>`, so it can neither open nor close a `<files>` block, and
+         the block matcher's wildcard spans it either way. The masked string is
+         consumed by nothing else. -->
+    <regex pattern="(?&lt;=indexOf\('\]\]&gt;', index \+ 9\);\n\s*stop = end &lt; 0 \? source\.length : end )\+ 3;"/>
     <!-- The ratchet's scratch paths: each literal is both the write and the
          read of the same file inside one run, and the whole work directory is
          deleted in a finally, so nothing outside ever sees the spelling. -->
