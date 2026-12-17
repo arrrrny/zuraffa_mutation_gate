@@ -337,4 +337,50 @@ ArgParser _buildParser() => ArgParser()
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
+  ..addCommand(
+    'measure',
+    ArgParser()
+      ..addMultiOption(
+        'package',
+        help:
+            'A package to measure. Repeatable, and measured strictly one after '
+            'another: two sweeps beside each other split the box\'s cores. '
+            'Defaults to the --root checkout.',
+      )
+      ..addOption(
+        'shards',
+        defaultsTo: '4',
+        help:
+            'Shards to split the scope into. Four is the documented ceiling on '
+            'a twelve-core box; eight saturated one hard enough to reboot it.',
+      )
+      ..addOption('parallel', defaultsTo: '4', help: 'Shards sweeping at once.')
+      ..addOption(
+        'worktree-root',
+        help:
+            'Where the per-shard worktrees and artifacts live. Defaults to '
+            '\$HOME/sweeps — a durable path, never /tmp, which this host reaps '
+            'mid-sweep.',
+      )
+      ..addFlag(
+        'force',
+        negatable: false,
+        help: 'Re-sweep shards whose report is already on disk.',
+      )
+      ..addFlag(
+        'progress',
+        negatable: false,
+        help:
+            'Report how far each shard of an existing measurement has got, and '
+            'sweep nothing.',
+      )
+      ..addFlag(
+        'grade',
+        defaultsTo: true,
+        help:
+            'Print the per-shard totals and name the --aggregate-shards '
+            'invocation that grades them (--no-grade prints only the sweep).',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
