@@ -251,7 +251,8 @@ String _stripDartComments(String source) {
 String _relativePath(String root, String path) {
   final base = root.replaceFirst(RegExp(r'/+$'), '');
   final normalized = path.replaceAll(r'\', '/');
-  if (base.isEmpty || base == '.') {
+  final baseIsRoot = base == '.' || base.isEmpty;
+  if (baseIsRoot) {
     return MutationScope.normalizePath(normalized);
   }
   return normalized.startsWith('$base/')

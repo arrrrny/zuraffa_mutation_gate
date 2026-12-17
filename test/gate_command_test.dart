@@ -4392,6 +4392,75 @@ Future<void> main() async {
       ]);
     });
 
+    test('a block comment becomes one space, never nothing', () async {
+      // `ex/* c */port` must read as `ex port`: the space is what keeps a
+      // comment from welding two identifiers into a keyword, and the barrel
+      // decision is a text decision.
+      wsWrite('lib/src/welded.dart', "ex/* c */port 'b.dart';\n");
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--auto-scope', '--list-scope']);
+
+      expect(code, 0);
+      expect(scopeRows(lines), contains('lib/src/welded.dart'));
+    });
+
+    test('a backslash in a file name is normalized to a separator', () async {
+      // Windows hands back `lib\\src\\a.dart`; the manifest this writes must
+      // spell forward slashes on every host, or the sweep cannot read it back.
+      wsWrite('lib/src/back\\slash.dart', 'int backslash() => 1;\n');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--auto-scope', '--list-scope']);
+
+      expect(code, 0);
+      expect(scopeRows(lines), contains('lib/src/back/slash.dart'));
+    }, skip: Platform.isWindows);
+
+    test('XML metacharacters in a package root are escaped', () async {
+      // The emitted shard config is XML: a workspace path carrying `&` must
+      // be an entity, or the document the sweep reads back is not a document.
+      wsWrite('pubspec.yaml', 'name: root\nworkspace:\n  - packages/a&b\n');
+      wsWrite('packages/a&b/pubspec.yaml', 'name: ab\n');
+      wsWrite('packages/a&b/lib/src/foo.dart', 'int foo() => 1;\n');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-scope',
+        '--auto-workspace',
+        '--emit-shard-config',
+        '0/1',
+        '--emit-out',
+        '${project.path}/shard.xml',
+      ]);
+
+      expect(code, 0);
+      final shard = File('${project.path}/shard.xml').readAsStringSync();
+      // package:xml tolerates a bare `&` and hands back the same attribute
+      // value, so the escaping has to be read off the raw document.
+      expect(shard, contains('root="packages/a&amp;b"'));
+      final emitted = XmlDocument.parse(shard);
+      expect(
+        emitted.findAllElements('package').single.getAttribute('root'),
+        'packages/a&b',
+      );
+    });
+
+    test('a leading block comment is searched after its opener', () async {
+      // `indexOf('*/', index + 2)` starts after `/*`: starting two characters
+      // earlier would read a `*/` overlapping the opener, and at index 0 it
+      // would call indexOf with a negative start.
+      wsWrite('lib/src/leading.dart', "/* header */\nexport 'b.dart';\n");
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--auto-scope', '--list-scope']);
+
+      expect(code, 0);
+      expect(scopeRows(lines), isNot(contains('lib/src/leading.dart')));
+    });
+
     test(
       '--include-generated keeps generated files, barrels stay out',
       () async {
