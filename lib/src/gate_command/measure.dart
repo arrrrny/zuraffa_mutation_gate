@@ -47,12 +47,20 @@ extension _GateCommandMeasure on GateCommand {
       return _usage('--parallel needs a positive number');
     }
     final home = Platform.environment['HOME'] ?? Directory.current.path;
-    final worktreeRoot = command.option('worktree-root') ?? '$home/sweeps';
+    // Every other path is absolute, and this one has to be too: the parent
+    // creates the worktree and artifacts against the invocation directory while
+    // the sweep child resolves the same relative paths against its worktree, so
+    // a relative root reads a config that does not exist and writes artifacts
+    // where the parent never looks.
+    final worktreeRoot = Directory(
+      command.option('worktree-root') ?? '$home/sweeps',
+    ).absolute.path;
 
     var status = 0;
     for (final package in packages) {
       final code = await _measurePackage(
         packageDir: package,
+        root: root,
         scopeOption: scopeOption,
         command: command,
         global: global,
@@ -74,6 +82,7 @@ extension _GateCommandMeasure on GateCommand {
   /// Sweeps (or reports on) one package's shards and returns the exit code.
   Future<int> _measurePackage({
     required String packageDir,
+    required String root,
     required String scopeOption,
     required ArgResults command,
     required ArgResults global,
@@ -82,14 +91,27 @@ extension _GateCommandMeasure on GateCommand {
     required String worktreeRoot,
     required bool progressOnly,
   }) async {
-    final name = packageDir.split(Platform.pathSeparator).last;
+    final name = _measureNamespace(packageDir, root);
+    if (name == null) {
+      return _usage('cannot derive a measurement name from "$packageDir"');
+    }
     final scopeFile = File(
       scopeOption.startsWith('/') ? scopeOption : '$packageDir/$scopeOption',
     );
     if (!scopeFile.existsSync()) {
       return _usage('no scope manifest at ${scopeFile.path}');
     }
-    final scope = MutationScope.parse(scopeFile.readAsStringSync());
+    final MutationScope scope;
+    try {
+      scope = MutationScope.parse(scopeFile.readAsStringSync());
+    } on FormatException catch (error) {
+      // AGENTS.md rule 3: an unreadable manifest is a configuration error
+      // (exit 2), never an uncaught exception that reads as a gate failure.
+      return _usage(error.message);
+    } on FileSystemException catch (error) {
+      final where = error.path == null ? '' : ' (${error.path})';
+      return _usage('${error.message}$where');
+    }
     final scopeFiles = _resolvedScopeFiles(scope, scopeFile.path);
     if (scopeFiles == null) return 2;
     if (scopeFiles.isEmpty) {
@@ -185,8 +207,21 @@ extension _GateCommandMeasure on GateCommand {
     File(shard.configPath).writeAsStringSync(
       partition.emitConfig(scope: scope, shardIndex: shard.index),
     );
+    // A report from an earlier run is not this run's evidence. With --force
+    // (or a namespace collision) the shard already has one, and a sweep that
+    // fails before writing a new one would otherwise leave the old report to
+    // be re-stamped with the new head and file list -- and --aggregate-shards
+    // grades by freshness, so stale evidence under a fresh head grades fresh.
+    for (final path in <String>[
+      shard.reportPath,
+      shard.filesPath,
+      shard.headPath,
+    ]) {
+      final artifact = File(path);
+      if (artifact.existsSync()) artifact.deleteSync();
+    }
 
-    final prepared = await _prepareWorktree(packageDir, shard.worktree);
+    final prepared = await _prepareWorktree(packageDir, shard.worktree, head);
     if (prepared != 0) return prepared;
 
     log(
@@ -194,17 +229,30 @@ extension _GateCommandMeasure on GateCommand {
       '(${files.length} file(s), ${partition.shards[shard.index].length} '
       'entries) start',
     );
-    final code = await sweepRunner(
-      shard.configPath,
-      shard.artifacts,
-      shard.worktree,
-    );
+    final shardLog = File('${shard.artifacts}/shard.log').openWrite();
+    final realStdout = stdout;
+    final int code;
+    try {
+      // `--progress` reads this log while a shard sweeps, so the sweep's own
+      // output is copied into it. The runner streams to `stdout` itself, so the
+      // copy is a tee on the zone's stdout: every write the engine makes lands
+      // in both places, and the runner's signature stays what tests fake.
+      code = await IOOverrides.runZoned(
+        () => sweepRunner(shard.configPath, shard.artifacts, shard.worktree),
+        stdout: () => _TeeStdout(realStdout, shardLog),
+      );
+    } finally {
+      await shardLog.close();
+    }
 
     // A killed sweep leaves a mutant written into the tree, and the next run's
     // baseline then fails on "unmodified" code. Clean it whatever the exit was.
     await _cleanWorktree(shard.worktree);
 
-    if (code == 0 || File(shard.reportPath).existsSync()) {
+    // Only a report this run produced is bound to this run's head and file
+    // list: the summary counts a shard without one as missing, and
+    // --aggregate-shards refuses to grade an unbound report.
+    if (File(shard.reportPath).existsSync()) {
       final sorted = <String>[...files]..sort();
       File(shard.filesPath).writeAsStringSync('${sorted.join('\n')}\n');
       File(shard.headPath).writeAsStringSync('$head\n');
@@ -212,35 +260,71 @@ extension _GateCommandMeasure on GateCommand {
     return code;
   }
 
-  /// Creates or reuses [worktree] at the measured package's HEAD and resolves
-  /// its dependencies once.
+  /// Creates or reuses [worktree] at [head], the commit being measured, and
+  /// resolves its dependencies once.
   ///
   /// The worktree is added **from [packageDir]**, never from the current
   /// directory: a worktree belongs to the repository it was added from, and the
   /// wrong parent silently sweeps a different tree (the smoke test caught
   /// exactly that — a shard of `/tmp/mg-smoke` ran against this package's
   /// sources and answered `lib/smoke.dart not found`).
-  Future<int> _prepareWorktree(String packageDir, String worktree) async {
-    final exists = Directory(worktree).existsSync();
-    if (!exists) {
-      final add = await Process.run('git', <String>[
-        'worktree',
-        'add',
-        '--detach',
-        worktree,
+  ///
+  /// A reused worktree is re-bound to [head] before it sweeps: a resume after
+  /// new commits would otherwise sweep the tree it was created from and write
+  /// the new head beside it, exactly the stale evidence `--aggregate-shards`'s
+  /// freshness check exists to reject.
+  Future<int> _prepareWorktree(
+    String packageDir,
+    String worktree,
+    String head,
+  ) async {
+    var rebound = false;
+    if (Directory(worktree).existsSync()) {
+      // A leftover mutant would make the checkout below refuse to move.
+      await _cleanWorktree(worktree);
+      final current = await Process.run('git', <String>[
+        'rev-parse',
         'HEAD',
-      ], workingDirectory: packageDir).timeout(_gitTimeout);
-      if (add.exitCode != 0) {
-        stderr.writeln(
-          'mutation_gate: measure — cannot create $worktree: '
-          '${(add.stderr as String).trim()}',
-        );
-        return 2;
+      ], workingDirectory: worktree).timeout(_gitTimeout);
+      final currentHead = current.exitCode == 0
+          ? (current.stdout as String).trim()
+          : null;
+      if (currentHead != head) {
+        final checkout = await Process.run('git', <String>[
+          'checkout',
+          '--detach',
+          head,
+        ], workingDirectory: worktree).timeout(_gitTimeout);
+        if (checkout.exitCode != 0) {
+          // A worktree left by another clone cannot be re-bound: its `.git`
+          // points at that repository. Drop it and add a fresh one.
+          await Process.run('git', <String>[
+            'worktree',
+            'remove',
+            '--force',
+            worktree,
+          ], workingDirectory: packageDir).timeout(_gitTimeout);
+          if (Directory(worktree).existsSync()) {
+            Directory(worktree).deleteSync(recursive: true);
+          }
+          await Process.run('git', <String>[
+            'worktree',
+            'prune',
+          ], workingDirectory: packageDir).timeout(_gitTimeout);
+          final added = await _addWorktree(packageDir, worktree, head);
+          if (added != 0) return added;
+        }
+        rebound = true;
       }
+    } else {
+      final added = await _addWorktree(packageDir, worktree, head);
+      if (added != 0) return added;
     }
     await _cleanWorktree(worktree);
     final marker = File('$worktree/.dart_tool/package_config.json');
-    if (marker.existsSync()) return 0;
+    // A re-bound tree may sit at a commit whose pubspec differs, so its
+    // resolved config is re-derived instead of trusted.
+    if (marker.existsSync() && !rebound) return 0;
     final pub = await Process.run('dart', <String>[
       'pub',
       'get',
@@ -249,6 +333,29 @@ extension _GateCommandMeasure on GateCommand {
       stderr.writeln(
         'mutation_gate: measure — dart pub get failed in $worktree: '
         '${(pub.stderr as String).trim()}',
+      );
+      return 2;
+    }
+    return 0;
+  }
+
+  /// Adds a detached worktree of [packageDir] at [head].
+  Future<int> _addWorktree(
+    String packageDir,
+    String worktree,
+    String head,
+  ) async {
+    final add = await Process.run('git', <String>[
+      'worktree',
+      'add',
+      '--detach',
+      worktree,
+      head,
+    ], workingDirectory: packageDir).timeout(_gitTimeout);
+    if (add.exitCode != 0) {
+      stderr.writeln(
+        'mutation_gate: measure — cannot create $worktree: '
+        '${(add.stderr as String).trim()}',
       );
       return 2;
     }
@@ -338,12 +445,15 @@ extension _GateCommandMeasure on GateCommand {
         continue;
       }
       final grade = MutationGrade.parse(report.readAsStringSync());
-      final killed = grade.mutants.where((MutantResult m) => m.killed).length;
-      mutants += grade.mutants.length;
-      survived += grade.mutants.length - killed;
+      // Excluded mutants are proofs of equivalence, not misses: the gate
+      // removes them from the denominator (gradeKillRate), so this summary has
+      // to as well or it disagrees with the verdict the same artifacts produce.
+      final judged = grade.mutants.length - grade.excludedCount;
+      mutants += judged;
+      survived += grade.survivors.length;
       rows.add(
-        'shard ${shard.index}: ${grade.mutants.length} mutant(s), '
-        '$killed killed, ${grade.mutants.length - killed} undetected',
+        'shard ${shard.index}: $judged mutant(s), '
+        '${grade.killedCount} killed, ${grade.survivors.length} undetected',
       );
     }
     if (rows.isEmpty) return null;
@@ -356,4 +466,60 @@ extension _GateCommandMeasure on GateCommand {
         '(${percent.toStringAsFixed(2)}%), $missing shard(s) without a report, '
         '${scopeFiles.length} scoped file(s)';
   }
+
+  /// The unique, filesystem-safe namespace one package's worktrees and
+  /// artifacts live under.
+  ///
+  /// The basename is not an identity: `apps/core` and `packages/core` would
+  /// share a worktree set and an artifact root, so the second package would
+  /// resume from the first's reports and summarize the wrong mutants under its
+  /// own head. The root-relative path is unique within one root; a package
+  /// outside it keeps its absolute path. Returns null when nothing is left to
+  /// name the measurement with.
+  String? _measureNamespace(String packageDir, String root) {
+    final dir = packageDir.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
+    final prefix = root.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
+    var relative = dir;
+    if (dir == prefix) {
+      relative = '';
+    } else if (prefix.isNotEmpty && dir.startsWith('$prefix/')) {
+      relative = dir.substring(prefix.length + 1);
+    }
+    final slug = relative
+        .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-')
+        .replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
+    if (slug.isNotEmpty) return slug;
+    final basename = dir.split('/').last;
+    return basename.isEmpty ? null : basename;
+  }
+}
+
+/// A [Stdout] that forwards writes to the real one and copies them into the
+/// shard log `--progress` reads.
+///
+/// The sweep streams through `stdout.write`, so the two streaming writes are
+/// what carry the engine's progress; any other member is unsupported in the
+/// tee's zone instead of silently writing nowhere.
+final class _TeeStdout implements Stdout {
+  _TeeStdout(this._out, this._log);
+
+  final Stdout _out;
+  final IOSink _log;
+
+  @override
+  void write(Object? object) {
+    _out.write(object);
+    _log.write(object);
+  }
+
+  @override
+  void writeln([Object? object = '']) {
+    _out.writeln(object);
+    _log.writeln(object);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
+    'the shard-log tee carries writes only: ${invocation.memberName}',
+  );
 }

@@ -72,7 +72,10 @@ final class MeasurePlan {
   /// The checkout the shards are created from and the scope is read from.
   final String packageDir;
 
-  /// The package's directory name, which prefixes every worktree.
+  /// The measurement's namespace, which prefixes every worktree and, through
+  /// [artifactRoot], every artifact directory. Unique per package: a basename
+  /// alone would let `apps/core` and `packages/core` resume from each other's
+  /// reports.
   final String name;
 
   /// Where the shard artifact directories live (`<artifactRoot>/mutation-shard-N`).
