@@ -141,7 +141,8 @@ extension _GateCommandMeasure on GateCommand {
     for (var start = 0; start < pending.length; start += plan.parallel) {
       final batch = pending.skip(start).take(plan.parallel).toList();
       final codes = await Future.wait(<Future<int>>[
-        for (final shard in batch) _sweepShard(shard, scope, partition, head),
+        for (final shard in batch)
+          _sweepShard(packageDir, shard, scope, partition, head),
       ]);
       for (var index = 0; index < codes.length; index++) {
         if (codes[index] != 0) {
@@ -169,6 +170,7 @@ extension _GateCommandMeasure on GateCommand {
   /// Prepares one shard's worktree and sweeps it, writing the three artifacts
   /// `--aggregate-shards` reads.
   Future<int> _sweepShard(
+    String packageDir,
     MeasureShard shard,
     MutationScope scope,
     ShardPlan partition,
@@ -184,7 +186,7 @@ extension _GateCommandMeasure on GateCommand {
       partition.emitConfig(scope: scope, shardIndex: shard.index),
     );
 
-    final prepared = await _prepareWorktree(shard.worktree);
+    final prepared = await _prepareWorktree(packageDir, shard.worktree);
     if (prepared != 0) return prepared;
 
     log(
@@ -210,8 +212,15 @@ extension _GateCommandMeasure on GateCommand {
     return code;
   }
 
-  /// Creates or reuses [worktree] at HEAD and resolves its dependencies once.
-  Future<int> _prepareWorktree(String worktree) async {
+  /// Creates or reuses [worktree] at the measured package's HEAD and resolves
+  /// its dependencies once.
+  ///
+  /// The worktree is added **from [packageDir]**, never from the current
+  /// directory: a worktree belongs to the repository it was added from, and the
+  /// wrong parent silently sweeps a different tree (the smoke test caught
+  /// exactly that — a shard of `/tmp/mg-smoke` ran against this package's
+  /// sources and answered `lib/smoke.dart not found`).
+  Future<int> _prepareWorktree(String packageDir, String worktree) async {
     final exists = Directory(worktree).existsSync();
     if (!exists) {
       final add = await Process.run('git', <String>[
@@ -220,7 +229,7 @@ extension _GateCommandMeasure on GateCommand {
         '--detach',
         worktree,
         'HEAD',
-      ], workingDirectory: Directory.current.path).timeout(_gitTimeout);
+      ], workingDirectory: packageDir).timeout(_gitTimeout);
       if (add.exitCode != 0) {
         stderr.writeln(
           'mutation_gate: measure — cannot create $worktree: '
