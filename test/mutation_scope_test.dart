@@ -434,4 +434,21 @@ void main() {
       },
     );
   });
+
+  group('ScopeExclusion', () {
+    test('toString carries the pattern and every attribute', () {
+      // The proof reads back in the inert-exclusions listing: a lost reason or
+      // owner leaves an equivalent-mutant argument nobody can re-derive.
+      expect(
+        const ScopeExclusion(
+          pattern: 'a.*',
+          dotAll: true,
+          reason: 'unobservable',
+          owner: 'gate',
+        ).toString(),
+        'a.* (dotAll) — reason: unobservable — owner: gate',
+      );
+      expect(const ScopeExclusion(pattern: 'b').toString(), 'b');
+    });
+  });
 }

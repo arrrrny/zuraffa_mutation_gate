@@ -99,6 +99,17 @@
     <regex pattern="(?&lt;=\|\|) base"/>
     <regex pattern="(?&lt;=base )=="/>
     <regex pattern="(?&lt;=final base = root\.replaceFirst\(RegExp\(r'/)\+(?=\$&apos;)"/>
+    <!-- `globToRegExp` advances `i` by the length of the token it consumed.
+         `+=` rewritten to `=` never advances: `i = 1` appends to the buffer
+         forever once the else arm runs (measured: 7.9 GB RSS in three
+         minutes), and `i = 2` does the same on a glob with `**` at offset 2.
+         The number's sign rewrite (`i += -N`) walks backwards and can cycle
+         between positions instead of reaching the negative index that would
+         throw, so it can hang too. A hang is not an assertion a test can
+         make, and the grader counts a timeout as not-killed: the span is
+         excluded rather than left to fail every sweep. -->
+    <regex pattern="i \+= 2;(?=\n\s*\} else \{)"/>
+    <regex pattern="i \+= 1;(?=\n\s*\}\n\s*\}\n\s*buffer\.write\(r'\$'\))"/>
     <regex pattern="typedef SweepRunner = Future&lt;int&gt; Function\(.*?\);" dotAll="true"/>
     <regex pattern="index &gt;= plan\.count"/>
     <regex pattern="\?\? 'mutation-out'"/>
