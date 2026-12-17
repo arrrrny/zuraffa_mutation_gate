@@ -425,6 +425,25 @@ void main() {
       );
       expect(lines.join('\n'), contains('restored'));
     });
+
+    test('--restore unstages before it checks out', () async {
+      // A staged edit lives in the index, and `checkout -- .` copies the INDEX
+      // over the work tree: without the reset first, "restore" restores the
+      // edit it was asked to undo.
+      _write(root, 'tracked.dart', '// staged edit\n');
+      _git(root, <String>['add', 'tracked.dart']);
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--root', root.path, 'tree-guard', '--restore']);
+
+      expect(code, 0);
+      expect(
+        File('${root.path}/tracked.dart').readAsStringSync(),
+        '// original\n',
+      );
+      expect(lines.join('\n'), contains('restored'));
+    });
   });
 
   group('zmutation_gate ratchet', () {

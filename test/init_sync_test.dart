@@ -337,6 +337,10 @@ void main() {
       expect(synced, isNot(contains('ghost.dart')));
       expect(synced, contains('<!-- keep this comment -->'));
       expect(
+        lines.join('\n'),
+        contains('1 added, 1 pruned -> mutation-scope.xml'),
+      );
+      expect(
         synced,
         contains(
           '<command group="test" expected-return="0">dart test</command>',
@@ -375,9 +379,119 @@ void main() {
 
       expect(code, 0);
       expect(read('mutation-scope.xml'), before);
+      expect(
+        lines.join('\n'),
+        contains('would add 1 and prune 1 entr(y/ies) in mutation-scope.xml'),
+      );
       expect(lines.join('\n'), contains('+ lib/src/new.dart'));
       expect(lines.join('\n'), contains('- lib/src/ghost.dart'));
     });
+
+    test('a weights table is called out for re-measuring', () async {
+      write('lib/src/new.dart', 'int fresh() => 1;\n');
+      write('mutation-weights.txt', 'lib/src/new.dart 1\n');
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2"><files></files></mutations>',
+      );
+      lines = <String>[];
+
+      final (code, _, _) = await run(<String>['sync']);
+
+      expect(code, 0);
+      expect(
+        lines.join('\n'),
+        contains(
+          'mutation-weights.txt exists -- re-measure it so the table '
+          'describes the new scope',
+        ),
+      );
+    });
+
+    test('rewrites the files block byte for byte, keeping its text', () async {
+      write('lib/src/kept.dart', 'int kept() => 1;\n');
+      write('lib/src/new.dart', 'int fresh() => 1;\n');
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <!-- inside the block -->\n'
+            '    <file>lib/src/kept.dart</file>\n'
+            '    <file>lib/src/ghost.dart</file>\n'
+            '  </files>\n'
+            '  <commands>\n'
+            '    <command group="test" expected-return="0">dart test</command>\n'
+            '  </commands>\n'
+            '</mutations>\n',
+      );
+
+      final (code, _, _) = await run(<String>['sync']);
+
+      expect(code, 0);
+      expect(
+        read('mutation-scope.xml'),
+        '<mutations version="1.2">\n'
+        '  <files>\n'
+        '    <!-- inside the block -->\n'
+        '    <file>lib/src/kept.dart</file>\n'
+        '    <file>lib/src/new.dart</file>\n'
+        '  </files>\n'
+        '  <commands>\n'
+        '    <command group="test" expected-return="0">dart test</command>\n'
+        '  </commands>\n'
+        '</mutations>\n',
+      );
+    });
+
+    test('a CDATA section is masked, not scanned as markup', () async {
+      write('lib/src/new.dart', 'int fresh() => 1;\n');
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2">'
+            '<files><file>lib/src/ghost.dart</file></files>'
+            '<![CDATA[first <files>not a block</files>]]>'
+            '<commands/></mutations>',
+      );
+
+      final (code, _, _) = await run(<String>['sync']);
+
+      expect(code, 0);
+      expect(
+        read('mutation-scope.xml'),
+        '<mutations version="1.2"><files>\n'
+        '    <file>lib/src/new.dart</file>\n'
+        '  </files><![CDATA[first <files>not a block</files>]]>'
+        '<commands/></mutations>',
+      );
+    });
+
+    test('a > in an entry is text, not the block delimiter', () async {
+      // `>` is legal in XML text and in a Unix file name: a matcher that reads
+      // it as the end of `files>` rewrites the document from inside an entry.
+      write('lib/src/files>one.dart', 'int one() => 1;\n');
+      write('lib/src/new.dart', 'int fresh() => 1;\n');
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <file>lib/src/files>one.dart</file>\n'
+            '  </files>\n'
+            '</mutations>\n',
+      );
+
+      final (code, _, _) = await run(<String>['sync']);
+
+      expect(code, 0);
+      expect(
+        read('mutation-scope.xml'),
+        '<mutations version="1.2">\n'
+        '  <files>\n'
+        '    <file>lib/src/files&gt;one.dart</file>\n'
+        '    <file>lib/src/new.dart</file>\n'
+        '  </files>\n'
+        '</mutations>\n',
+      );
+    }, skip: Platform.isWindows);
 
     test('--workspace discovers federated packages', () async {
       write('pubspec.yaml', 'name: root\nworkspace:\n  - packages/foo\n');

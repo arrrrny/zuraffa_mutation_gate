@@ -109,6 +109,25 @@
          the literal to `'<*commands>'`, which has the SAME length, so the
          substring bound is unchanged and no test can distinguish it. -->
     <regex pattern="'&lt;/commands&gt;'\.length"/>
+    <!-- `'</files>'.length` is 8 whatever the bytes, for the same reason: the
+         mutation rewrites the literal to `'<*files>'`, which is the SAME
+         length, so the inner span of the block is unchanged. -->
+    <regex pattern="'&lt;/files&gt;'\.length"/>
+    <!-- `_maskedXml`'s CDATA search starts after the nine-character opener.
+         The mutation starts nine characters BEFORE it: when an earlier `]]>`
+         exists, `indexOf` returns it, `stop` lands behind `index`, the padding
+         is empty and the loop walks forward to the same CDATA again forever;
+         when none exists, the search finds the same closer and the output is
+         byte-identical. Only non-termination distinguishes it, and a
+         non-terminating run is not an assertion a test can make. -->
+    <regex pattern="index \+ 9\)"/>
+    <!-- The CDATA stop is `end + 3`, the length of `]]>`. With `end - 3` the
+         loop re-reads the six characters before the closer as text: the window
+         sits inside a masked section (every character before it is padding) and
+         ends with `>`, so it can neither open nor close a `<files>` block, and
+         the block matcher's wildcard spans it either way. The masked string is
+         consumed by nothing else. -->
+    <regex pattern="(?&lt;=indexOf\('\]\]&gt;', index \+ 9\);\n\s*stop = end &lt; 0 \? source\.length : end )\+ 3;"/>
     <!-- The ratchet's scratch paths: each literal is both the write and the
          read of the same file inside one run, and the whole work directory is
          deleted in a finally, so nothing outside ever sees the spelling. -->
