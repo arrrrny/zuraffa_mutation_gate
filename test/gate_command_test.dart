@@ -3269,6 +3269,164 @@ Future<void> main() async {
       expect(err, contains('is not a mutation_test report'));
     });
 
+    test('--json reports the kill rate with its arguments in order', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="killed"/>'
+          '<testcase classname="lib/a.dart:2" name="survivor"><failure/></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--json',
+          '--min-kill-rate',
+          '60',
+        ],
+      );
+
+      // Two packages, two judged each: 4 judged, 2 survivors -> 50%.
+      expect(code, 1);
+      final document = jsonDecode(
+        lines.lastWhere((String line) => line.trimLeft().startsWith('{')),
+      ) as Map<String, Object?>;
+      expect(document['killRate'], 50);
+      expect(document['passed'], isFalse);
+    });
+
+    test('--json: the kill-rate floor is inclusive', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="killed"/>'
+          '<testcase classname="lib/a.dart:2" name="survivor"><failure/></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--json',
+          '--min-kill-rate',
+          '50',
+        ],
+      );
+
+      expect(code, 0, reason: '50% meets a 50% floor');
+      final document = jsonDecode(
+        lines.lastWhere((String line) => line.trimLeft().startsWith('{')),
+      ) as Map<String, Object?>;
+      expect(document['passed'], isTrue);
+    });
+
+    test('--json: a rate above the floor also passes', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '<testcase classname="lib/a.dart:1" name="killed"/>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final lines = <String>[];
+      final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--json',
+          '--min-kill-rate',
+          '60',
+        ],
+      );
+
+      expect(code, 0, reason: '100% clears a 60% floor');
+      final document = jsonDecode(
+        lines.lastWhere((String line) => line.trimLeft().startsWith('{')),
+      ) as Map<String, Object?>;
+      expect(document['passed'], isTrue);
+    });
+
+    test('a package report with no mutants fails and says so', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml')
+            .writeAsStringSync('<testsuites><testsuite/></testsuites>');
+        return 0;
+      }
+
+      final lines = <String>[];
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(sweepRunner: runner, log: lines.add),
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'mutation-out',
+          '--json',
+        ],
+      );
+
+      expect(code, 1);
+      expect(err, contains('recorded 0 mutants'));
+      final document = jsonDecode(
+        lines.lastWhere((String line) => line.trimLeft().startsWith('{')),
+      ) as Map<String, Object?>;
+      expect(jsonEncode(document['failures']), contains('recorded 0 mutants'));
+    });
+
+    test(
+      'a malformed package report is carried into the JSON failures',
+      () async {
+        Future<int> runner(String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync('<x>');
+          return 0;
+        }
+
+        final lines = <String>[];
+        final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
+          <String>[
+            '--run',
+            'mutation-scope.xml',
+            '--out',
+            'mutation-out',
+            '--json',
+          ],
+        );
+
+        expect(code, 2);
+        final jsonLine = lines.lastWhere(
+          (String line) => line.trimLeft().startsWith('{'),
+        );
+        final report = jsonDecode(jsonLine) as Map<String, Object?>;
+        expect(report['failures'], hasLength(2));
+        expect(
+          jsonEncode(report['failures']),
+          contains('not a mutation_test report'),
+        );
+      },
+    );
+
     test('an excluded mutant leaves the denominator', () async {
       Future<int> runner(String config, String out, String package) async {
         Directory(out).createSync(recursive: true);
