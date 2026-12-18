@@ -57,8 +57,30 @@ void main() {
     });
 
     test('rejects a shard count or width below one', () {
-      expect(() => build(count: 0), throwsArgumentError);
-      expect(() => build(parallel: 0), throwsArgumentError);
+      expect(
+        () => build(count: 0),
+        throwsA(
+          isA<ArgumentError>()
+              .having((ArgumentError e) => e.name, 'name', 'count')
+              .having(
+                (ArgumentError e) => e.message,
+                'message',
+                'must be at least 1',
+              ),
+        ),
+      );
+      expect(
+        () => build(parallel: 0),
+        throwsA(
+          isA<ArgumentError>()
+              .having((ArgumentError e) => e.name, 'name', 'parallel')
+              .having(
+                (ArgumentError e) => e.message,
+                'message',
+                'must be at least 1',
+              ),
+        ),
+      );
     });
   });
 
