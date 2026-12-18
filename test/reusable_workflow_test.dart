@@ -146,11 +146,20 @@ void main() {
       expect(detect, hasLength(1), reason: 'guard carries one detection step');
       final script = detect.single['run'] as String;
 
-      Future<bool> detects(String? manifest, {String flutter = 'auto'}) async {
+      Future<bool> detects(
+        String? manifest, {
+        String flutter = 'auto',
+        Map<String, String> extra = const <String, String>{},
+      }) async {
         final dir = await Directory.systemTemp.createTemp('mutation_gate_sdk_');
         addTearDown(() => dir.delete(recursive: true));
         if (manifest != null) {
           File('${dir.path}/pubspec.yaml').writeAsStringSync(manifest);
+        }
+        for (final MapEntry<String, String> file in extra.entries) {
+          File('${dir.path}/${file.key}')
+            ..createSync(recursive: true)
+            ..writeAsStringSync(file.value);
         }
         final output = File('${dir.path}/github-output')..writeAsStringSync('');
         final result = await Process.run(
@@ -197,6 +206,51 @@ void main() {
       );
       expect(
         await detects(
+          'environment:\n  sdk: ^3.13.0\nworkspace:\n  - packages/flutter_pkg\n',
+          extra: <String, String>{
+            'packages/flutter_pkg/pubspec.yaml':
+                'dependencies:\n  flutter:\n    sdk: flutter\n',
+          },
+        ),
+        isTrue,
+        reason:
+            'a workspace member resolves from the root, so its Flutter '
+            'dependency needs Flutter',
+      );
+      expect(
+        await detects(
+          'environment:\n  sdk: ^3.13.0\nworkspace:\n  - "packages/quoted"\n',
+          extra: <String, String>{
+            'packages/quoted/pubspec.yaml':
+                'dependencies:\n  flutter_test:\n    sdk: flutter\n',
+          },
+        ),
+        isTrue,
+        reason: 'a quoted workspace entry names the same member',
+      );
+      expect(
+        await detects(
+          'environment:\n  sdk: ^3.13.0\n',
+          extra: <String, String>{
+            'packages/plugin/pubspec.yaml':
+                'environment:\n  flutter: ">=3.50.0"\n',
+          },
+        ),
+        isTrue,
+        reason: 'every packages/* manifest is part of the federated checkout',
+      );
+      expect(
+        await detects(
+          'environment:\n  sdk: ^3.13.0\nworkspace:\n  - packages/dart_pkg\n',
+          extra: <String, String>{
+            'packages/dart_pkg/pubspec.yaml': 'environment:\n  sdk: ^3.13.0\n',
+          },
+        ),
+        isFalse,
+        reason: 'a pure-Dart workspace keeps the Dart SDK',
+      );
+      expect(
+        await detects(
           'dependencies:\n  flutter:\n    sdk: flutter\n',
           flutter: 'false',
         ),
@@ -207,6 +261,19 @@ void main() {
         await detects(null, flutter: 'true'),
         isTrue,
         reason: 'an explicit true needs no manifest',
+      );
+    });
+
+    test('the guard exports the detection step as is_flutter', () {
+      final guard =
+          (workflow['jobs'] as Map<Object?, Object?>)['guard']
+              as Map<Object?, Object?>;
+      expect(
+        (guard['outputs'] as Map<Object?, Object?>)['is_flutter'],
+        r'${{ steps.sdk.outputs.is_flutter }}',
+        reason:
+            'every sweeping job reads this output: a null keeps the Dart '
+            'step running and the Flutter step off for a Flutter caller',
       );
     });
   });

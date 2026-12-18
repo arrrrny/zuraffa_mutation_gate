@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- **The reusable workflow's `auto` SDK detection reads every manifest the
+  resolution reads.** A pub workspace resolves its members from the root, so a
+  pure-Dart root with one Flutter member still cannot resolve under the
+  standalone Dart SDK. `auto` now scans the root `pubspec.yaml`, each
+  `workspace:` entry and every `packages/*` package before choosing. A test
+  also pins the guard's `is_flutter` output to the detection step, so renaming
+  that step can no longer silently regress a Flutter caller to the Dart SDK.
+
 ## [0.12.1] - 2026-12-18
 
 ### Fixed
