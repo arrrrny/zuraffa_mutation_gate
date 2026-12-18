@@ -200,8 +200,11 @@ jobs:
 ```
 
 Inputs: `mode` (`diff` | `sharded`), `auto-scope`, `auto-workspace`, `shards`,
-`min-kill-rate`, `aggregate-shards`, `base-ref`, `scope`, `weights`. `diff`
-emits the changed slice and sweeps it; `sharded` expands `shards` into a matrix,
+`min-kill-rate`, `aggregate-shards`, `base-ref`, `scope`, `weights`, `flutter`.
+`flutter` (`auto` | `true` | `false`, default `auto`) provisions the Flutter SDK
+instead of the standalone Dart SDK when the caller's pubspec declares a Flutter
+dependency or `environment.flutter`; a pure-Dart caller keeps the Dart SDK.
+`diff` emits the changed slice and sweeps it; `sharded` expands `shards` into a matrix,
 sweeps and grades each shard, then (with `aggregate-shards`) grades the
 downloaded artifacts together via `--aggregate-shards --shards <n>
 --expect-head <sha>`. Every sweeping job restores the tree it mutated with

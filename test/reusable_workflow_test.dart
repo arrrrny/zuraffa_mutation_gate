@@ -78,6 +78,138 @@ void main() {
       reason: 'one restore per sweeping job',
     );
   });
+
+  group('SDK provisioning', () {
+    const sweepingJobs = <String>['diff', 'shards', 'aggregate'];
+
+    List<Map<Object?, Object?>> stepsOf(String job) {
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+      final steps =
+          (jobs[job] as Map<Object?, Object?>)['steps'] as List<Object?>;
+      return steps.cast<Map<Object?, Object?>>();
+    }
+
+    test('both SDK actions are commit-pinned and mutually exclusive', () {
+      final condition = RegExp(
+        r"needs\.guard\.outputs\.is_flutter\s*(==|!=)\s*'true'",
+      );
+      for (final job in sweepingJobs) {
+        final steps = stepsOf(job);
+        final dart = steps
+            .where((s) => '${s['uses']}'.startsWith('dart-lang/setup-dart@'))
+            .toList();
+        final flutter = steps
+            .where((s) => '${s['uses']}'.startsWith('subosito/flutter-action@'))
+            .toList();
+        expect(dart, hasLength(1), reason: '$job: one Dart provisioning step');
+        expect(
+          flutter,
+          hasLength(1),
+          reason: '$job: one Flutter provisioning step',
+        );
+        for (final action in <Map<Object?, Object?>>[...dart, ...flutter]) {
+          expect(
+            '${action['uses']}',
+            matches(RegExp(r'@[0-9a-f]{40}$')),
+            reason: '$job: ${action['uses']} is not commit-pinned',
+          );
+        }
+        final dartCondition = condition.firstMatch('${dart.single['if']}');
+        final flutterCondition = condition.firstMatch(
+          '${flutter.single['if']}',
+        );
+        expect(
+          dartCondition,
+          isNotNull,
+          reason: '$job: the Dart step does not read is_flutter',
+        );
+        expect(
+          flutterCondition,
+          isNotNull,
+          reason: '$job: the Flutter step does not read is_flutter',
+        );
+        expect(
+          dartCondition!.group(1),
+          '!=',
+          reason: '$job: Dart runs only when the caller is not Flutter',
+        );
+        expect(
+          flutterCondition!.group(1),
+          '==',
+          reason: '$job: Flutter runs only when the caller is Flutter',
+        );
+      }
+    });
+
+    test('the guard detects Flutter from the caller manifest', () async {
+      final detect = stepsOf('guard').where((s) => s['id'] == 'sdk').toList();
+      expect(detect, hasLength(1), reason: 'guard carries one detection step');
+      final script = detect.single['run'] as String;
+
+      Future<bool> detects(String? manifest, {String flutter = 'auto'}) async {
+        final dir = await Directory.systemTemp.createTemp('mutation_gate_sdk_');
+        addTearDown(() => dir.delete(recursive: true));
+        if (manifest != null) {
+          File('${dir.path}/pubspec.yaml').writeAsStringSync(manifest);
+        }
+        final output = File('${dir.path}/github-output')..writeAsStringSync('');
+        final result = await Process.run(
+          'bash',
+          <String>['-c', script],
+          workingDirectory: dir.path,
+          environment: <String, String>{
+            'FLUTTER_INPUT': flutter,
+            'GITHUB_OUTPUT': output.path,
+          },
+        );
+        expect(
+          result.exitCode,
+          0,
+          reason: 'detection failed: ${result.stderr}',
+        );
+        final lines = output
+            .readAsLinesSync()
+            .where((line) => line.startsWith('is_flutter='))
+            .toList();
+        expect(lines, hasLength(1), reason: 'one is_flutter output');
+        return lines.single.substring('is_flutter='.length) == 'true';
+      }
+
+      expect(
+        await detects('dependencies:\n  flutter:\n    sdk: flutter\n'),
+        isTrue,
+        reason: 'a Flutter dependency cannot resolve under standalone Dart',
+      );
+      expect(
+        await detects('environment:\n  sdk: ^3.13.0\n  flutter: ">=3.50.0"\n'),
+        isTrue,
+        reason: 'environment.flutter declares the Flutter SDK',
+      );
+      expect(
+        await detects('environment:\n  sdk: ^3.13.0\n'),
+        isFalse,
+        reason: 'a pure Dart caller keeps the Dart SDK',
+      );
+      expect(
+        await detects('flutter:\n  uses-material-design: true\n'),
+        isFalse,
+        reason: 'the top-level flutter block is registration metadata',
+      );
+      expect(
+        await detects(
+          'dependencies:\n  flutter:\n    sdk: flutter\n',
+          flutter: 'false',
+        ),
+        isFalse,
+        reason: 'an explicit false overrides detection',
+      );
+      expect(
+        await detects(null, flutter: 'true'),
+        isTrue,
+        reason: 'an explicit true needs no manifest',
+      );
+    });
+  });
 }
 
 /// The package root, resolved from the package URI rather than the process
