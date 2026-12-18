@@ -494,7 +494,9 @@ void main() {
       for (final file in files) {
         for (var i = 0; i < (mass[file] ?? 1); i += 1) {
           rows.write(
-            '<testcase classname="$file:${i + 1}" name="builtin.op.leq"/>',
+            '<testcase classname="$file:${i + 1}" name="builtin.op.leq">'
+            '<failure type="undetected">Original line: int x = 1;'
+            '\nMutation: int x = 2;</failure></testcase>',
           );
         }
       }
