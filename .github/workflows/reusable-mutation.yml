@@ -19,6 +19,11 @@ name: reusable-mutation
 # The caller must have `mutation_test` and `zuraffa_mutation_gate` as dev
 # dependencies, and its test command must be declared in the scope (or implied
 # by its pubspec for --auto-scope).
+#
+# A Flutter caller is provisioned Flutter instead of the standalone Dart SDK:
+# a package that depends on the Flutter SDK cannot resolve under Dart alone
+# ("Because <pkg> requires the Flutter SDK, version solving failed"). The
+# caller's pubspec decides by default; `flutter: true|false` forces either SDK.
 
 on:
   workflow_call:
@@ -59,6 +64,10 @@ on:
         description: 'Mass table for mode: sharded'
         type: string
         default: mutation-weights.txt
+      flutter:
+        description: 'Provision Flutter: auto (detect from pubspec.yaml), true or false'
+        type: string
+        default: auto
 
 # Least privilege: the gate reads the checkout, sweeps it and uploads its own
 # report. It never writes to the repository.
@@ -70,6 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       base: ${{ steps.base.outputs.base }}
+      is_flutter: ${{ steps.sdk.outputs.is_flutter }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -82,6 +92,50 @@ jobs:
             diff|sharded) ;;
             *) echo "unknown mode '$MODE'"; exit 2 ;;
           esac
+      - id: sdk
+        name: Detect the caller's SDK (Flutter or Dart)
+        env:
+          FLUTTER_INPUT: ${{ inputs.flutter }}
+        run: |
+          set -euo pipefail
+          case "$FLUTTER_INPUT" in
+            true) is_flutter=true ;;
+            false) is_flutter=false ;;
+            auto)
+              # A Flutter caller cannot resolve under a standalone Dart SDK
+              # ("Because <pkg> requires the Flutter SDK, version solving
+              # failed"), so its manifest decides: a Flutter dependency in a
+              # dependency section, or an environment.flutter constraint. The
+              # top-level `flutter:` registration block alone is metadata.
+              if [ -f pubspec.yaml ] && awk '
+                /^[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*:/ {
+                  section = $0; sub(/[[:space:]]*:.*/, "", section); next
+                }
+                /^[[:space:]]+/ {
+                  line = $0; sub(/[[:space:]]*#.*/, "", line)
+                  key = line
+                  sub(/^[[:space:]]+/, "", key); sub(/[[:space:]]*:.*/, "", key)
+                  dependency = section == "dependencies" \
+                    || section == "dev_dependencies" \
+                    || section == "dependency_overrides"
+                  if ((dependency || section == "environment") && key == "flutter") { found = 1; exit }
+                  if (dependency && key ~ /^flutter_(test|driver|localizations|web_plugins)$/) { found = 1; exit }
+                  if (dependency && key == "sdk" && line ~ /:[[:space:]]*flutter[[:space:]]*$/) { found = 1; exit }
+                }
+                END { exit(found ? 0 : 1) }
+              ' pubspec.yaml; then
+                is_flutter=true
+              else
+                is_flutter=false
+              fi
+              ;;
+            *)
+              echo "flutter must be auto, true or false, not '$FLUTTER_INPUT'" >&2
+              exit 2
+              ;;
+          esac
+          echo "is_flutter=$is_flutter" >> "$GITHUB_OUTPUT"
+          echo "SDK: $([ "$is_flutter" = true ] && echo Flutter || echo Dart)"
       - name: The tree must be clean before a sweep mutates it
         run: |
           dirty="$(git status --porcelain --untracked-files=no)"
@@ -115,8 +169,13 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: needs.guard.outputs.is_flutter != 'true'
         with:
           sdk: stable
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        if: needs.guard.outputs.is_flutter == 'true'
+        with:
+          channel: stable
       - name: The tree must be clean before the sweep
         run: |
           dirty="$(git status --porcelain --untracked-files=no)"
@@ -196,8 +255,13 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: needs.guard.outputs.is_flutter != 'true'
         with:
           sdk: stable
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        if: needs.guard.outputs.is_flutter == 'true'
+        with:
+          channel: stable
       - name: The tree must be clean before the sweep
         run: |
           dirty="$(git status --porcelain --untracked-files=no)"
@@ -270,8 +334,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: needs.guard.outputs.is_flutter != 'true'
         with:
           sdk: stable
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        if: needs.guard.outputs.is_flutter == 'true'
+        with:
+          channel: stable
       - run: dart pub get
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
