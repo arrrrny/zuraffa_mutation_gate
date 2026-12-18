@@ -141,6 +141,7 @@ extension _GateCommandMeasure on GateCommand {
         count: shardCount,
         weights: weights.byPath,
         lineWeights: weights.linesByPath,
+        lineSpans: weights.spansByPath,
         budget: _shardBudget(global),
       );
     } on FormatException catch (error) {

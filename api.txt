@@ -112,10 +112,12 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
   MutationWeights (class extends Object, final):
     header (static const getter: String = '# Mutant-mass weights for zmutation_gate')
     linePrefix (static const getter: String = '# mutant-line')
-    new (const constructor: MutationWeights Function(Map<String, int>, [Map<String, Map<int, int>> = {}]))
+    spanPrefix (static const getter: String = '# mutant-span')
+    new (const constructor: MutationWeights Function(Map<String, int>, [Map<String, Map<int, int>> = {}, Map<String, Map<int, int>> = {}]))
     parse (constructor: MutationWeights Function(String))
     byPath (getter: Map<String, int>)
     linesByPath (getter: Map<String, Map<int, int>>)
+    spansByPath (getter: Map<String, Map<int, int>>)
     encode (method: String Function())
     merged (method: MutationWeights Function(MutationWeights))
   ScopeExclusion (class extends Object, final):
@@ -146,7 +148,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
   ShardPlan (class extends Object, final):
     withCommandTimeout (static method: String Function(String, int))
     new (const constructor: ShardPlan Function(List<List<ShardUnit>>))
-    partition (constructor: ShardPlan Function({int? budget, required int count, required Iterable<String> files, Map<String, Map<int, int>> lineWeights = {}, String Function(String)? weightKey, Map<String, int> weights = {}}))
+    partition (constructor: ShardPlan Function({int? budget, required int count, required Iterable<String> files, Map<String, Map<int, int>> lineSpans = {}, Map<String, Map<int, int>> lineWeights = {}, String Function(String)? weightKey, Map<String, int> weights = {}}))
     assigned (getter: List<String>)
     count (getter: int)
     shards (getter: List<List<String>>)

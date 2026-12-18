@@ -191,4 +191,98 @@ lib/b.dart 2
       }
     });
   });
+
+  group('MutationWeights spans', () {
+    test('reads "# mutant-span <path> <start> <end>" rows', () {
+      final weights = MutationWeights.parse('''
+# Mutant-mass weights for zmutation_gate
+lib/a.dart 5
+# mutant-line lib/a.dart 12 3
+# mutant-span lib/a.dart 12 20
+''');
+
+      expect(weights.spansByPath, <String, Map<int, int>>{
+        'lib/a.dart': <int, int>{12: 20},
+      });
+    });
+
+    test('encode writes span rows after the per-line rows, sorted', () {
+      final encoded = MutationWeights(
+        <String, int>{'lib/a.dart': 5},
+        <String, Map<int, int>>{
+          'lib/a.dart': <int, int>{40: 2, 12: 3},
+        },
+        <String, Map<int, int>>{
+          'lib/a.dart': <int, int>{40: 44, 12: 20},
+        },
+      ).encode();
+
+      expect(encoded, '''
+# Mutant-mass weights for zmutation_gate
+# <repo-relative path> <mutant count>
+lib/a.dart 5
+# mutant-line lib/a.dart 12 3
+# mutant-line lib/a.dart 40 2
+# mutant-span lib/a.dart 12 20
+# mutant-span lib/a.dart 40 44
+''');
+    });
+
+    test('a parsed table re-encodes to the same bytes', () {
+      final source = MutationWeights.parse(
+        'lib/a.dart 5\n# mutant-line lib/a.dart 12 3\n'
+        '# mutant-span lib/a.dart 12 20\n',
+      ).encode();
+
+      expect(MutationWeights.parse(source).encode(), source);
+    });
+
+    test('merge keeps the farther span instead of adding them', () {
+      final merged =
+          MutationWeights(
+            <String, int>{'lib/a.dart': 2},
+            <String, Map<int, int>>{
+              'lib/a.dart': <int, int>{10: 1},
+            },
+            <String, Map<int, int>>{
+              'lib/a.dart': <int, int>{10: 14},
+            },
+          ).merged(
+            MutationWeights(
+              <String, int>{'lib/a.dart': 3},
+              <String, Map<int, int>>{
+                'lib/a.dart': <int, int>{10: 2},
+              },
+              <String, Map<int, int>>{
+                'lib/a.dart': <int, int>{10: 12},
+              },
+            ),
+          );
+
+      expect(merged.spansByPath, <String, Map<int, int>>{
+        'lib/a.dart': <int, int>{10: 14},
+      });
+    });
+
+    test('a malformed span row is a FormatException naming it', () {
+      for (final row in <String>[
+        '# mutant-span',
+        '# mutant-span lib/a.dart 0 3',
+        '# mutant-span lib/a.dart 12',
+        '# mutant-span lib/a.dart 12 9',
+      ]) {
+        expect(
+          () => MutationWeights.parse('$row\n'),
+          throwsA(
+            isA<FormatException>().having(
+              (FormatException error) => error.message,
+              'message',
+              contains('mutant-span'),
+            ),
+          ),
+          reason: row,
+        );
+      }
+    });
+  });
 }

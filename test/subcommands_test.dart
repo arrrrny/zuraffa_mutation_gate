@@ -969,7 +969,13 @@ void main() {
             '# mutant-line lib/heavy.dart 30 50\n'
             '# mutant-line lib/heavy.dart 40 50\n'
             '# mutant-line lib/heavy.dart 50 50\n'
-            '# mutant-line lib/heavy.dart 60 50\n',
+            '# mutant-line lib/heavy.dart 60 50\n'
+            '# mutant-span lib/heavy.dart 10 10\n'
+            '# mutant-span lib/heavy.dart 20 20\n'
+            '# mutant-span lib/heavy.dart 30 30\n'
+            '# mutant-span lib/heavy.dart 40 40\n'
+            '# mutant-span lib/heavy.dart 50 50\n'
+            '# mutant-span lib/heavy.dart 60 60\n',
       );
     });
 

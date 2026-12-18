@@ -207,6 +207,7 @@ extension _GateCommandShardPlan3 on GateCommand {
     count: count,
     weights: weights.byPath,
     lineWeights: weights.linesByPath,
+    lineSpans: weights.spansByPath,
     budget: _shardBudget(options),
   );
 }

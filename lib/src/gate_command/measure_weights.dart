@@ -67,6 +67,10 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     // The same census rows carry the line each mutant sits on, which is what
     // lets a budget-aware plan divide one file instead of assigning it whole.
     final lineCounts = <String, Map<int, int>>{};
+    // And how far each mutant reaches, because a `<lines>` whitelist is checked
+    // against a match's start AND end: a range boundary inside one mutant
+    // makes both neighbours reject it, and it is swept by no shard at all.
+    final spans = <String, Map<int, int>>{};
     for (final mutant in grade.mutants) {
       final file = MutationScope.normalizePath(mutant.file);
       counts[file] = (counts[file] ?? 0) + 1;
@@ -74,6 +78,19 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       if (line != null) {
         final perLine = lineCounts.putIfAbsent(file, () => <int, int>{});
         perLine[line] = (perLine[line] ?? 0) + 1;
+        final end = _mutantSpanEnd(line, mutant.detail);
+        if (end == null) {
+          stderr.writeln(
+            'mutation_gate: cannot tell how far the mutant at $file:$line '
+            'spans (the report carries no original line), so a shard split '
+            'could silently drop it: re-run --measure-weights on a report '
+            'with failure details',
+          );
+          return 2;
+        }
+        final perStart = spans.putIfAbsent(file, () => <int, int>{});
+        final known = perStart[line];
+        if (known == null || end > known) perStart[line] = end;
       }
     }
     // A scoped file that produced no mutant is written as `0`, so an
@@ -81,7 +98,7 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     for (final file in scopeFiles) {
       counts.putIfAbsent(file, () => 0);
     }
-    final table = MutationWeights(counts, lineCounts);
+    final table = MutationWeights(counts, lineCounts, spans);
     File(outPath).writeAsStringSync(table.encode());
     final total = counts.values.fold<int>(0, (int sum, int n) => sum + n);
     log(
@@ -89,5 +106,25 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       'file(s) -> $outPath',
     );
     return 0;
+  }
+
+  /// The last line a mutant starting at [line] reaches, read from the report's
+  /// own original-line text.
+  ///
+  /// `mutation_test` writes the whole matched region between
+  /// `Original line: ` and the following `Mutation: ` marker, so its newline
+  /// count is exactly how many lines the match spans. Null when the report
+  /// carries no such text, which the caller treats as a refusal: assuming one
+  /// line is how a multi-line mutant gets lost at a range boundary.
+  static int? _mutantSpanEnd(int line, String detail) {
+    const marker = 'Original line: ';
+    final at = detail.indexOf(marker);
+    if (at < 0) return null;
+    final from = at + marker.length;
+    // The LAST marker: an original line that itself contains the marker text
+    // would otherwise shorten the span, and a shorter span is the unsafe one.
+    final to = detail.lastIndexOf('\nMutation: ');
+    if (to < from) return null;
+    return line + '\n'.allMatches(detail.substring(from, to)).length;
   }
 }

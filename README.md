@@ -75,13 +75,16 @@ any scoped source; each proof may carry `reason=` and `owner=` attributes, and
 `--shard-budget <n>` caps the mutant mass of one shard. A file heavier than
 the budget is divided into `(file, line-range)` units, using the per-line
 census `--measure-weights` writes as `# mutant-line <path> <line> <count>`
-rows, and the emitted shard manifest narrows the file with one
-`<file>…<lines begin="…" end="…"/></file>` entry per range. The shard's file
+rows and the span rows `# mutant-span <path> <start> <end>` that say how far
+each mutant reaches, and the emitted shard manifest narrows the file with one
+`<file>…<lines begin="…" end="…"/>…</file>` entry per shard carrying every
+range it owns. A range boundary is only placed where no mutant crosses it, so
+a multi-line mutant is never rejected by both neighbours. The shard's file
 list is unchanged — a split file is listed by every shard that owns a range of
 it — so `--aggregate-shards` still checks the union against the scope exactly.
-A table with no per-line rows for a heavy file, a per-line sum that disagrees
-with the file total, or a budget no packing can meet is a configuration error
-(exit 2), never a silently heavier shard.
+A table with no per-line or no span rows for a heavy file, a per-line sum that
+disagrees with the file total, or a budget no packing can meet is a
+configuration error (exit 2), never a silently heavier shard.
 
 ## Federated workspaces
 

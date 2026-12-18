@@ -75,14 +75,16 @@ final class ShardPlan {
   ///
   /// With [budget] the partition becomes a packing with a per-shard capacity:
   /// a file heavier than the budget is divided into line-range units using
-  /// [lineWeights] (the per-line census), and the plan refuses to be built
-  /// when a shard would still exceed the budget. Without [budget] nothing
-  /// changes, so an existing plan is byte-identical.
+  /// [lineWeights] (the per-line census) and [lineSpans] (how far each mutant
+  /// reaches), and the plan refuses to be built when a shard would still
+  /// exceed the budget. Without [budget] nothing changes, so an existing plan
+  /// is byte-identical.
   factory ShardPlan.partition({
     required Iterable<String> files,
     required int count,
     Map<String, int> weights = const <String, int>{},
     Map<String, Map<int, int>> lineWeights = const <String, Map<int, int>>{},
+    Map<String, Map<int, int>> lineSpans = const <String, Map<int, int>>{},
     int? budget,
     String Function(String file)? weightKey,
   }) {
@@ -122,12 +124,22 @@ final class ShardPlan {
       for (final file in sorted)
         file: lineWeights[keyOf(file)] ?? const <int, int>{},
     };
+    final lineSpanOf = <String, Map<int, int>>{
+      for (final file in sorted)
+        file: lineSpans[keyOf(file)] ?? const <int, int>{},
+    };
     final queue = <ShardUnit>[];
     for (final file in sorted) {
       queue.addAll(
         budget == null
             ? <ShardUnit>[ShardUnit(file, weightOf[file]!)]
-            : _divide(file, weightOf[file]!, lineMassOf[file]!, budget),
+            : _divide(
+                file,
+                weightOf[file]!,
+                lineMassOf[file]!,
+                lineSpanOf[file]!,
+                budget,
+              ),
       );
     }
     queue.sort((ShardUnit a, ShardUnit b) {
@@ -206,13 +218,23 @@ final class ShardPlan {
   /// One file's units under [budget]: the whole file when it fits, otherwise
   /// contiguous line ranges whose measured mass never exceeds the budget.
   ///
+  /// A range boundary is only placed where no mutant crosses it: the emitted
+  /// `<lines>` whitelist is checked against a match's start AND end, so a
+  /// mutant starting on the last line of one range and ending in the next is
+  /// rejected by both and swept by neither. [lineSpans] is the census of how
+  /// far each mutant starting at a line reaches; a file with none is refused,
+  /// because assuming one line each is exactly the silent loss this guards.
+  ///
   /// Fails closed on every way the split can be a lie: no per-line mass to
-  /// split by, a per-line table that disagrees with the file's total, or one
-  /// line carrying more mutants than the budget (a line cannot be divided).
+  /// split by, a per-line table that disagrees with the file's total, one line
+  /// carrying more mutants than the budget (a line cannot be divided), or no
+  /// segmentation that keeps every range within the budget without cutting a
+  /// span.
   static List<ShardUnit> _divide(
     String file,
     int mass,
     Map<int, int> lineMass,
+    Map<int, int> lineSpans,
     int budget,
   ) {
     if (mass <= budget) {
@@ -232,11 +254,14 @@ final class ShardPlan {
         '$total: re-run --measure-weights',
       );
     }
+    if (lineSpans.isEmpty) {
+      throw FormatException(
+        '$file carries $mass mutants, above the shard budget $budget, and the '
+        'weights table records no mutant spans for it: re-run '
+        '--measure-weights',
+      );
+    }
     final lines = lineMass.keys.toList()..sort();
-    final units = <ShardUnit>[];
-    var begin = lines.first;
-    var end = lines.first;
-    var running = 0;
     for (final line in lines) {
       final count = lineMass[line]!;
       if (count > budget) {
@@ -245,16 +270,82 @@ final class ShardPlan {
           '$budget: a line cannot be split',
         );
       }
-      if (running > 0 && running + count > budget) {
-        units.add(ShardUnit(file, running, begin: begin, end: end));
-        begin = line;
-        running = 0;
-      }
-      running += count;
-      end = line;
     }
-    units.add(ShardUnit(file, running, begin: begin, end: end));
-    return units;
+    // Prefix mass over the census lines, so one range's mass is a subtraction.
+    final prefix = <int>[0];
+    for (final line in lines) {
+      prefix.add(prefix.last + lineMass[line]!);
+    }
+    // A cut after lines[j] is safe only when every span that started at or
+    // before it has ended, so no mutant straddles the boundary.
+    final safe = List<bool>.filled(lines.length, false);
+    var reach = 0;
+    for (var j = 0; j < lines.length; j++) {
+      final end = lineSpans[lines[j]] ?? lines[j];
+      if (end > reach) reach = end;
+      safe[j] = reach <= lines[j];
+    }
+    // reachable[j]: lines[0..j-1] segment into valid ranges. The window of
+    // starts that fit the budget only moves forward, so one pass suffices,
+    // and a DP (not a greedy cut) finds a segmentation when one exists.
+    final reachable = List<bool>.filled(lines.length + 1, false);
+    final previous = List<int>.filled(lines.length + 1, 0);
+    reachable[0] = true;
+    final starts = <int>[];
+    var head = 0;
+    var lowest = 0;
+    for (var j = 1; j <= lines.length; j++) {
+      if (reachable[j - 1]) starts.add(j - 1);
+      while (lowest < j && prefix[j] - prefix[lowest] > budget) {
+        lowest++;
+      }
+      while (head < starts.length && starts[head] < lowest) {
+        head++;
+      }
+      final canEnd = j == lines.length || safe[j - 1];
+      if (canEnd && head < starts.length) {
+        reachable[j] = true;
+        // The earliest start: the longest range, so the fewest units. Any
+        // reachable start keeps the segmentation feasible; this one reads best.
+        previous[j] = starts[head];
+      }
+    }
+    if (!reachable[lines.length]) {
+      throw FormatException(
+        '$file cannot be divided under the shard budget $budget without '
+        'cutting a multi-line mutant: raise --shard-budget or the shard count',
+      );
+    }
+    final units = <ShardUnit>[];
+    var j = lines.length;
+    while (j > 0) {
+      final i = previous[j];
+      units.add(
+        ShardUnit(
+          file,
+          prefix[j] - prefix[i],
+          begin: lines[i],
+          end: lines[j - 1],
+        ),
+      );
+      j = i;
+    }
+    final ordered = units.reversed.toList();
+    // A mutant on the last census line can reach past it: the last range
+    // carries that tail, or the whitelist would reject the mutant.
+    var tail = ordered.last.end!;
+    for (final end in lineSpans.values) {
+      if (end > tail) tail = end;
+    }
+    if (tail > ordered.last.end!) {
+      ordered[ordered.length - 1] = ShardUnit(
+        file,
+        ordered.last.mass,
+        begin: ordered.last.begin,
+        end: tail,
+      );
+    }
+    return ordered;
   }
 
   static List<List<ShardUnit>> _sorted(List<List<ShardUnit>> shards) {
@@ -271,9 +362,12 @@ final class ShardPlan {
   /// The manifest a single shard runs against: the repo's own document with
   /// only this shard's entries.
   ///
-  /// A whole-file unit keeps its entry verbatim; a range unit replaces it with
-  /// one `<file>` entry per range carrying the `<lines begin end/>` whitelist
-  /// `mutation_test` reads.
+  /// A whole-file unit keeps its entry verbatim; a split file becomes ONE
+  /// `<file>` entry carrying every range this shard owns as a `<lines begin
+  /// end/>` child. The whitelist is the union of those ranges, so a mutant
+  /// whose start and end fall in two ranges of the same shard still matches;
+  /// one `<file>` per range would give each range its own whitelist and reject
+  /// it twice.
   ///
   /// Filtering the verbatim source (rather than re-rendering the parsed model)
   /// is what keeps the sweep runnable: `mutation_test` needs the manifest's
@@ -314,11 +408,14 @@ final class ShardPlan {
           final assigned = ranges[entry];
           if (assigned == null) return '';
           final indent = text.substring(0, text.indexOf('<file>'));
-          return <String>[
-            for (final unit in assigned)
-              '$indent<file>${MutationScope.escapeText(entry)}'
-                  '<lines begin="${unit.begin}" end="${unit.end}"/></file>\n',
-          ].join();
+          final whitelist = assigned
+              .map(
+                (ShardUnit unit) =>
+                    '<lines begin="${unit.begin}" end="${unit.end}"/>',
+              )
+              .join();
+          return '$indent<file>${MutationScope.escapeText(entry)}'
+              '$whitelist</file>\n';
         },
       );
       // A manifest that predates the schema attribute still sweeps, but the
@@ -336,12 +433,20 @@ final class ShardPlan {
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
       ..writeln('<mutations version="1.2">')
       ..writeln('  <files>');
+    final byFile = <String, List<ShardUnit>>{};
     for (final unit in units) {
-      final range = unit.isRange
-          ? '<lines begin="${unit.begin}" end="${unit.end}"/>'
-          : '';
+      byFile.putIfAbsent(unit.file, () => <ShardUnit>[]).add(unit);
+    }
+    for (final entry in byFile.entries) {
+      final whitelist = entry.value
+          .where((ShardUnit unit) => unit.isRange)
+          .map(
+            (ShardUnit unit) =>
+                '<lines begin="${unit.begin}" end="${unit.end}"/>',
+          )
+          .join();
       buffer.writeln(
-        '    <file>${MutationScope.escapeText(unit.file)}$range</file>',
+        '    <file>${MutationScope.escapeText(entry.key)}$whitelist</file>',
       );
     }
     buffer.writeln('  </files>');

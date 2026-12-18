@@ -546,16 +546,31 @@ void main() {
       60: 50,
     };
 
-    ShardPlan plan({int count = 4, int budget = 100, Map<int, int>? lines}) =>
-        ShardPlan.partition(
-          files: <String>['lib/heavy.dart', 'lib/small.dart'],
-          count: count,
-          weights: <String, int>{'lib/heavy.dart': 300, 'lib/small.dart': 10},
-          lineWeights: <String, Map<int, int>>{
-            'lib/heavy.dart': lines ?? heavyLines,
-          },
-          budget: budget,
-        );
+    ShardPlan plan({
+      int count = 4,
+      int budget = 100,
+      Map<int, int>? lines,
+      Map<int, int>? spans,
+      int? mass,
+    }) {
+      final census = lines ?? heavyLines;
+      return ShardPlan.partition(
+        files: <String>['lib/heavy.dart', 'lib/small.dart'],
+        count: count,
+        weights: <String, int>{
+          'lib/heavy.dart':
+              mass ?? census.values.fold<int>(0, (int sum, int n) => sum + n),
+          'lib/small.dart': 10,
+        },
+        lineWeights: <String, Map<int, int>>{'lib/heavy.dart': census},
+        // Every mutant is one line unless a test says it spans further.
+        lineSpans: <String, Map<int, int>>{
+          'lib/heavy.dart':
+              spans ?? <int, int>{for (final line in census.keys) line: line},
+        },
+        budget: budget,
+      );
+    }
 
     List<ShardUnit> unitsOf(ShardPlan plan, String file) => plan.units
         .expand((List<ShardUnit> shard) => shard)
@@ -708,8 +723,10 @@ void main() {
 
       final masses = packed.units
           .map(
-            (List<ShardUnit> shard) =>
-                shard.fold<int>(0, (int sum, ShardUnit unit) => sum + unit.mass),
+            (List<ShardUnit> shard) => shard.fold<int>(
+              0,
+              (int sum, ShardUnit unit) => sum + unit.mass,
+            ),
           )
           .toList();
       expect(masses, <int>[15, 15]);
@@ -735,7 +752,7 @@ void main() {
 
     test('per-line mass that disagrees with the file total is refused', () {
       expect(
-        () => plan(lines: <int, int>{10: 50, 20: 50}),
+        () => plan(mass: 300, lines: <int, int>{10: 50, 20: 50}),
         throwsA(
           isA<FormatException>().having(
             (FormatException error) => error.message,
@@ -768,6 +785,90 @@ void main() {
             'message',
             contains('budget 100'),
           ),
+        ),
+      );
+    });
+
+    test('a span widens the range past the natural cut', () {
+      // 50 mutants per line: the mutant at 10 ends at 20, so 10 and 20 belong
+      // to one range even though 10+20 alone already fills the budget.
+      final split = plan(
+        count: 3,
+        lines: <int, int>{10: 50, 20: 50, 30: 50, 40: 50},
+        spans: <int, int>{10: 20},
+      );
+
+      expect(
+        unitsOf(
+          split,
+          'lib/heavy.dart',
+        ).map((ShardUnit unit) => (unit.begin, unit.end)).toList(),
+        <(int?, int?)>[(10, 20), (30, 40)],
+      );
+    });
+
+    test('a span no range can hold is refused, never cut', () {
+      expect(
+        () => plan(
+          count: 2,
+          lines: <int, int>{10: 50, 20: 50, 30: 50},
+          spans: <int, int>{10: 30},
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            allOf(contains('lib/heavy.dart'), contains('multi-line')),
+          ),
+        ),
+      );
+    });
+
+    test('per-line mass without spans is refused, never split blind', () {
+      expect(
+        () => ShardPlan.partition(
+          files: <String>['lib/heavy.dart'],
+          count: 2,
+          weights: <String, int>{'lib/heavy.dart': 300},
+          lineWeights: <String, Map<int, int>>{
+            'lib/heavy.dart': <int, int>{10: 150, 20: 150},
+          },
+          budget: 100,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            allOf(contains('lib/heavy.dart'), contains('spans')),
+          ),
+        ),
+      );
+    });
+
+    test('one shard\'s ranges are one file entry with several lines children', () {
+      // The whitelist is a union over the shard's ranges: two ranges of one
+      // file in one shard must be one <file> entry, or each range gets its own
+      // whitelist and rejects a mutant that starts in one and ends in the other.
+      final split = ShardPlan(<List<ShardUnit>>[
+        <ShardUnit>[
+          const ShardUnit('lib/heavy.dart', 50, begin: 10, end: 20),
+          const ShardUnit('lib/heavy.dart', 50, begin: 40, end: 50),
+        ],
+        <ShardUnit>[const ShardUnit('lib/heavy.dart', 100, begin: 25, end: 35)],
+      ]);
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/heavy.dart</file>
+  </files>
+</mutations>
+''');
+
+      expect(
+        split.emitConfig(scope: scope, shardIndex: 0),
+        contains(
+          '<file>lib/heavy.dart<lines begin="10" end="20"/>'
+          '<lines begin="40" end="50"/></file>',
         ),
       );
     });
