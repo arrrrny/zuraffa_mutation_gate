@@ -163,5 +163,26 @@ void main() {
         'lib/extra.dart was swept but is not in the scope manifest',
       ]);
     });
+
+    test('a file split across shards still covers the scope exactly', () {
+      // A heavy file assigned to two shards appears in both file lists; the
+      // union is still the manifest, and no file is missing or ungoverned.
+      final aggregate = ShardAggregate(<ShardEvidence>[
+        _shard('s0', files: const <String>['lib/a.dart', 'lib/heavy.dart']),
+        _shard('s1', files: const <String>['lib/b.dart', 'lib/heavy.dart']),
+      ]);
+
+      expect(
+        problems(
+          aggregate,
+          scopeFiles: const <String>[
+            'lib/a.dart',
+            'lib/b.dart',
+            'lib/heavy.dart',
+          ],
+        ),
+        isEmpty,
+      );
+    });
   });
 }

@@ -146,7 +146,11 @@ void main() {
           Directory(out).createSync(recursive: true);
           final rows = StringBuffer('<testsuites><testsuite>');
           for (final file in files) {
-            rows.write('<testcase classname="$file:1" name="builtin.op.leq"/>');
+            rows.write(
+              '<testcase classname="$file:1" name="builtin.op.leq">'
+              '<failure type="undetected">Original line: int x = 1;'
+              '\nMutation: int x = 2;</failure></testcase>',
+            );
           }
           rows.write('</testsuite></testsuites>');
           File('$out/mutation-test.xunit.xml')
@@ -281,7 +285,9 @@ void main() {
           Directory(out).createSync(recursive: true);
           File('$out/mutation-test.xunit.xml').writeAsStringSync(
             '<testsuites><testsuite>'
-            '<testcase classname="lib/src/a.dart:1" name="builtin.op.leq"/>'
+            '<testcase classname="lib/src/a.dart:1" name="builtin.op.leq">'
+            '<failure type="undetected">Original line: int a() =&gt; 1;'
+            '\nMutation: int a() =&gt; 2;</failure></testcase>'
             '</testsuite></testsuites>',
           );
           return 0;

@@ -391,6 +391,63 @@ void main() {
     );
   });
 
+  test('--measure-weights records how far each mutant spans', () async {
+    // The xunit failure text carries the whole matched region, so its newline
+    // count is the span: a range cut inside a multi-line mutant is rejected by
+    // both neighbouring shards and the mutant is swept by neither.
+    final code = await GateCommand(
+      log: (_) {},
+      drySweepRunner: (String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite tests="2" failures="2" errors="0">'
+          '<testcase classname="lib/a.dart" name="Line12_builtin.if_0">'
+          '<failure type="undetected">\nFile: lib/a.dart\nLine: 12\n'
+          'Original line: if (x &amp;&amp;\n  y) {\nMutation: if (x ||\n  y) {\n'
+          '</failure></testcase>'
+          '<testcase classname="lib/a.dart" name="Line30_builtin.op.eq_0">'
+          '<failure type="undetected">\nFile: lib/a.dart\nLine: 30\n'
+          'Original line: a == b;\nMutation: a != b;\n</failure></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 1;
+      },
+    ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+    expect(code, 0);
+    final table = File('${project.path}/weights.txt').readAsStringSync();
+    expect(table, contains('# mutant-line lib/a.dart 12 1'));
+    expect(table, contains('# mutant-span lib/a.dart 12 13'));
+    expect(table, contains('# mutant-span lib/a.dart 30 30'));
+  });
+
+  test(
+    '--measure-weights refuses a mutant whose span it cannot read',
+    () async {
+      final lines = <String>[];
+      final code = await GateCommand(
+        log: lines.add,
+        drySweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1" failures="1" errors="0">'
+            '<testcase classname="lib/a.dart" name="Line12_builtin.if_0">'
+            '<failure type="undetected"/></testcase>'
+            '</testsuite></testsuites>',
+          );
+          return 1;
+        },
+      ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+      expect(code, 2, reason: lines.join('\n'));
+      expect(
+        File('${project.path}/weights.txt').existsSync(),
+        isFalse,
+        reason: 'a span the census cannot read must not become a table',
+      );
+    },
+  );
+
   test('--measure-weights sweeps dry, and the config as written', () async {
     // The census is the sweep's own `-d/--dry`: mutation_test records every
     // mutant as Undetected without spawning a test process and without writing

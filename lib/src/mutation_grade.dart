@@ -86,18 +86,27 @@ final class MutationGrade {
       // A timeout or an uncovered line carries an `error`, not a `failure`, and
       // both mean "this mutant was not shown to be killed".
       final verdict = failure ?? error;
-      final lineMatch = RegExp(r':(\d+)(?::\d+)?$').firstMatch(className);
-      final file = lineMatch == null
+      // A mutation_test xunit testcase is named `Line12_<mutator>_<n>` and its
+      // classname is the swept file. Older reports carried the line in the
+      // classname (`file:12`), so both are read; the name wins when present.
+      final classNameMatch = RegExp(r':(\d+)(?::\d+)?$').firstMatch(className);
+      final file = classNameMatch == null
           ? className
           : className.substring(
               0,
-              className.length - lineMatch.group(0)!.length,
+              className.length - classNameMatch.group(0)!.length,
             );
+      final nameMatch = RegExp(r'^Line(\d+)_').firstMatch(name);
+      final line = nameMatch != null
+          ? int.parse(nameMatch.group(1)!)
+          : classNameMatch == null
+          ? null
+          : int.parse(classNameMatch.group(1)!);
       mutants.add(
         MutantResult(
           file: file,
           mutator: name,
-          line: lineMatch == null ? null : int.parse(lineMatch.group(1)!),
+          line: line,
           killed: verdict == null && !skipped,
           excluded: skipped,
           detail: verdict == null

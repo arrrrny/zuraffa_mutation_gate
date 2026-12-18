@@ -526,18 +526,13 @@ final class GateCommand {
         'partition here.',
       );
     }
-    final plan = ShardPlan.partition(
-      files: scopeFiles,
-      count: shardIndexCount?.$2 ?? 1,
-      weights: weights.byPath,
-    );
-
     final planSpec = options.option('emit-shard-plan');
     if (planSpec != null) {
       return _emitShardPlan(
         planSpec,
         scopeFiles,
         weights,
+        options,
         json: options.flag('json'),
       );
     }
@@ -553,6 +548,12 @@ final class GateCommand {
         commandTimeout,
       );
     }
+    final plan = _partition(
+      options,
+      scopeFiles,
+      weights,
+      shardIndexCount?.$2 ?? 1,
+    );
     return _sweepAndGrade(
       options,
       scope,
