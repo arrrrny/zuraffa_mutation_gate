@@ -340,8 +340,14 @@ void main() {
     );
 
     expect(code, 0);
-    expect(worktrees, everyElement(startsWith(scratch.path)));
-    expect(artifacts, everyElement(startsWith(scratch.path)));
+    // The scratch path is spelled /var/folders/... on macOS while the resolved
+    // worktree paths come back as /private/var/folders/... (`/var` is a
+    // symlink there). Compare the resolved roots, so the assertion is about
+    // "under the relative root" and not about how the host spells its temp
+    // directory.
+    final resolvedScratch = scratch.resolveSymbolicLinksSync();
+    expect(worktrees, everyElement(startsWith(resolvedScratch)));
+    expect(artifacts, everyElement(startsWith(resolvedScratch)));
   });
 
   test('two packages sharing a basename get distinct namespaces', () async {
