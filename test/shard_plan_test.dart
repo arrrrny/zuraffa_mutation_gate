@@ -674,12 +674,45 @@ void main() {
       );
     });
 
-    test('a budget with no weights keeps the round-robin plan', () {
-      final files = <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart'];
-      final plain = ShardPlan.partition(files: files, count: 3);
-      final budgeted = ShardPlan.partition(files: files, count: 3, budget: 10);
+    test('a budget with no weights is refused, naming both remedies', () {
+      expect(
+        () => ShardPlan.partition(
+          files: <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart'],
+          count: 3,
+          budget: 10,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            allOf(contains('--weights'), contains('--measure-weights')),
+          ),
+        ),
+      );
+    });
 
-      expect(budgeted.shards, plain.shards);
+    test('a packing LPT overshoots is still found by the retry', () {
+      // 9, 8, 7, 6 under 15 with 2 shards: LPT puts 9+7 on one shard, while
+      // {9, 6} and {8, 7} both fit. The plan must not refuse a meetable budget.
+      final packed = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart', 'lib/d.dart'],
+        count: 2,
+        weights: <String, int>{
+          'lib/a.dart': 9,
+          'lib/b.dart': 8,
+          'lib/c.dart': 7,
+          'lib/d.dart': 6,
+        },
+        budget: 15,
+      );
+
+      final masses = packed.units
+          .map(
+            (List<ShardUnit> shard) =>
+                shard.fold<int>(0, (int sum, ShardUnit unit) => sum + unit.mass),
+          )
+          .toList();
+      expect(masses, <int>[15, 15]);
     });
 
     test('a heavy file without per-line mass is refused, naming it', () {

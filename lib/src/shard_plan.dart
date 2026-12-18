@@ -102,6 +102,15 @@ final class ShardPlan {
     final weightOf = <String, int>{
       for (final file in sorted) file: weights[keyOf(file)] ?? 0,
     };
+    // A budget over an all-zero table caps nothing: every file fits, no file is
+    // divided, and the plan is the plain round-robin. A cap the user asked for
+    // and silently did not get is worse than a refusal.
+    if (budget != null && weightOf.values.every((int weight) => weight == 0)) {
+      throw FormatException(
+        '--shard-budget needs a mass table, and every file resolved to 0 '
+        'mutants: pass --weights <file>, or run --measure-weights first',
+      );
+    }
     if (budget == null && weightOf.values.every((int weight) => weight == 0)) {
       for (var i = 0; i < sorted.length; i++) {
         shards[i % count].add(ShardUnit(sorted[i], 0));
@@ -149,17 +158,49 @@ final class ShardPlan {
       shards[lightest].add(unit);
       load[lightest] += unit.mass;
     }
-    if (budget != null) {
-      for (var i = 0; i < count; i++) {
-        if (load[i] > budget) {
-          throw FormatException(
-            'shard $i would carry ${load[i]} mutants, above the budget '
-            '$budget: raise --shard-budget or the shard count',
-          );
-        }
+    if (budget != null && load.any((int carried) => carried > budget)) {
+      // LPT is a heuristic: it can overshoot a budget a different packing
+      // meets (units 9, 8, 7, 6 under 15: LPT loads 9+7 on one shard, while
+      // {9, 6} and {8, 7} both fit). Retry with best-fit decreasing before
+      // declaring the budget unsatisfiable.
+      final packed = _packWithin(queue, count, budget);
+      if (packed != null) {
+        return ShardPlan(_sorted(packed));
       }
+      final over = load.indexWhere((int carried) => carried > budget);
+      throw FormatException(
+        'the greedy packing overshot: shard $over would carry ${load[over]} '
+        'mutants, above the budget $budget: raise --shard-budget or the shard '
+        'count',
+      );
     }
     return ShardPlan(_sorted(shards));
+  }
+
+  /// Best-fit decreasing over [queue] with a per-shard capacity, or null when
+  /// no shard can take a unit.
+  ///
+  /// The retry behind a failed LPT: it prefers the fullest shard the unit
+  /// still fits in, which is the classic way to close a bin the LPT opened
+  /// needlessly. Deterministic: [queue] is sorted, ties go to the lower index.
+  static List<List<ShardUnit>>? _packWithin(
+    List<ShardUnit> queue,
+    int count,
+    int budget,
+  ) {
+    final packed = List<List<ShardUnit>>.generate(count, (_) => <ShardUnit>[]);
+    final load = List<int>.filled(count, 0);
+    for (final unit in queue) {
+      var best = -1;
+      for (var i = 0; i < count; i++) {
+        if (load[i] + unit.mass > budget) continue;
+        if (best < 0 || load[i] > load[best]) best = i;
+      }
+      if (best < 0) return null;
+      packed[best].add(unit);
+      load[best] += unit.mass;
+    }
+    return packed;
   }
 
   /// One file's units under [budget]: the whole file when it fits, otherwise

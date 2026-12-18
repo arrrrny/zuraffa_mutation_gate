@@ -34,6 +34,15 @@
   `min-kill-rate`, `aggregate-shards`, clean-tree guarding, minimal
   permissions and SHA-pinned actions.
 
+### Changed
+
+- **`ShardPlan` stores `ShardUnit`s.** The exported constructor changed from
+  `ShardPlan(List<List<String>>)` to `ShardPlan(List<List<ShardUnit>>)`, so a
+  consumer that constructs a plan directly breaks at compile time (callers of
+  `ShardPlan.partition` are unaffected). The no-budget partition is
+  byte-identical, but the Dart API is not: this is a breaking API change and
+  ships in the next minor release.
+
 ### Fixed
 
 - **`init` validates every target before writing anything.** A tree with an
