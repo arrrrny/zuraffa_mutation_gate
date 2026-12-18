@@ -32,6 +32,10 @@ dart run zuraffa_mutation_gate:zmutation_gate --report mutation-out/mutation-tes
 # Mass-weighted partition, so an expensive file cannot sit behind a cheap one
 dart run zuraffa_mutation_gate:zmutation_gate --shard 3/12 --weights mutation-weights.txt
 
+# Cap one shard's mutant mass: a heavier file is divided into line ranges
+dart run zuraffa_mutation_gate:zmutation_gate --shard 3/32 \
+  --weights mutation-weights.txt --shard-budget 228
+
 # Survey: name every survivor and the text it changed, grading nothing
 dart run zuraffa_mutation_gate:zmutation_gate --survey --file lib/src/plugins/di/di_plugin.dart \
   --command "dart test test/plugins/di/di_plugin_test.dart"
@@ -67,6 +71,17 @@ stays a readable excerpt.
 `--inert-exclusions` lists the `<exclude><regex>` proofs that no longer match
 any scoped source; each proof may carry `reason=` and `owner=` attributes, and
 `--strict` makes an inert proof a failure.
+
+`--shard-budget <n>` caps the mutant mass of one shard. A file heavier than
+the budget is divided into `(file, line-range)` units, using the per-line
+census `--measure-weights` writes as `# mutant-line <path> <line> <count>`
+rows, and the emitted shard manifest narrows the file with one
+`<file>…<lines begin="…" end="…"/></file>` entry per range. The shard's file
+list is unchanged — a split file is listed by every shard that owns a range of
+it — so `--aggregate-shards` still checks the union against the scope exactly.
+A table with no per-line rows for a heavy file, a per-line sum that disagrees
+with the file total, or a budget no packing can meet is a configuration error
+(exit 2), never a silently heavier shard.
 
 ## Federated workspaces
 

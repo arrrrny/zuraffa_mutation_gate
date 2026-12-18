@@ -64,16 +64,24 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       return 2;
     }
     final counts = <String, int>{};
+    // The same census rows carry the line each mutant sits on, which is what
+    // lets a budget-aware plan divide one file instead of assigning it whole.
+    final lineCounts = <String, Map<int, int>>{};
     for (final mutant in grade.mutants) {
       final file = MutationScope.normalizePath(mutant.file);
       counts[file] = (counts[file] ?? 0) + 1;
+      final line = mutant.line;
+      if (line != null) {
+        final perLine = lineCounts.putIfAbsent(file, () => <int, int>{});
+        perLine[line] = (perLine[line] ?? 0) + 1;
+      }
     }
     // A scoped file that produced no mutant is written as `0`, so an
     // incomplete table cannot hide behind the files that did mutate.
     for (final file in scopeFiles) {
       counts.putIfAbsent(file, () => 0);
     }
-    final table = MutationWeights(counts);
+    final table = MutationWeights(counts, lineCounts);
     File(outPath).writeAsStringSync(table.encode());
     final total = counts.values.fold<int>(0, (int sum, int n) => sum + n);
     log(

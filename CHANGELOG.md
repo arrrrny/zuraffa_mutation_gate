@@ -2,6 +2,17 @@
 
 ### Added
 
+- **`--shard-budget <n>` divides a heavy file across shards.** One file
+  heavier than the per-shard job cap could never be swept, whatever the shard
+  count or the weights: `ShardPlan.partition` assigns whole files, so the
+  shard owning it carried its entire mutant mass and hit the job timeout. With
+  a budget, such a file becomes several `(file, line-range)` units and the
+  emitted shard manifest narrows it with `<lines begin end/>` whitelists,
+  using the per-line census `--measure-weights` now records as `# mutant-line`
+  rows. Without a budget the plan is byte-identical; the shards' file lists
+  still union to the scope, so `--aggregate-shards` is unchanged; and a budget
+  no packing can meet, a per-line sum that disagrees with the file total, or a
+  line heavier than the budget fails closed (exit 2).
 - **`--auto-scope`.** Discovers the scope from the tree instead of a manifest:
   every hand-written Dart source under `lib/` (each federated package's
   `lib/` with `--auto-workspace`), excluding generated outputs

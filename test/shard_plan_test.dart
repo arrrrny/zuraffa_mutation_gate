@@ -533,4 +533,223 @@ void main() {
       );
     });
   });
+
+  group('ShardPlan splitting a heavy file', () {
+    // A 300-mutant file whose mutants sit on six lines, 50 each, plus a small
+    // one. With a budget of 100 the heavy file cannot fit one shard.
+    final heavyLines = <int, int>{
+      10: 50,
+      20: 50,
+      30: 50,
+      40: 50,
+      50: 50,
+      60: 50,
+    };
+
+    ShardPlan plan({int count = 4, int budget = 100, Map<int, int>? lines}) =>
+        ShardPlan.partition(
+          files: <String>['lib/heavy.dart', 'lib/small.dart'],
+          count: count,
+          weights: <String, int>{'lib/heavy.dart': 300, 'lib/small.dart': 10},
+          lineWeights: <String, Map<int, int>>{
+            'lib/heavy.dart': lines ?? heavyLines,
+          },
+          budget: budget,
+        );
+
+    List<ShardUnit> unitsOf(ShardPlan plan, String file) => plan.units
+        .expand((List<ShardUnit> shard) => shard)
+        .where((ShardUnit unit) => unit.file == file)
+        .toList();
+
+    test('assigns one file to several shards as line-range units', () {
+      final split = plan();
+
+      final heavy = unitsOf(split, 'lib/heavy.dart');
+      expect(heavy, hasLength(3));
+      expect(heavy.every((ShardUnit unit) => unit.isRange), isTrue);
+      expect(
+        heavy
+            .map((ShardUnit unit) => (unit.begin, unit.end, unit.mass))
+            .toList(),
+        <(int?, int?, int)>[(10, 20, 100), (30, 40, 100), (50, 60, 100)],
+      );
+    });
+
+    test('every shard carries at most the budget', () {
+      final split = plan();
+
+      for (final shard in split.units) {
+        final mass = shard.fold<int>(
+          0,
+          (int sum, ShardUnit unit) => sum + unit.mass,
+        );
+        expect(
+          mass,
+          lessThanOrEqualTo(100),
+          reason:
+              'a shard over the budget is the job-cap failure this exists for',
+        );
+      }
+    });
+
+    test('the ranges cover every mutant line exactly once', () {
+      final split = plan();
+
+      final covered = <int>[];
+      for (final unit in unitsOf(split, 'lib/heavy.dart')) {
+        for (var line = unit.begin!; line <= unit.end!; line++) {
+          if (heavyLines.containsKey(line)) covered.add(line);
+        }
+      }
+      expect(covered..sort(), heavyLines.keys.toList()..sort());
+    });
+
+    test(
+      'the emitted manifest narrows a split unit with a lines whitelist',
+      () {
+        final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/heavy.dart</file>
+    <file>lib/small.dart</file>
+  </files>
+</mutations>
+''');
+        final split = plan();
+        final manifest = split.emitConfig(scope: scope, shardIndex: 0);
+
+        expect(
+          manifest,
+          contains('<file>lib/heavy.dart<lines begin="10" end="20"/></file>'),
+        );
+        // The unsplit entry is replaced, never kept beside the range.
+        expect(manifest, isNot(contains('<file>lib/heavy.dart</file>')));
+        expect(manifest, isNot(contains('<file>lib/small.dart</file>')));
+      },
+    );
+
+    test('a fresh manifest renders a split unit with its lines child', () {
+      const scope = MutationScope(
+        explicitFiles: <String>['lib/heavy.dart'],
+        includePatterns: <String>[],
+        exclusions: <ScopeExclusion>[],
+      );
+      final split = plan();
+
+      expect(
+        split.emitConfig(scope: scope, shardIndex: 0),
+        contains('<file>lib/heavy.dart<lines begin="10" end="20"/></file>'),
+      );
+    });
+
+    test('a budget no file exceeds leaves the existing plan identical', () {
+      final files = <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart'];
+      final weights = <String, int>{
+        'lib/a.dart': 3,
+        'lib/b.dart': 2,
+        'lib/c.dart': 1,
+      };
+      final plain = ShardPlan.partition(
+        files: files,
+        count: 2,
+        weights: weights,
+      );
+      final budgeted = ShardPlan.partition(
+        files: files,
+        count: 2,
+        weights: weights,
+        lineWeights: <String, Map<int, int>>{
+          'lib/a.dart': <int, int>{1: 3},
+        },
+        budget: 100,
+      );
+
+      expect(budgeted.shards, plain.shards);
+      expect(
+        budgeted.units
+            .expand((List<ShardUnit> shard) => shard)
+            .every((ShardUnit unit) => !unit.isRange),
+        isTrue,
+      );
+    });
+
+    test('a budget with no weights keeps the round-robin plan', () {
+      final files = <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart'];
+      final plain = ShardPlan.partition(files: files, count: 3);
+      final budgeted = ShardPlan.partition(files: files, count: 3, budget: 10);
+
+      expect(budgeted.shards, plain.shards);
+    });
+
+    test('a heavy file without per-line mass is refused, naming it', () {
+      expect(
+        () => ShardPlan.partition(
+          files: <String>['lib/heavy.dart'],
+          count: 2,
+          weights: <String, int>{'lib/heavy.dart': 300},
+          budget: 100,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            allOf(contains('lib/heavy.dart'), contains('per-line')),
+          ),
+        ),
+      );
+    });
+
+    test('per-line mass that disagrees with the file total is refused', () {
+      expect(
+        () => plan(lines: <int, int>{10: 50, 20: 50}),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            contains('sum'),
+          ),
+        ),
+      );
+    });
+
+    test('a single line heavier than the budget is refused', () {
+      expect(
+        () => plan(lines: <int, int>{10: 250, 20: 50}),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            contains('lib/heavy.dart:10'),
+          ),
+        ),
+      );
+    });
+
+    test('a budget the scope cannot meet is refused, naming the budget', () {
+      expect(
+        () => plan(count: 2, budget: 100),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            contains('budget 100'),
+          ),
+        ),
+      );
+    });
+
+    test('a budget below one is rejected, naming the budget', () {
+      expect(
+        () => plan(budget: 0),
+        throwsA(
+          isA<ArgumentError>().having(
+            (ArgumentError error) => error.name,
+            'name',
+            'budget',
+          ),
+        ),
+      );
+    });
+  });
 }

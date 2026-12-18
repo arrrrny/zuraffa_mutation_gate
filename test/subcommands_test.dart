@@ -946,4 +946,99 @@ void main() {
       expect(await batchWorkingDirectory(''), root.path);
     });
   });
+
+  group('zmutation_gate --emit-shard-plan', () {
+    late Directory root;
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('shard_plan_subcommand_');
+      _write(root, 'lib/heavy.dart', '// heavy\n');
+      _write(root, 'lib/small.dart', '// small\n');
+      _write(
+        root,
+        'mutation-scope.xml',
+        _manifest(files: <String>['lib/heavy.dart', 'lib/small.dart']),
+      );
+      _write(
+        root,
+        'mutation-weights.txt',
+        'lib/heavy.dart 300\n'
+            'lib/small.dart 10\n'
+            '# mutant-line lib/heavy.dart 10 50\n'
+            '# mutant-line lib/heavy.dart 20 50\n'
+            '# mutant-line lib/heavy.dart 30 50\n'
+            '# mutant-line lib/heavy.dart 40 50\n'
+            '# mutant-line lib/heavy.dart 50 50\n'
+            '# mutant-line lib/heavy.dart 60 50\n',
+      );
+    });
+
+    tearDown(() {
+      root.deleteSync(recursive: true);
+    });
+
+    Future<(int, List<String>)> emit(List<String> extra) async {
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--root',
+        root.path,
+        '--weights',
+        '${root.path}/mutation-weights.txt',
+        ...extra,
+      ]);
+      return (code, lines);
+    }
+
+    test('prints the assigned line-range units of one shard', () async {
+      final (code, lines) = await emit(<String>[
+        '--shard-budget',
+        '100',
+        '--emit-shard-plan',
+        '0/4',
+      ]);
+
+      expect(code, 0);
+      expect(lines, contains('100\tlib/heavy.dart lines 10-20'));
+      expect(lines.join('\n'), contains('mass 100'));
+    });
+
+    test('a budget below one is a usage error', () async {
+      final (code, _) = await emit(<String>[
+        '--shard-budget',
+        '0',
+        '--emit-shard-plan',
+        '0/4',
+      ]);
+
+      expect(code, 2);
+    });
+
+    test('a heavy file without per-line mass is a usage error', () async {
+      _write(root, 'mutation-weights.txt', 'lib/heavy.dart 300\n');
+      final (code, _) = await emit(<String>[
+        '--shard-budget',
+        '100',
+        '--emit-shard-plan',
+        '0/4',
+      ]);
+
+      expect(code, 2);
+    });
+
+    test('the emitted shard config narrows a split file', () async {
+      final (code, lines) = await emit(<String>[
+        '--shard-budget',
+        '100',
+        '--emit-shard-config',
+        '0/4',
+      ]);
+
+      expect(code, 0);
+      final manifest = lines.join('\n');
+      expect(
+        manifest,
+        contains('<file>lib/heavy.dart<lines begin="10" end="20"/></file>'),
+      );
+    });
+  });
 }

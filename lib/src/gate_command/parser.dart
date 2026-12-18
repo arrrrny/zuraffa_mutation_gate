@@ -106,6 +106,15 @@ ArgParser _buildParser() => ArgParser()
     'weights',
     help: 'Mass-weight manifest used to partition the scope.',
   )
+  ..addOption(
+    'shard-budget',
+    help:
+        'Cap the mutant mass of one shard. A file heavier than the budget is '
+        'divided into line-range units from the per-line census '
+        '`--measure-weights` records, and the emitted shard manifest narrows '
+        'it with a `<lines begin end/>` whitelist. Exits 2 when the budget '
+        'cannot be met or the table carries no per-line mass to split by.',
+  )
   ..addFlag(
     'auto-workspace',
     negatable: false,

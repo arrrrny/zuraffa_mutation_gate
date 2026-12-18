@@ -134,11 +134,18 @@ extension _GateCommandMeasure on GateCommand {
       return _reportMeasureProgress(plan);
     }
 
-    final partition = ShardPlan.partition(
-      files: scopeFiles,
-      count: shardCount,
-      weights: weights.byPath,
-    );
+    final ShardPlan partition;
+    try {
+      partition = ShardPlan.partition(
+        files: scopeFiles,
+        count: shardCount,
+        weights: weights.byPath,
+        lineWeights: weights.linesByPath,
+        budget: _shardBudget(global),
+      );
+    } on FormatException catch (error) {
+      return _usage(error.message);
+    }
     final head = await _headShaIn(packageDir);
     if (head == null) {
       return _usage(
@@ -226,7 +233,7 @@ extension _GateCommandMeasure on GateCommand {
 
     log(
       'mutation_gate: measure — shard ${shard.index} '
-      '(${files.length} file(s), ${partition.shards[shard.index].length} '
+      '(${files.length} file(s), ${partition.units[shard.index].length} '
       'entries) start',
     );
     final shardLog = File('${shard.artifacts}/shard.log').openWrite();

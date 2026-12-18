@@ -177,6 +177,38 @@ extension _GateCommandShardPlan3 on GateCommand {
     }
     return MutationWeights.parse(File(path).readAsStringSync());
   }
+
+  /// The `--shard-budget` value, or null when it is absent.
+  ///
+  /// A malformed value is a [FormatException], which the CLI turns into exit 2
+  /// (a configuration error), exactly as it does for a malformed manifest.
+  int? _shardBudget(ArgResults options) {
+    final raw = options.option('shard-budget');
+    if (raw == null || raw.trim().isEmpty) {
+      return null;
+    }
+    final budget = int.tryParse(raw.trim());
+    if (budget == null || budget < 1) {
+      throw FormatException(
+        '--shard-budget needs a positive number of mutants, not "$raw"',
+      );
+    }
+    return budget;
+  }
+
+  /// The one partition: scope files, mass table and the optional budget.
+  ShardPlan _partition(
+    ArgResults options,
+    List<String> files,
+    MutationWeights weights,
+    int count,
+  ) => ShardPlan.partition(
+    files: files,
+    count: count,
+    weights: weights.byPath,
+    lineWeights: weights.linesByPath,
+    budget: _shardBudget(options),
+  );
 }
 
 /// Parses `<index>/<count>`, or null when the spec is malformed. A usage
@@ -232,7 +264,8 @@ extension _GateCommandShardPlan4 on GateCommand {
   int _emitShardPlan(
     String planSpec,
     List<String> scopeFiles,
-    MutationWeights weights, {
+    MutationWeights weights,
+    ArgResults options, {
     required bool json,
   }) {
     final parsed = _tryShardSpec(planSpec);
@@ -240,22 +273,22 @@ extension _GateCommandShardPlan4 on GateCommand {
       return _usage('`$planSpec` is not a valid `<index>/<count>` shard spec');
     }
     final (index, count) = parsed;
-    final plan = ShardPlan.partition(
-      files: scopeFiles,
-      count: count,
-      weights: weights.byPath,
-    );
-    if (index >= plan.count || plan.shards[index].isEmpty) {
+    final plan = _partition(options, scopeFiles, weights, count);
+    if (index >= plan.count || plan.units[index].isEmpty) {
       return _usage('shard $planSpec owns no scope files');
     }
     var mass = 0;
     final files = <Map<String, Object?>>[];
-    for (final file in plan.shards[index]) {
-      final weight = weights.byPath[file] ?? 0;
-      mass += weight;
-      files.add(<String, Object?>{'file': file, 'weight': weight});
+    for (final unit in plan.units[index]) {
+      mass += unit.mass;
+      files.add(<String, Object?>{
+        'file': unit.file,
+        'weight': unit.mass,
+        if (unit.isRange) 'begin': unit.begin,
+        if (unit.isRange) 'end': unit.end,
+      });
       if (!json) {
-        log('$weight\t$file');
+        log('${unit.mass}\t${unit.label}');
       }
     }
     if (json) {
@@ -265,9 +298,12 @@ extension _GateCommandShardPlan4 on GateCommand {
         'files': files,
       });
     } else {
+      final units = plan.units[index].length;
+      final ranged = units != plan.shards[index].length;
       log(
         'mutation_gate: shard $planSpec mass $mass across '
-        '${plan.shards[index].length} file(s)',
+        '${plan.shards[index].length} file(s)'
+        '${ranged ? ' in $units mutant-range unit(s)' : ''}',
       );
     }
     return 0;
@@ -289,12 +325,8 @@ extension _GateCommandShardPlan4 on GateCommand {
       );
     }
     final (index, count) = parsed;
-    final emitPlan = ShardPlan.partition(
-      files: scopeFiles,
-      count: count,
-      weights: weights.byPath,
-    );
-    if (emitPlan.shards[index].isEmpty) {
+    final emitPlan = _partition(options, scopeFiles, weights, count);
+    if (emitPlan.units[index].isEmpty) {
       stderr.writeln('mutation_gate: shard $index/$count owns no scope files');
       return 3;
     }
@@ -308,7 +340,7 @@ extension _GateCommandShardPlan4 on GateCommand {
       File(outPath).writeAsStringSync(manifest);
       log(
         'mutation_gate: shard $index/$count config written to $outPath '
-        '(${emitPlan.shards[index].length} files)',
+        '(${emitPlan.units[index].length} entries)',
       );
     } else {
       log(manifest);
