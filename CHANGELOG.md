@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-18
+
+### Fixed
+
+- **A Flutter caller gets Flutter provisioned in the reusable workflow.**
+  `reusable-mutation.yml` resolved the caller's dependencies before any Flutter
+  setup, so a Flutter package's `pub get` failed ("Because <pkg> depends on
+  flutter from sdk which doesn't exist") and the sweep never started. The
+  workflow now installs the SDK the caller actually needs, read from the
+  caller's own `flutter:` constraint, before resolving — and stays a no-op for a
+  pure-Dart caller.
+
 ### Added
 
 - **`--shard-budget <n>` divides a heavy file across shards.** One file
