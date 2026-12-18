@@ -141,17 +141,36 @@ void main() {
       }
     });
 
+    test('the guard output is the detection step output', () {
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+      final guard = jobs['guard'] as Map<Object?, Object?>;
+      final outputs = guard['outputs'] as Map<Object?, Object?>;
+      // Every sweeping job reads needs.guard.outputs.is_flutter: a renamed
+      // mapping or step id turns it null, which silently flips both SDK steps
+      // (null != 'true' keeps Dart, null == 'true' keeps Flutter off).
+      expect(outputs['is_flutter'], r'${{ steps.sdk.outputs.is_flutter }}');
+    });
+
     test('the guard detects Flutter from the caller manifest', () async {
       final detect = stepsOf('guard').where((s) => s['id'] == 'sdk').toList();
       expect(detect, hasLength(1), reason: 'guard carries one detection step');
       final script = detect.single['run'] as String;
 
-      Future<bool> detects(String? manifest, {String flutter = 'auto'}) async {
+      Future<bool> detects(
+        String? manifest, {
+        String flutter = 'auto',
+        Map<String, String> workspace = const <String, String>{},
+      }) async {
         final dir = await Directory.systemTemp.createTemp('mutation_gate_sdk_');
         addTearDown(() => dir.delete(recursive: true));
         if (manifest != null) {
           File('${dir.path}/pubspec.yaml').writeAsStringSync(manifest);
         }
+        workspace.forEach((String path, String content) {
+          File('${dir.path}/$path')
+            ..createSync(recursive: true)
+            ..writeAsStringSync(content);
+        });
         final output = File('${dir.path}/github-output')..writeAsStringSync('');
         final result = await Process.run(
           'bash',
@@ -207,6 +226,41 @@ void main() {
         await detects(null, flutter: 'true'),
         isTrue,
         reason: 'an explicit true needs no manifest',
+      );
+      // In a pub workspace every member resolves from the root, so one
+      // Flutter member makes the whole checkout un-resolvable under Dart.
+      expect(
+        await detects(
+          'workspace:\n  - packages/app\n',
+          workspace: <String, String>{
+            'packages/app/pubspec.yaml':
+                'dependencies:\n  flutter:\n    sdk: flutter\n',
+          },
+        ),
+        isTrue,
+        reason: 'a workspace member resolves from the root under one SDK',
+      );
+      expect(
+        await detects(
+          'environment:\n  sdk: ^3.13.0\n',
+          workspace: <String, String>{
+            'packages/app/pubspec.yaml':
+                'dependencies:\n  flutter:\n    sdk: flutter\n',
+          },
+        ),
+        isTrue,
+        reason: 'packages/* resolves from the root too',
+      );
+      expect(
+        await detects(
+          'workspace:\n  - packages/app\n  - packages/core\n',
+          workspace: <String, String>{
+            'packages/app/pubspec.yaml': 'environment:\n  sdk: ^3.13.0\n',
+            'packages/core/pubspec.yaml': 'environment:\n  sdk: ^3.13.0\n',
+          },
+        ),
+        isFalse,
+        reason: 'a pure-Dart workspace keeps the Dart SDK',
       );
     });
   });

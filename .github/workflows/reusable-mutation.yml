@@ -24,6 +24,9 @@ name: reusable-mutation
 # a package that depends on the Flutter SDK cannot resolve under Dart alone
 # ("Because <pkg> requires the Flutter SDK, version solving failed"). The
 # caller's pubspec decides by default; `flutter: true|false` forces either SDK.
+# In a pub workspace every member resolves from the root, so the detection
+# reads the root pubspec, each `workspace:` entry and packages/* -- one
+# Flutter member selects Flutter for the whole checkout.
 
 on:
   workflow_call:
@@ -104,30 +107,67 @@ jobs:
             auto)
               # A Flutter caller cannot resolve under a standalone Dart SDK
               # ("Because <pkg> requires the Flutter SDK, version solving
-              # failed"), so its manifest decides: a Flutter dependency in a
+              # failed"), so its manifests decide: a Flutter dependency in a
               # dependency section, or an environment.flutter constraint. The
               # top-level `flutter:` registration block alone is metadata.
-              if [ -f pubspec.yaml ] && awk '
-                /^[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*:/ {
-                  section = $0; sub(/[[:space:]]*:.*/, "", section); next
-                }
-                /^[[:space:]]+/ {
-                  line = $0; sub(/[[:space:]]*#.*/, "", line)
-                  key = line
-                  sub(/^[[:space:]]+/, "", key); sub(/[[:space:]]*:.*/, "", key)
-                  dependency = section == "dependencies" \
-                    || section == "dev_dependencies" \
-                    || section == "dependency_overrides"
-                  if ((dependency || section == "environment") && key == "flutter") { found = 1; exit }
-                  if (dependency && key ~ /^flutter_(test|driver|localizations|web_plugins)$/) { found = 1; exit }
-                  if (dependency && key == "sdk" && line ~ /:[[:space:]]*flutter[[:space:]]*$/) { found = 1; exit }
-                }
-                END { exit(found ? 0 : 1) }
-              ' pubspec.yaml; then
-                is_flutter=true
-              else
-                is_flutter=false
+              #
+              # In a pub workspace every member resolves from the root, so ONE
+              # Flutter member makes the root `dart pub get` fail under Dart:
+              # scan every manifest that resolution reads -- the root pubspec,
+              # each `workspace:` entry and packages/* -- not just the root.
+              manifests=(pubspec.yaml)
+              if [ -f pubspec.yaml ]; then
+                while IFS= read -r entry; do
+                  [ -n "$entry" ] || continue
+                  entry="$(printf '%s' "$entry" | tr -d "\"'")"
+                  if [ -f "$entry/pubspec.yaml" ]; then
+                    manifests+=("$entry/pubspec.yaml")
+                  fi
+                done < <(awk '
+                  /^workspace:[[:space:]]*$/ {
+                    block = 1; indent = match($0, /[^ ]/) - 1; next
+                  }
+                  !block { next }
+                  /^[[:space:]]*(#|$)/ { next }
+                  {
+                    item = $0; sub(/^[[:space:]]+/, "", item)
+                    current = match($0, /[^ ]/) - 1
+                    if (current < indent || item !~ /^- /) { block = 0; next }
+                    sub(/^- /, "", item)
+                    sub(/[[:space:]]+#.*$/, "", item)
+                    print item
+                  }
+                ' pubspec.yaml)
               fi
+              for member in packages/*/pubspec.yaml; do
+                if [ -f "$member" ]; then
+                  manifests+=("$member")
+                fi
+              done
+              is_flutter=false
+              for manifest in "${manifests[@]}"; do
+                [ -f "$manifest" ] || continue
+                if awk '
+                  /^[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*:/ {
+                    section = $0; sub(/[[:space:]]*:.*/, "", section); next
+                  }
+                  /^[[:space:]]+/ {
+                    line = $0; sub(/[[:space:]]*#.*/, "", line)
+                    key = line
+                    sub(/^[[:space:]]+/, "", key); sub(/[[:space:]]*:.*/, "", key)
+                    dependency = section == "dependencies" \
+                      || section == "dev_dependencies" \
+                      || section == "dependency_overrides"
+                    if ((dependency || section == "environment") && key == "flutter") { found = 1; exit }
+                    if (dependency && key ~ /^flutter_(test|driver|localizations|web_plugins)$/) { found = 1; exit }
+                    if (dependency && key == "sdk" && line ~ /:[[:space:]]*flutter[[:space:]]*$/) { found = 1; exit }
+                  }
+                  END { exit(found ? 0 : 1) }
+                ' "$manifest"; then
+                  is_flutter=true
+                  break
+                fi
+              done
               ;;
             *)
               echo "flutter must be auto, true or false, not '$FLUTTER_INPUT'" >&2

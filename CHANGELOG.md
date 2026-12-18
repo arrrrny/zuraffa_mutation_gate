@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### Fixed
+
+- **The reusable workflow detects a Flutter caller in a pub workspace.**
+  `flutter: auto` read only the root `pubspec.yaml`, while the sweeping jobs
+  resolve the whole checkout with one root `dart pub get`: a single Flutter
+  member made that resolution fail under the standalone Dart SDK a pure-Dart
+  root selected. The detection now scans every manifest the resolution reads
+  (the root, each `workspace:` entry and `packages/*`), and
+  `jobs.guard.outputs.is_flutter` is pinned to the detection step's output so a
+  renamed mapping or step id fails the workflow test instead of silently
+  flipping both SDK steps.
+
 ## [0.12.1] - 2026-12-18
 
 ### Fixed
