@@ -3704,6 +3704,30 @@ Future<void> main() async {
 
       expect(configPath, 'survey-dir/survey-scope.xml');
     });
+
+    test('the survey manifest is never graded as its report', () async {
+      // The survey writes survey-scope.xml into the directory it sweeps. A
+      // sweep that wrote no report must say so, not grade that manifest as an
+      // empty report ("the survey produced no mutants at all").
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async => 3,
+        ),
+        <String>[
+          '--survey',
+          '--file',
+          'lib/a.dart',
+          '--command',
+          'true',
+          '--out',
+          'survey-dir',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('wrote no report'));
+    });
   });
 
   group('census', () {

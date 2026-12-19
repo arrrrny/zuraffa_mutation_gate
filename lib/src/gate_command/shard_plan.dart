@@ -433,17 +433,19 @@ extension _GateCommandShardPlan5 on GateCommand {
 
 /// Every manifest the gate itself writes into a sweep directory: the scope
 /// it narrows, the shard slice, the changed-only slice, the command-timeout
-/// copy and the synthesized auto scope.
+/// copy, the synthesized auto scope and the survey scope.
 ///
 /// A manifest is never a report: it must not be graded as one, and the
 /// stale-report cleanup must not delete one (an `--auto-scope` run
-/// materializes its manifest into the very directory it sweeps into).
+/// materializes its manifest into the very directory it sweeps into, and
+/// `--survey` writes its manifest into the directory it then scans).
 const Set<String> _sweepManifests = <String>{
   'scope.xml',
   'shard-scope.xml',
   'changed-scope.xml',
   'command-timeout-scope.xml',
   'auto-scope.xml',
+  'survey-scope.xml',
 };
 
 /// The xunit report a sweep left in [outDir], preferring a name that says so.
