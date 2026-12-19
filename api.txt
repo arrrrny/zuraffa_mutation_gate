@@ -130,6 +130,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     globToRegExp (static method: RegExp Function(String))
     isGenerated (static method: bool Function(String))
     normalizePath (static method: String Function(String))
+    rewriteFileEntries (static method: String Function(String, String? Function(String, String)))
     new (const constructor: MutationScope Function({required List<ScopeExclusion> exclusions, required List<String> explicitFiles, bool includeGenerated = false, required List<String> includePatterns, List<WorkspacePackage> packages = [], String? rawSource}))
     parse (constructor: MutationScope Function(String))
     exclusions (getter: List<ScopeExclusion>)
