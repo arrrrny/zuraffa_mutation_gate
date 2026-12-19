@@ -1,3 +1,21 @@
+## [0.14.1] - 2026-12-19
+
+### Added
+
+- **The queue reports `N file(s) already graded` before it picks a batch.** A
+  ledger read wrongly is the one thing this command must never be, and every
+  other number it prints is computed from that parse — so the parse's own size
+  is on the line above the batch.
+
+### Changed
+
+- **One parser for a registry and a swept ledger.** Both files are `<path>` per
+  line with `#` comments and an optional tab-separated note, and two copies of
+  that rule made one of them carry an *equivalent* mutant: a comment counted as a
+  path matches nothing downstream, so no test could see it. With a single
+  `_sweptRows`, the change is observable and killed — the six survivors the first
+  sweep left in `ratchet.dart` are all gone (131/131 mutants killed).
+
 ## [0.14.0] - 2026-12-19
 
 ### Added
