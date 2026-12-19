@@ -40,33 +40,52 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     // Manifests the gate writes into this same directory are not reports: an
     // `--auto-scope` run materializes its manifest here before the census, and
     // deleting it hands `mutation_test` a path that no longer exists.
-    final out = Directory(sweepDir);
-    if (out.existsSync()) {
-      for (final entity in out.listSync()) {
-        if (entity is File &&
-            entity.path.endsWith('.xml') &&
-            !_sweepManifests.contains(entity.uri.pathSegments.last)) {
-          entity.deleteSync();
+    //
+    // The cleanup runs INSIDE the guarded body (issue #52): when a consumer
+    // tracks its reports in `sweepDir` (zuraffa_core commits its xunit files
+    // under `mutation-out/`), deleting them first dirties the very tree the
+    // guard is about to check, and the refusal path returns before the
+    // `finally` restore — so the tracked evidence stayed deleted. Clean is now
+    // verified before anything is deleted, and the restore puts the tracked
+    // reports back.
+    //
+    // The report is read here too, before that restore: reading it afterwards
+    // would grade the tracked report the restore just put back, which is
+    // exactly the earlier-run report the cleanup exists to rule out.
+    String? reportSource;
+    String? reportPath;
+    final exit = await _guarded(() async {
+      final out = Directory(sweepDir);
+      if (out.existsSync()) {
+        for (final entity in out.listSync()) {
+          if (entity is File &&
+              entity.path.endsWith('.xml') &&
+              !_sweepManifests.contains(entity.uri.pathSegments.last)) {
+            entity.deleteSync();
+          }
         }
       }
-    }
-    final exit = await _guarded(
-      () => drySweepRunner(configPath, sweepDir, packageDir),
-      allowDirty: allowDirty,
-    );
+      final code = await drySweepRunner(configPath, sweepDir, packageDir);
+      final report = _findReport(sweepDir);
+      if (report != null) {
+        reportPath = report.path;
+        reportSource = report.readAsStringSync();
+      }
+      return code;
+    }, allowDirty: allowDirty);
     if (exit == null) return 2;
-    final report = _findReport(sweepDir);
-    if (report == null) {
+    final source = reportSource;
+    if (source == null) {
       stderr.writeln(
         'mutation_gate: the counting sweep exited $exit and wrote no report '
         'under $sweepDir',
       );
       return 2;
     }
-    final grade = _tryRows(report.readAsStringSync());
+    final grade = _tryRows(source);
     if (grade == null) {
       stderr.writeln(
-        'mutation_gate: ${report.path} is not a mutation_test report, so no '
+        'mutation_gate: $reportPath is not a mutation_test report, so no '
         'mass can be counted',
       );
       return 2;

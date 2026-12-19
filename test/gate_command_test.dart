@@ -3755,6 +3755,57 @@ Future<void> main() async {
       );
     });
 
+    test('a tracked stale report is not a tree the census refuses', () async {
+      // issue #52: the stale-report cleanup ran before the tree guard, so a
+      // tracked report under the sweep dir dirtied the tree the guard then
+      // refused — and the refusal path never reached the restore, leaving the
+      // tracked report deleted.
+      wsGit(<String>['init', '-q']);
+      Directory('count-out').createSync();
+      File('count-out/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="1" failures="1" errors="0">'
+        '<testcase classname="lib/a.dart" name="old"><failure/></testcase>'
+        '</testsuite></testsuites>',
+      );
+      wsGit(<String>['add', '-A']);
+      wsGit(<String>['commit', '-qm', 'base']);
+
+      final code = await GateCommand(
+        log: (_) {},
+        drySweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="2" failures="2" errors="0">'
+            '<testcase classname="lib/a.dart" name="m1"><failure/></testcase>'
+            '<testcase classname="lib/a.dart" name="m2"><failure/></testcase>'
+            '</testsuite></testsuites>',
+          );
+          return 1;
+        },
+      ).run(<String>['--measure-weights', 'weights.txt', '--out', 'count-out']);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/weights.txt').readAsStringSync(),
+        contains('lib/a.dart 2'),
+        reason:
+            'the census grades its own report, before the restore puts the '
+            'tracked one back',
+      );
+      final status =
+          Process.runSync('git', <String>[
+                'status',
+                '--porcelain',
+                '--untracked-files=no',
+              ], workingDirectory: project.path).stdout
+              as String;
+      expect(
+        status.trim(),
+        isEmpty,
+        reason: 'the tracked report is restored, not left deleted',
+      );
+    });
+
     test('a census without a report is a config error', () async {
       final (code, err) = await _runCapturingStderr(
         GateCommand(
