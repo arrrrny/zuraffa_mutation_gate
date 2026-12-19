@@ -11,6 +11,20 @@ extension _GateCommandRun1 on GateCommand {
   }
 }
 
+/// Whether [xunitXml] declares any `<testsuite tests=…>` total.
+///
+/// Tells "a fixture report with no totals" (graded row by row) apart from "a
+/// report whose totals are malformed" (a configuration error, exit 2).
+bool _declaresSuiteTotals(String xunitXml) {
+  try {
+    return XmlDocument.parse(xunitXml)
+        .findAllElements('testsuite')
+        .any((XmlElement suite) => suite.getAttribute('tests') != null);
+  } on XmlException {
+    return false;
+  }
+}
+
 /// The HTML completeness report a sweep writes beside its xunit sibling.
 String? _siblingHtmlReport(String? reportPath) => reportPath == null
     ? null
@@ -248,6 +262,7 @@ extension _GateCommandRun4 on GateCommand {
               minKillRate: minKillRate,
               json: options.flag('json'),
               failFast: options.flag('fail-fast'),
+              commandTimeout: commandTimeout,
             ),
           ) ??
           2;
@@ -296,7 +311,16 @@ extension _GateCommandRun4 on GateCommand {
     EvidenceGrade? evidence;
     try {
       evidence = EvidenceGrade.parse(source);
-    } on FormatException {
+    } on FormatException catch (error) {
+      // A report that declares suite totals but cannot be read is malformed
+      // evidence, never a row-graded pass: its rows are valid-looking by
+      // construction, and grading them green is how a corrupted report slips
+      // through. Only a report with no totals at all falls back to rows (the
+      // emission fixtures).
+      if (_declaresSuiteTotals(source)) {
+        stderr.writeln('mutation_gate: FAIL — ${error.message}');
+        return 2;
+      }
       evidence = null;
     }
 
