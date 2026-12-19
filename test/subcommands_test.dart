@@ -1001,10 +1001,16 @@ void main() {
             ),
           );
           _write(root, 'lib/src/fresh.dart', '// fresh\n');
-          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          // An existing row and a comment: the append must keep both, and the
+          // count it reports must ignore the comment.
+          _write(
+            root,
+            'mutation-swept.txt',
+            '# graded so far\n${row('lib/src/old.dart')}\n',
+          );
           _write(root, 'mutation-sweep-backlog.txt', '');
 
-          final (code, _, _) = await ratchet(
+          final (code, output, _) = await ratchet(
             <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
             mass: <String, int>{
               'lib/src/kept.dart': 1,
@@ -1017,6 +1023,16 @@ void main() {
           expect(written, startsWith('# graded so far\n'));
           expect(written, contains('${row('lib/src/fresh.dart')}\n'));
           expect(written, contains('${row('lib/src/kept.dart')}\n'));
+          // A row that was already there is evidence, so an append never
+          // rewrites the ledger down to this batch.
+          expect(written, contains('${row('lib/src/old.dart')}\n'));
+          // What it drained, and into which ledger: the package prefix is
+          // computed once, behind this message, so the message pins it.
+          expect(
+            output.join('\n'),
+            contains('2 file(s) joined mutation-swept.txt'),
+          );
+          expect(output.join('\n'), contains('1 file(s) already graded'));
         },
       );
 
@@ -1172,6 +1188,91 @@ void main() {
 
           expect(code, 1);
           expect(err, contains('no mutationUngradedBudget constant to lower'));
+        },
+      );
+
+      test(
+        'L10: a batch that does not finish the scope leaves the rest counted',
+        () async {
+          _write(
+            root,
+            'mutation-scope.xml',
+            _manifest(
+              files: <String>[
+                'lib/src/a.dart',
+                'lib/src/b.dart',
+                'lib/src/c.dart',
+              ],
+            ),
+          );
+          for (final file in <String>['a', 'b', 'c']) {
+            _write(root, 'lib/src/$file.dart', '// $file\n');
+          }
+          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          _write(root, 'mutation-sweep-backlog.txt', '');
+          _write(
+            root,
+            'test/mutation_scope_inventory_test.dart',
+            'const int mutationUngradedBudget = 3;\n',
+          );
+
+          final (code, _, _) = await ratchet(
+            <String>[
+              '--swept',
+              'mutation-swept.txt',
+              '--budget-constant',
+              'mutationUngradedBudget',
+              '--budget',
+              '100',
+              '--max-files',
+              '2',
+            ],
+            mass: <String, int>{
+              'lib/src/a.dart': 1,
+              'lib/src/b.dart': 1,
+              'lib/src/c.dart': 1,
+            },
+          );
+
+          expect(code, 0);
+          // One file is still ungraded, so the ceiling says one — not zero.
+          expect(
+            File('${root.path}/test/mutation_scope_inventory_test.dart')
+                .readAsStringSync(),
+            contains('const int mutationUngradedBudget = 1;'),
+          );
+        },
+      );
+
+      test(
+        'L11: dot and doubled segments normalise out of a ledger row',
+        () async {
+          _write(
+            root,
+            'mutation-scope.xml',
+            _manifest(
+              files: <String>['./lib/src/dot.dart', 'lib//src/slash.dart'],
+            ),
+          );
+          _write(root, 'lib/src/dot.dart', '// dot\n');
+          _write(root, 'lib/src/slash.dart', '// slash\n');
+          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          _write(root, 'mutation-sweep-backlog.txt', '');
+
+          final (code, _, _) = await ratchet(
+            <String>['--swept', 'mutation-swept.txt', '--budget', '100'],
+            mass: <String, int>{
+              './lib/src/dot.dart': 1,
+              'lib//src/slash.dart': 1,
+            },
+          );
+
+          expect(code, 0);
+          final written = ledger();
+          expect(written, contains('${row('lib/src/dot.dart')}\n'));
+          expect(written, contains('${row('lib/src/slash.dart')}\n'));
+          expect(written, isNot(contains('/./')), reason: written);
+          expect(written, isNot(contains('//')), reason: written);
         },
       );
 

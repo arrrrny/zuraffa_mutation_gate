@@ -49,11 +49,13 @@ extension _GateCommandRatchet on GateCommand {
     }
     final graded = ledgerFile == null
         ? const <String>{}
-        : <String>{
-            for (final line in ledgerFile.readAsLinesSync())
-              if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
-                line.split('\t').first.trim(),
-          };
+        : _sweptRows(ledgerFile);
+    if (ledgerFile != null) {
+      // Reported, not just internal: a comment line the parser mistook for a
+      // row is invisible in every other number this command prints, and an
+      // invisibly-wrong ledger is the one thing it must never be.
+      log('mutation_ratchet: ${graded.length} file(s) already graded');
+    }
     final scoped = MutationScope.parse(manifestFile.readAsStringSync())
         .explicitFiles;
     // Only a ledger inverts the queue. Without one, the queue is exactly the
@@ -234,11 +236,12 @@ extension _GateCommandRatchet on GateCommand {
 }
 
 /// The non-comment rows of [registry], first column, unique and sorted.
-List<String> _ratchetRows(File registry) => <String>{
-  for (final line in registry.readAsLinesSync())
-    if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
-      line.split('\t').first.trim(),
-}.toList()..sort();
+///
+/// The same parser the swept ledger uses: both files are `<path>` per line with
+/// `#` comments and an optional tab-separated note, and two copies of that rule
+/// is how one of them silently starts counting a comment as a path.
+List<String> _ratchetRows(File registry) =>
+    _sweptRows(registry).toList()..sort();
 
 /// The census manifest: the backlog files, with a command that never runs.
 ///
@@ -417,13 +420,21 @@ List<String> _ratchetUngraded(
   File ledgerFile,
   String root,
 ) {
-  final graded = <String>{
-    for (final line in ledgerFile.readAsLinesSync())
-      if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
-        line.split('\t').first.trim(),
-  };
+  final graded = _sweptRows(ledgerFile);
   return <String>[
     for (final entry in scoped)
       if (!graded.contains(_repoTarget(root, entry))) entry,
   ];
 }
+
+/// The rows of a swept ledger: one path per line, `#` comments and blank lines
+/// skipped, the path alone when a row carries a tab-separated note.
+///
+/// One parser for the queue and for the remaining-count recompute: two copies
+/// of this filter drifted apart the moment one of them was refactored, and a
+/// ledger read two ways reports a gap the inventory test will not reproduce.
+Set<String> _sweptRows(File ledgerFile) => <String>{
+  for (final line in ledgerFile.readAsLinesSync())
+    if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
+      line.split('\t').first.trim(),
+};
