@@ -1,0 +1,135 @@
+import 'mutation_grade.dart';
+
+/// The label every survivor issue carries, in every repo that files them.
+const String survivorIssueLabel = 'mutation-survivor';
+
+/// One issue a sweep's survivors deserve.
+///
+/// A survivor is a mutant no test kills. One issue per distinct survivor — not
+/// per file, not per sweep — because the queue that matters is the mutants, and
+/// a batch issue hides which of them is still alive (codegen filed #1144 and
+/// #1145 for two mutants on the same line).
+final class SurvivorIssue {
+  const SurvivorIssue({
+    required this.mutant,
+    required this.marker,
+    required this.title,
+    required this.body,
+  });
+
+  /// The mutant that survived.
+  final MutantResult mutant;
+
+  /// The dedupe marker: a stable digests of the mutant, carried in the body so
+  /// a nightly rerun updates its own record instead of opening a duplicate.
+  final String marker;
+
+  /// The issue title.
+  final String title;
+
+  /// The issue body, marker first so `gh issue list --json body` can find it.
+  final String body;
+
+  /// The mutant key the marker is derived from.
+  String get key => mutantKey(mutant);
+}
+
+/// The mutator name to show a reader, without the line the testcase repeats.
+///
+/// `mutation_test` names a testcase `Line148_builtin.op.eq_0`: the line is
+/// already in [MutantResult.location], so it is stripped here. The trailing
+/// ordinal is NOT: two different mutants of one mutator on one line
+/// (`builtin.function.arg3_0` / `arg3_1`) are distinct survivors, and dropping
+/// the ordinal would file them as one.
+String mutatorLabel(MutantResult mutant) =>
+    mutant.mutator.replaceFirst(RegExp(r'^Line\d+_'), '');
+
+/// The identity of one mutant, stable across sweeps.
+///
+/// The line moves when the file above it changes, and that is correct: a
+/// survivor is reported at the place a reader must look. The mutator and the
+/// mutated text are what make it the same mutant rather than a neighbour.
+String mutantKey(MutantResult mutant) =>
+    '${mutant.file}:${mutant.line ?? 0}:${mutant.mutator}:${mutant.detail}';
+
+/// The dedupe marker for [mutant].
+String survivorMarker(MutantResult mutant) =>
+    '<!-- mutation-survivor: ${_digest64(mutantKey(mutant))} -->';
+
+/// Every distinct survivor of [grade], as an issue to open, in a stable order.
+///
+/// Ordered by path, then line, then mutator: the same report always produces
+/// the same list, so a rerun comments on the same issues rather than shuffling
+/// them (rule 2 of the package's `AGENTS.md`).
+List<SurvivorIssue> survivorIssues(
+  MutationGrade grade, {
+  String label = survivorIssueLabel,
+}) {
+  final survived = grade.mutants.where((mutant) => mutant.survived).toList()
+    ..sort((a, b) {
+      final byFile = a.file.compareTo(b.file);
+      if (byFile != 0) return byFile;
+      final byLine = (a.line ?? 0).compareTo(b.line ?? 0);
+      if (byLine != 0) return byLine;
+      final byMutator = a.mutator.compareTo(b.mutator);
+      if (byMutator != 0) return byMutator;
+      return a.detail.compareTo(b.detail);
+    });
+
+  final seen = <String>{};
+  final issues = <SurvivorIssue>[];
+  for (final mutant in survived) {
+    final key = mutantKey(mutant);
+    if (!seen.add(key)) continue;
+    issues.add(
+      SurvivorIssue(
+        mutant: mutant,
+        marker: survivorMarker(mutant),
+        title: 'mutation survivor: ${mutant.location} ${mutatorLabel(mutant)}',
+        body: _body(mutant, label),
+      ),
+    );
+  }
+  return issues;
+}
+
+String _body(MutantResult mutant, String label) {
+  final detail = mutant.detail.trim();
+  return '''
+${survivorMarker(mutant)}
+
+`${mutant.location}` — the mutant **`${mutatorLabel(mutant)}`** survived: the test
+command passed with this change in place.
+
+${detail.isEmpty ? '' : '```\n$detail\n```\n'}
+A survivor is a missing assertion or a source shape that hides the change, and
+never a new exemption: either assert the behaviour this mutant alters, or
+reshape the code so the change cannot pass silently. Filed by the shared gate
+(`zmutation_gate issues`) under the `$label` label; the marker above is its
+identity, so a rerun updates this issue instead of opening another.
+''';
+}
+
+/// A 64-bit digests of [input], as 16 hex characters.
+///
+/// Two masked 32-bit FNV-1a lanes, concatenated: it has to be stable across
+/// processes and machines for the same key and need no dependency to compute
+/// (`crypto` is not a dependency of the gate, and adding one for a dedupe
+/// marker would make every consumer resolve it).
+///
+/// The masking is not decoration. Dart's native int is 64-bit and signed, so a
+/// single 64-bit multiply wraps negative and `toRadixString(16)` renders a
+/// minus sign — a marker that changes shape depending on the input. 32-bit
+/// lanes cannot leave the positive range at all.
+String _digest64(String input) {
+  var laneA = 0x811c9dc5;
+  var laneB = 0x9e3779b9;
+  for (final unit in input.codeUnits) {
+    for (final byte in <int>[unit & 0xff, (unit >> 8) & 0xff]) {
+      laneA = ((laneA ^ byte) * 0x01000193) & 0xffffffff;
+      laneB = ((laneB ^ byte) * 0x85ebca6b) & 0xffffffff;
+    }
+  }
+  return laneA.toRadixString(16).padLeft(8, '0') +
+      laneB.toRadixString(16).padLeft(8, '0');
+}

@@ -7,12 +7,21 @@
 library;
 
 export 'src/evidence_grade.dart' show EvidenceGrade;
-export 'src/gate_command.dart' show GateCommand, SweepRunner;
+export 'src/gate_command.dart'
+    show GateCommand, SweepRunner, SurvivorIssueBackend;
 export 'src/measure_plan.dart' show MeasurePlan, MeasureProgress, MeasureShard;
 export 'src/mutation_grade.dart' show MutantResult, MutationGrade;
 export 'src/mutation_scope.dart'
     show MutationScope, ScopeExclusion, wellFormedComments;
 export 'src/mutation_survey.dart' show MutationSurvey;
+export 'src/survivor_issues.dart'
+    show
+        SurvivorIssue,
+        mutantKey,
+        mutatorLabel,
+        survivorIssueLabel,
+        survivorIssues,
+        survivorMarker;
 export 'src/mutation_weights.dart' show MutationWeights;
 export 'src/shard_aggregate.dart' show ShardAggregate, ShardEvidence;
 export 'src/shard_plan.dart' show ShardPlan, ShardUnit;

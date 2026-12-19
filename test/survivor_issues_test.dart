@@ -1,0 +1,160 @@
+/// Tests for `survivor_issues.dart` — the mutant → issue mapping.
+///
+/// Every survivor is one issue, its marker is derived from the mutant alone,
+/// and the order never depends on map iteration: a nightly rerun has to comment
+/// on the same issues rather than shuffle them.
+library;
+
+import 'package:test/test.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+
+MutantResult survived(
+  String file,
+  int line,
+  String mutator, {
+  String detail = '',
+}) => MutantResult(
+  file: file,
+  mutator: mutator,
+  line: line,
+  killed: false,
+  detail: detail,
+);
+
+MutantResult killed(String file, int line, String mutator) =>
+    MutantResult(file: file, mutator: mutator, line: line, killed: true);
+
+void main() {
+  test('U1: one issue per distinct survivor, and none for a killed mutant', () {
+    final grade = MutationGrade(
+      mutants: <MutantResult>[
+        survived('lib/src/a.dart', 10, 'builtin.op.leq'),
+        killed('lib/src/a.dart', 11, 'builtin.op.lt'),
+        survived('lib/src/b.dart', 3, 'builtin.string.empty'),
+      ],
+    );
+
+    final issues = survivorIssues(grade);
+
+    expect(issues, hasLength(2));
+    expect(issues.map((issue) => issue.title), <String>[
+      'mutation survivor: lib/src/a.dart:10 builtin.op.leq',
+      'mutation survivor: lib/src/b.dart:3 builtin.string.empty',
+    ]);
+  });
+
+  test('U2: two mutators on one line are two issues', () {
+    // The shape codegen filed as #1144 and #1145: one line, two mutants.
+    final grade = MutationGrade(
+      mutants: <MutantResult>[
+        survived('lib/src/m.dart', 451, 'builtin.op.geq'),
+        survived('lib/src/m.dart', 451, 'builtin.op.gt'),
+      ],
+    );
+
+    final issues = survivorIssues(grade);
+
+    expect(issues, hasLength(2));
+    expect(issues[0].marker, isNot(issues[1].marker));
+  });
+
+  test('U3: the marker is 16 hex characters and stable across calls', () {
+    final mutant = survived('lib/src/a.dart', 10, 'builtin.op.leq');
+    final first = survivorMarker(mutant);
+    final second = survivorMarker(mutant);
+
+    expect(first, second);
+    expect(
+      RegExp(r'^<!-- mutation-survivor: [0-9a-f]{16} -->$').hasMatch(first),
+      isTrue,
+    );
+  });
+
+  test('U4: the marker tracks the mutant, not the sweep', () {
+    final one = survivorMarker(
+      survived('lib/src/a.dart', 10, 'builtin.op.leq'),
+    );
+    final otherLine = survivorMarker(
+      survived('lib/src/a.dart', 11, 'builtin.op.leq'),
+    );
+    final otherMutator = survivorMarker(
+      survived('lib/src/a.dart', 10, 'builtin.op.lt'),
+    );
+
+    expect(one, isNot(otherLine));
+    expect(one, isNot(otherMutator));
+  });
+
+  test('U5: an excluded mutant is not a survivor', () {
+    final grade = MutationGrade(
+      mutants: <MutantResult>[
+        const MutantResult(
+          file: 'lib/src/a.dart',
+          mutator: 'builtin.op.leq',
+          line: 10,
+          killed: false,
+          excluded: true,
+        ),
+      ],
+    );
+
+    expect(survivorIssues(grade), isEmpty);
+  });
+
+  test('U6: the body leads with the marker and carries the mutated text', () {
+    final issue = survivorIssues(
+      MutationGrade(
+        mutants: <MutantResult>[
+          survived(
+            'lib/src/a.dart',
+            10,
+            'builtin.op.leq',
+            detail: 'i <= 0 -> i < 0',
+          ),
+        ],
+      ),
+    ).single;
+
+    expect(issue.body.trimLeft().startsWith(issue.marker), isTrue);
+    expect(issue.body, contains('i <= 0 -> i < 0'));
+    expect(issue.body, contains('never a new exemption'));
+  });
+
+  test('U7: the label the caller names reaches the body', () {
+    final issue = survivorIssues(
+      MutationGrade(
+        mutants: <MutantResult>[survived('lib/src/a.dart', 10, 'op')],
+      ),
+      label: 'mutation',
+    ).single;
+
+    expect(issue.body, contains('`mutation` label'));
+  });
+
+  test('U8: the order is path, then line, then mutator', () {
+    final grade = MutationGrade(
+      mutants: <MutantResult>[
+        survived('lib/src/b.dart', 1, 'a'),
+        survived('lib/src/a.dart', 9, 'z'),
+        survived('lib/src/a.dart', 9, 'a'),
+        survived('lib/src/a.dart', 2, 'm'),
+      ],
+    );
+
+    expect(
+      survivorIssues(grade).map((issue) => issue.mutant.location).toList(),
+      <String>[
+        'lib/src/a.dart:2',
+        'lib/src/a.dart:9',
+        'lib/src/a.dart:9',
+        'lib/src/b.dart:1',
+      ],
+    );
+    expect(
+      survivorIssues(grade)
+          .where((issue) => issue.mutant.location == 'lib/src/a.dart:9')
+          .map((issue) => issue.mutant.mutator),
+      <String>['a', 'z'],
+    );
+  });
+}

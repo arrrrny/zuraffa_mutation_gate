@@ -283,6 +283,32 @@ ArgParser _buildParser() => ArgParser()
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
   ..addCommand(
+    'issues',
+    ArgParser()
+      ..addOption(
+        'report',
+        help:
+            'The mutation_test xunit report to read survivors from. One issue '
+            'is filed per distinct survivor.',
+      )
+      ..addOption(
+        'label',
+        defaultsTo: 'mutation-survivor',
+        help: 'Issue label the survivor queue carries.',
+      )
+      ..addFlag(
+        'dry-run',
+        negatable: false,
+        help: 'Print the survivors a real run would file, and file nothing.',
+      )
+      ..addFlag(
+        'json',
+        negatable: false,
+        help: 'Print the survivor documents without filing.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
+  ..addCommand(
     'ratchet',
     ArgParser()
       ..addOption(

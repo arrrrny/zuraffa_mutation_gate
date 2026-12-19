@@ -13,6 +13,7 @@ import 'mutation_survey.dart';
 import 'mutation_weights.dart';
 import 'shard_aggregate.dart';
 import 'shard_plan.dart';
+import 'survivor_issues.dart';
 import 'workspace.dart';
 
 part 'gate_command/parser.dart';
@@ -30,6 +31,7 @@ part 'gate_command/auto_scope.dart';
 part 'gate_command/init.dart';
 part 'gate_command/sync.dart';
 part 'gate_command/measure.dart';
+part 'gate_command/issues.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -63,13 +65,21 @@ final class GateCommand {
   final SweepRunner drySweepRunner;
   final void Function(String line) log;
 
+  /// Where `issues` reads and writes survivor issues.
+  ///
+  /// Injected like the sweep runners so a test can assert every filing decision
+  /// without opening an issue anywhere.
+  final SurvivorIssueBackend issueBackend;
+
   GateCommand({
     SweepRunner? sweepRunner,
     SweepRunner? drySweepRunner,
     void Function(String line)? log,
+    SurvivorIssueBackend? issueBackend,
   }) : sweepRunner = sweepRunner ?? _runMutationTest,
        drySweepRunner = drySweepRunner ?? _runDryMutationTest,
-       log = log ?? stdout.writeln;
+       log = log ?? stdout.writeln,
+       issueBackend = issueBackend ?? const GhSurvivorIssueBackend();
 
   static Future<int> _runMutationTest(
     String configPath,
@@ -372,6 +382,7 @@ final class GateCommand {
       'init' => _init(command, options, root),
       'sync' => _sync(command, options, root),
       'measure' => _measure(command, options, root),
+      'issues' => _fileIssues(command, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }

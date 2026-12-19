@@ -30,6 +30,7 @@
     <file>lib/src/gate_command/auto_scope.dart</file>
     <file>lib/src/gate_command/delta.dart</file>
     <file>lib/src/gate_command/init.dart</file>
+    <file>lib/src/gate_command/issues.dart</file>
     <file>lib/src/gate_command/measure.dart</file>
     <file>lib/src/gate_command/measure_weights.dart</file>
     <file>lib/src/gate_command/packages.dart</file>
@@ -48,6 +49,7 @@
     <file>lib/src/mutation_weights.dart</file>
     <file>lib/src/shard_aggregate.dart</file>
     <file>lib/src/shard_plan.dart</file>
+    <file>lib/src/survivor_issues.dart</file>
     <file>lib/src/workspace.dart</file>
   </files>
   <!--
