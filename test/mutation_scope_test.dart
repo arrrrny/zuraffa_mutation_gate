@@ -44,12 +44,32 @@ void main() {
       expect(scope.explicitFiles, <String>['lib/a.dart']);
       expect(
         scope.exclusions.map((ScopeExclusion e) => e.pattern).toList(),
-        <String>[r'^lib/skip\.dart$', r'^lib/generated(?:/|$)', 'proof'],
+        <String>[r'^lib/skip\.dart$', r'^lib/generated(?:/.*)?$', 'proof'],
         reason: '<rules><regex> is a custom mutation rule, not a proof',
       );
       expect(scope.isExcluded('lib/skip.dart'), isTrue);
       expect(scope.isExcluded('lib/generated/x.dart'), isTrue);
       expect(scope.isExcluded('lib/a.dart'), isFalse);
+    });
+
+    test('<exclude><file> and <directory> entries are globs', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <exclude>
+    <file>lib/generated/**</file>
+    <directory>lib/vendor/**/third_party</directory>
+  </exclude>
+</mutations>
+''');
+
+      expect(scope.isExcluded('lib/generated/x.g.dart'), isTrue);
+      expect(scope.isExcluded('lib/generated/deep/x.g.dart'), isTrue);
+      expect(scope.isExcluded('lib/vendor/a/b/third_party'), isTrue);
+      expect(
+        scope.isExcluded('lib/vendor/a/b/third_party/package.dart'),
+        isTrue,
+      );
+      expect(scope.isExcluded('lib/generated_other/x.dart'), isFalse);
     });
 
     test('an explicit list wins over includes, and drops an excluded file', () {
@@ -172,6 +192,44 @@ void main() {
 
       expect(subset, contains('<!-- <file>lib/old.dart</file> -->'));
       expect(subset, contains('<file>lib/a.dart</file>'));
+    });
+
+    test('a rewrite keeps a trailing comment from the original text', () {
+      const raw =
+          '<mutations><files>\n'
+          '  <file>lib/a.dart</file> <!-- keep a -->\n'
+          '  <file>lib/b.dart</file> <!-- keep b -->\n'
+          '</files></mutations>';
+
+      final rewritten = MutationScope.rewriteFileEntries(
+        raw,
+        (String path, String entry) => path == 'lib/a.dart'
+            ? entry.replaceFirst('</file>', '<lines begin="1"/></file>')
+            : null,
+      );
+
+      expect(
+        rewritten,
+        contains('<file>lib/a.dart<lines begin="1"/></file> <!-- keep a -->'),
+      );
+      expect(rewritten, contains('  <!-- keep b -->'));
+      expect(rewritten, isNot(contains('lib/b.dart')));
+      expect(() => XmlDocument.parse(rewritten), returnsNormally);
+    });
+
+    test('emitSubset rewrites every <files> block, not only the first', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+  <files><file>lib/b.dart</file></files>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(subset, contains('<file>lib/a.dart</file>'));
+      expect(subset, isNot(contains('lib/b.dart')));
+      expect(() => XmlDocument.parse(subset), returnsNormally);
     });
 
     test('emitSubset is byte-deterministic and keeps the XML well-formed', () {
