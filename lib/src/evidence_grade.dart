@@ -28,7 +28,10 @@ final class EvidenceGrade {
   ///
   /// Throws [FormatException] when the document carries no `tests` attribute at
   /// all: a report with no totals is not evidence, and grading it as zero
-  /// mutants would be a silent pass.
+  /// mutants would be a silent pass. A totals attribute that is present but
+  /// unreadable (non-integer, negative) or inconsistent
+  /// (`failures + errors > tests`) throws too: a corrupt report must never
+  /// grade as a clean one.
   factory EvidenceGrade.parse(String xunitXml) {
     final XmlDocument document;
     try {
@@ -42,14 +45,23 @@ final class EvidenceGrade {
     var errors = 0;
     var sawTotals = false;
     for (final suite in document.findAllElements('testsuite')) {
-      final rawTests = suite.getAttribute('tests');
-      if (rawTests == null) {
+      if (suite.getAttribute('tests') == null) {
         continue;
       }
       sawTotals = true;
-      tests += int.tryParse(rawTests) ?? 0;
-      failures += int.tryParse(suite.getAttribute('failures') ?? '0') ?? 0;
-      errors += int.tryParse(suite.getAttribute('errors') ?? '0') ?? 0;
+      final suiteTests = _count(suite, 'tests');
+      final suiteFailures = _count(suite, 'failures');
+      final suiteErrors = _count(suite, 'errors');
+      if (suiteFailures + suiteErrors > suiteTests) {
+        throw FormatException(
+          'the mutation report records ${suiteFailures + suiteErrors} '
+          'not-killed mutant(s) (failures + errors) in a testsuite of '
+          '$suiteTests test(s)',
+        );
+      }
+      tests += suiteTests;
+      failures += suiteFailures;
+      errors += suiteErrors;
     }
     if (!sawTotals) {
       throw const FormatException(
@@ -57,6 +69,30 @@ final class EvidenceGrade {
       );
     }
     return EvidenceGrade(tests: tests, failures: failures, errors: errors);
+  }
+
+  /// [suite]'s [attribute] as a non-negative integer, 0 when absent.
+  ///
+  /// The one reader for every count: `int.tryParse(raw) ?? 0` silently turned
+  /// `failures="NaN"` or a negative count into a clean zero.
+  static int _count(XmlElement suite, String attribute) {
+    final raw = suite.getAttribute(attribute);
+    if (raw == null) {
+      return 0;
+    }
+    // `int.tryParse` also accepts `0x10` and `+5`, so the shape is pinned to
+    // decimal digits before parsing.
+    final trimmed = raw.trim();
+    final value = RegExp(r'^\d+$').hasMatch(trimmed)
+        ? int.parse(trimmed)
+        : null;
+    if (value == null) {
+      throw FormatException(
+        'the mutation report has an invalid $attribute attribute "$raw": '
+        'expected a non-negative integer',
+      );
+    }
+    return value;
   }
 
   /// True when the report grades as no mutants at all.

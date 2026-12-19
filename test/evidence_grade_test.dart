@@ -112,6 +112,38 @@ void main() {
       );
     });
 
+    test('a malformed or negative suite attribute fails closed', () {
+      // `int.tryParse(...) ?? 0` turned each of these into a clean grade: a
+      // corrupt report then reads as 0 failures and can pass the gate.
+      for (final report in <String>[
+        '<testsuites><testsuite tests="NaN" failures="0" errors="0"/></testsuites>',
+        '<testsuites><testsuite tests="0x10" failures="0" errors="0"/></testsuites>',
+        '<testsuites><testsuite tests="+5" failures="0" errors="0"/></testsuites>',
+        '<testsuites><testsuite tests="10" failures="?" errors="0"/></testsuites>',
+        '<testsuites><testsuite tests="10" failures="0" errors="-2"/></testsuites>',
+        '<testsuites><testsuite tests="-1" failures="0" errors="0"/></testsuites>',
+        '<testsuites><testsuite tests="3" failures="2" errors="2"/></testsuites>',
+      ]) {
+        expect(
+          () => EvidenceGrade.parse(report),
+          throwsA(isA<FormatException>()),
+          reason: report,
+        );
+      }
+    });
+
+    test(
+      'failures + errors equal to tests is a valid all-not-killed grade',
+      () {
+        final grade = EvidenceGrade.parse(
+          '<testsuites><testsuite tests="3" failures="2" errors="1"/></testsuites>',
+        );
+
+        expect(grade.notKilled, 3);
+        expect(grade.passed, isFalse);
+      },
+    );
+
     test('a document with no suite totals is not evidence', () {
       expect(
         () => EvidenceGrade.parse(

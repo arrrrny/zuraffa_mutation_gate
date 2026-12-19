@@ -1976,11 +1976,152 @@ Mutation: if (a || b) return 1;
       expect(commands['.'], 'dart test -j 2');
       expect(commands['packages/foo'], 'flutter test --concurrency=2');
       expect(
-        File('${project.path}/mutation-out/packages_foo/scope.xml')
+        File('${project.path}/mutation-out/pkg-packages%2Ffoo/scope.xml')
             .readAsStringSync(),
         contains('<file>lib/a.dart</file>'),
         reason: 'the sub-package sweep resolves its own files from its root',
       );
+    });
+
+    test('a federated manifest keeps exclude proofs and the command timeout', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test">dart test</command>
+  </commands>
+  <exclude>
+    <regex pattern="lib/a.dart:1 .* equivalent &amp; proved" dotAll="true"/>
+    <regex pattern="a&#10;b&#9;c&#13;d"/>
+  </exclude>
+  <package root="." test-command="dart test -j 2"/>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      final manifests = <String, String>{};
+      Future<int> runner(String config, String out, String package) async {
+        final source = File(config).readAsStringSync();
+        manifests[package] = source;
+        Directory(out).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(source)
+            .map((RegExpMatch m) => m.group(1)!)
+            .toList();
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '${files.map((String f) => '<testcase classname="$f:1" name="m"/>').join()}'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+        <String>[
+          '--config',
+          'mutation-scope.xml',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'proof-out',
+          '--command-timeout',
+          '42',
+        ],
+      );
+
+      expect(code, 0);
+      expect(manifests.keys, <String>['.', 'packages/foo']);
+      for (final entry in manifests.entries) {
+        expect(entry.value, contains('<exclude>'), reason: entry.key);
+        expect(
+          entry.value,
+          contains(
+            '<regex pattern="lib/a.dart:1 .* equivalent &amp; proved" '
+            'dotAll="true"/>',
+          ),
+          reason:
+              '${entry.key}: the proof must survive, escaped for an attribute',
+        );
+        expect(entry.value, contains('timeout="42"'), reason: entry.key);
+        expect(
+          XmlDocument.parse(entry.value)
+              .findAllElements('regex')
+              .map((XmlElement regex) => regex.getAttribute('pattern')),
+          contains('a\nb\tc\rd'),
+          reason:
+              '${entry.key}: CR/LF/TAB must survive attribute normalization',
+        );
+      }
+    });
+
+    test('distinct roots never share one artifact directory', () async {
+      wsWrite('a/b_c/lib/x.dart', '// one\n');
+      wsWrite('a_b/c/lib/y.dart', '// two\n');
+      // Segment-boundary pair: doubling `_` per segment still aliased these
+      // (`a_/b` and `a/_b` both `pkg-a___b`).
+      wsWrite('a_/b/lib/z.dart', '// three\n');
+      wsWrite('a/_b/lib/w.dart', '// four\n');
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>a/b_c/lib/x.dart</file>
+    <file>a_b/c/lib/y.dart</file>
+    <file>a_/b/lib/z.dart</file>
+    <file>a/_b/lib/w.dart</file>
+  </files>
+  <commands>
+    <command group="test">dart test</command>
+  </commands>
+  <package root="a/b_c" test-command="t1"/>
+  <package root="a_b/c" test-command="t2"/>
+  <package root="a_/b" test-command="t3"/>
+  <package root="a/_b" test-command="t4"/>
+</mutations>
+''');
+      final dirs = <String, String>{};
+      Future<int> runner(String config, String out, String package) async {
+        dirs[package] = out;
+        Directory(out).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(File(config).readAsStringSync())
+            .map((RegExpMatch m) => m.group(1)!)
+            .toList();
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '${files.map((String f) => '<testcase classname="$f:1" name="m"/>').join()}'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+        <String>[
+          '--config',
+          'mutation-scope.xml',
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'slug-out',
+        ],
+      );
+
+      expect(code, 0);
+      // packages route in sorted root order
+      expect(dirs.keys, <String>['a/_b', 'a/b_c', 'a_/b', 'a_b/c']);
+      expect(
+        dirs.values.toSet(),
+        hasLength(4),
+        reason: 'no two distinct roots may overwrite each other',
+      );
+      for (final root in dirs.keys) {
+        expect(
+          File('${dirs[root]}/scope.xml').existsSync(),
+          isTrue,
+          reason: root,
+        );
+      }
     });
 
     test('a survivor in any package fails the aggregate', () async {
@@ -2512,6 +2653,29 @@ Mutation: if (a || b) return 1;
         ),
       );
     });
+
+    test(
+      'a totals report with malformed attributes is a config error',
+      () async {
+        // Valid rows beside a corrupt totals line: `?? 0` graded failures as 0
+        // and the run exited green, so a truncated report could pass the gate.
+        final report = File('${project.path}/corrupt.xml')
+          ..writeAsStringSync('''
+<testsuites><testsuite tests="2" failures="?" errors="0">
+  <testcase classname="lib/a.dart:1" name="builtin.op.leq"/>
+  <testcase classname="lib/src/b.dart:1" name="builtin.op.leq"/>
+</testsuite></testsuites>
+''');
+
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>['--report', report.path],
+        );
+
+        expect(code, 2);
+        expect(err, contains('failures'));
+      },
+    );
 
     test('--json prints the evidence verdict as JSON', () async {
       final report = totalsReport('4');

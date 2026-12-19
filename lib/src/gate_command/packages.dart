@@ -37,6 +37,7 @@ extension _GateCommandPackages1 on GateCommand {
     required int minKillRate,
     required bool json,
     required bool failFast,
+    int? commandTimeout,
   }) async {
     final fallback = WorkspacePackage(
       root: '.',
@@ -80,10 +81,17 @@ extension _GateCommandPackages1 on GateCommand {
     for (final root in roots) {
       final package = owners[root]!;
       final packageFiles = groups[root]!;
-      final dir = '$outDir/${root == '.' ? 'root' : root.replaceAll('/', '_')}';
+      final dir = '$outDir/${_packageArtifactDir(root)}';
       final config = File('$dir/scope.xml')
         ..parent.createSync(recursive: true)
-        ..writeAsStringSync(_packageManifest(package, packageFiles));
+        ..writeAsStringSync(
+          _packageManifest(
+            package,
+            packageFiles,
+            exclusions: scope.exclusions,
+            commandTimeout: commandTimeout,
+          ),
+        );
       final exit = await sweepRunner(config.path, dir, root);
       final report = _findReport(dir);
       if (report == null) {
@@ -167,9 +175,34 @@ extension _GateCommandPackages1 on GateCommand {
   }
 }
 
+/// A per-package artifact directory that two distinct roots can never share.
+///
+/// `root.replaceAll('/', '_')` mapped `a/b_c` and `a_b/c` onto the same
+/// `a_b_c`, so one package's `scope.xml` and report overwrote the other's.
+/// Percent-encoding is self-delimiting (`/` becomes `%2F` and `%` itself
+/// `%25`), so no two roots encode alike (`a_/b` → `a_%2Fb` vs `a/_b` →
+/// `a%2F_b`), and the `pkg-` prefix keeps every non-root slug distinct from
+/// the root package's readable `root` directory.
+String _packageArtifactDir(String root) {
+  if (root == '.') {
+    return 'root';
+  }
+  return 'pkg-${Uri.encodeComponent(root)}';
+}
+
 /// The one-package manifest a routed sweep runs: this package's files, this
-/// package's command.
-String _packageManifest(WorkspacePackage package, List<String> files) {
+/// package's command, and the scope's exclusion proofs.
+///
+/// The proofs must ride along: a federated sweep that drops them turns every
+/// proved-equivalent mutant into a false survivor. [commandTimeout] overrides
+/// the manifest's own bound, exactly as `--command-timeout` does for a
+/// non-federated sweep.
+String _packageManifest(
+  WorkspacePackage package,
+  List<String> files, {
+  List<ScopeExclusion> exclusions = const <ScopeExclusion>[],
+  int? commandTimeout,
+}) {
   final buffer = StringBuffer()
     ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
     ..writeln('<mutations version="1.2">')
@@ -180,18 +213,41 @@ String _packageManifest(WorkspacePackage package, List<String> files) {
       '</file>',
     );
   }
+  buffer.writeln('  </files>');
+  if (exclusions.isNotEmpty) {
+    buffer.writeln('  <exclude>');
+    for (final exclusion in exclusions) {
+      final dotAll = exclusion.dotAll ? ' dotAll="true"' : '';
+      buffer.writeln(
+        '    <regex pattern="${_escapeAttribute(exclusion.pattern)}"'
+        '$dotAll/>',
+      );
+    }
+    buffer.writeln('  </exclude>');
+  }
   buffer
-    ..writeln('  </files>')
     ..writeln('  <commands>')
     ..writeln(
       '    <command group="test" expected-return="0" working-directory="." '
-      'timeout="900">${MutationScope.escapeText(package.testCommand)}'
+      'timeout="${commandTimeout ?? 900}">'
+      '${MutationScope.escapeText(package.testCommand)}'
       '</command>',
     )
     ..writeln('  </commands>')
     ..writeln('</mutations>');
   return buffer.toString();
 }
+
+/// [value] escaped for an XML attribute delimited by double quotes.
+///
+/// CR/LF/TAB must be character references: attribute-value normalization
+/// rewrites a literal one to a space when the manifest is re-parsed.
+String _escapeAttribute(String value) =>
+    MutationScope.escapeText(value)
+        .replaceAll('"', '&quot;')
+        .replaceAll('\r', '&#13;')
+        .replaceAll('\n', '&#10;')
+        .replaceAll('\t', '&#9;');
 
 /// [file] relative to [root]: the spelling a package's own sweep resolves.
 String _under(String root, String file) =>
