@@ -24,6 +24,16 @@ extension _GateCommandWorkingTreeGuard1 on GateCommand {
     if (allowDirty) return body();
     final guard = await _WorkingTreeGuard.begin();
     if (guard == null) return body();
+    if (!guard.known) {
+      // An unreadable `git status` is not an empty one: proceeding would sweep
+      // a tree nobody verified, and a pre-existing edit would survive the
+      // restore as if it were the original.
+      stderr.writeln(
+        'mutation_gate: refusing to sweep ${guard.root} — git status failed, '
+        'so the working tree cannot be read as clean',
+      );
+      return null;
+    }
     if (guard.dirty.isNotEmpty) {
       stderr.writeln(
         'mutation_gate: refusing to sweep a dirty working tree — '
@@ -35,11 +45,24 @@ extension _GateCommandWorkingTreeGuard1 on GateCommand {
       }
       return null;
     }
+    int? sweepExit;
     try {
-      return await body();
+      sweepExit = await body();
     } finally {
-      await guard.restore(log: log);
+      // The restore is the last half of the guard: a sweep whose mutants are
+      // still on disk has no trustworthy exit code, so a failed restore erases
+      // it instead of letting a 0 through.
+      final restored = await guard.restore(log: log);
+      if (!restored) {
+        stderr.writeln(
+          'mutation_gate: FAIL — the sweep left tracked files modified at '
+          '${guard.root} and they could not be restored; its exit code is '
+          'discarded',
+        );
+        sweepExit = null;
+      }
     }
+    return sweepExit;
   }
 }
 

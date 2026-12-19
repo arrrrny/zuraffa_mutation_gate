@@ -4161,6 +4161,83 @@ Future<void> main() async {
       );
     });
 
+    test('refuses to sweep when git cannot read the tree', () async {
+      gitBase();
+      // A corrupt index is the real "cannot tell" shape: `rev-parse
+      // --show-toplevel` still resolves the root, but the porcelain listing
+      // exits non-zero, so the guard knows nothing about the tree.
+      File('${project.path}/.git/index').writeAsStringSync('not an index');
+      var swept = false;
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            swept = true;
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml').writeAsStringSync(
+              '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+            );
+            return 0;
+          },
+        ),
+        <String>['--run', 'mutation-config.xml'],
+      );
+
+      expect(code, 2);
+      expect(err, contains('cannot be read as clean'));
+      expect(err, contains(project.path));
+      expect(
+        swept,
+        isFalse,
+        reason: 'an unreadable tree must never be read as clean',
+      );
+    });
+
+    test('a restore that cannot complete is not a green exit', () async {
+      gitBase();
+      Directory('${project.path}/sub').createSync();
+      File('${project.path}/sub/swept.dart').writeAsStringSync('// swept\n');
+      wsCommit('sub');
+      const mutant = '// leftover mutant\n';
+      final captured = _CapturedStdout();
+      late int code;
+
+      try {
+        code = await IOOverrides.runZoned(
+          () => GateCommand(
+            log: (_) {},
+            sweepRunner: (String config, String out, String package) async {
+              File('${project.path}/sub/swept.dart').writeAsStringSync(mutant);
+              // A read-only parent is what makes `git checkout` fail in the
+              // real world (a locked file, a permissions surprise on a share).
+              Process.runSync('chmod', <String>['a-w', '${project.path}/sub']);
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+              );
+              return 0;
+            },
+          ).run(<String>['--run', 'mutation-config.xml']),
+          stderr: () => captured,
+        );
+      } finally {
+        Process.runSync('chmod', <String>['-R', 'u+w', project.path]);
+      }
+      final err = captured.buffer.toString();
+      await captured.close();
+
+      // The sweep's verdict is worthless if the tree it left behind cannot be
+      // put back: a 0 here is the gate reporting on a tree it knows is wrong.
+      expect(code, 2);
+      expect(err, contains('could not be restored'));
+      expect(
+        File('${project.path}/sub/swept.dart').readAsStringSync(),
+        mutant,
+        reason: 'the sweep really did leave a mutant behind',
+      );
+    });
+
     test('--root is restored after the run', () async {
       final other = Directory.systemTemp.createTempSync('zmg_other_');
       addTearDown(() => other.deleteSync(recursive: true));
