@@ -4564,6 +4564,59 @@ Future<void> main() async {
       );
     });
 
+    test('the materialized auto-scope manifest survives the census cleanup', () async {
+      // The census clears stale reports out of the sweep dir, but the auto
+      // scope IS a manifest written into that same dir: deleting it hands
+      // mutation_test a path that no longer exists (#50).
+      Directory('count-out').createSync(recursive: true);
+      File('count-out/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="1" failures="1" errors="0">'
+        '<testcase classname="lib/a.dart" name="stale"><failure/></testcase>'
+        '</testsuite></testsuites>',
+      );
+      String? sweptConfig;
+      var staleSurvived = true;
+      final code =
+          await GateCommand(
+            log: (_) {},
+            drySweepRunner: (String config, String out, String package) async {
+              expect(
+                File(config).existsSync(),
+                isTrue,
+                reason: 'the pre-sweep cleanup deleted $config',
+              );
+              sweptConfig = File(config).readAsStringSync();
+              staleSurvived = File('$out/mutation-test.xunit.xml').existsSync();
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite tests="1" failures="1" errors="0">'
+                '<testcase classname="lib/a.dart" name="builtin.op.eq">'
+                '<failure/></testcase>'
+                '</testsuite></testsuites>',
+              );
+              return 0;
+            },
+          ).run(<String>[
+            '--auto-scope',
+            '--measure-weights',
+            'weights.txt',
+            '--out',
+            'count-out',
+          ]);
+
+      expect(code, 0);
+      expect(sweptConfig, contains('<file>lib/a.dart</file>'));
+      expect(
+        staleSurvived,
+        isFalse,
+        reason: 'the cleanup still clears a stale report',
+      );
+      expect(
+        File('${project.path}/weights.txt').readAsStringSync(),
+        contains('lib/a.dart 1'),
+      );
+    });
+
     test(
       'discovers hand-written sources and excludes generated ones',
       () async {

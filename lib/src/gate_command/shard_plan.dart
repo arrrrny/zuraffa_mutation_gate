@@ -431,6 +431,21 @@ extension _GateCommandShardPlan5 on GateCommand {
   }
 }
 
+/// Every manifest the gate itself writes into a sweep directory: the scope
+/// it narrows, the shard slice, the changed-only slice, the command-timeout
+/// copy and the synthesized auto scope.
+///
+/// A manifest is never a report: it must not be graded as one, and the
+/// stale-report cleanup must not delete one (an `--auto-scope` run
+/// materializes its manifest into the very directory it sweeps into).
+const Set<String> _sweepManifests = <String>{
+  'scope.xml',
+  'shard-scope.xml',
+  'changed-scope.xml',
+  'command-timeout-scope.xml',
+  'auto-scope.xml',
+};
+
 /// The xunit report a sweep left in [outDir], preferring a name that says so.
 ///
 /// `mutation_test` names its output after the requested format and the tool
@@ -443,20 +458,11 @@ extension _GateCommandShardPlan5 on GateCommand {
 File? _findReport(String outDir) {
   final dir = Directory(outDir);
   if (!dir.existsSync()) return null;
-  // Every manifest the gate itself writes into a sweep directory: the scope
-  // it narrows, the shard slice, the changed-only slice and the
-  // command-timeout copy.
-  const manifests = <String>{
-    'scope.xml',
-    'shard-scope.xml',
-    'changed-scope.xml',
-    'command-timeout-scope.xml',
-  };
   final reports = <File>[
     for (final entity in dir.listSync())
       if (entity is File &&
           entity.path.endsWith('.xml') &&
-          !manifests.contains(entity.uri.pathSegments.last))
+          !_sweepManifests.contains(entity.uri.pathSegments.last))
         entity,
   ]..sort((File a, File b) => a.path.compareTo(b.path));
   if (reports.isEmpty) return null;
