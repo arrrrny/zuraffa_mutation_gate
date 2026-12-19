@@ -36,10 +36,18 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     // cannot stand in for this check: `-d` records every mutant as Undetected,
     // so `mutation_test` exits non-zero on a *successful* census and a zero exit
     // says nothing about which run wrote the file.
+    //
+    // Manifests the gate writes into this same directory are not reports: an
+    // `--auto-scope` run materializes its manifest here before the census, and
+    // deleting it hands `mutation_test` a path that no longer exists.
     final out = Directory(sweepDir);
     if (out.existsSync()) {
       for (final entity in out.listSync()) {
-        if (entity is File && entity.path.endsWith('.xml')) entity.deleteSync();
+        if (entity is File &&
+            entity.path.endsWith('.xml') &&
+            !_sweepManifests.contains(entity.uri.pathSegments.last)) {
+          entity.deleteSync();
+        }
       }
     }
     final exit = await _guarded(

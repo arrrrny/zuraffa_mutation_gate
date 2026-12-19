@@ -3704,6 +3704,30 @@ Future<void> main() async {
 
       expect(configPath, 'survey-dir/survey-scope.xml');
     });
+
+    test('the survey manifest is never graded as its report', () async {
+      // The survey writes survey-scope.xml into the directory it sweeps. A
+      // sweep that wrote no report must say so, not grade that manifest as an
+      // empty report ("the survey produced no mutants at all").
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async => 3,
+        ),
+        <String>[
+          '--survey',
+          '--file',
+          'lib/a.dart',
+          '--command',
+          'true',
+          '--out',
+          'survey-dir',
+        ],
+      );
+
+      expect(code, 2);
+      expect(err, contains('wrote no report'));
+    });
   });
 
   group('census', () {
@@ -4561,6 +4585,59 @@ Future<void> main() async {
         File('${project.path}/auto-report-out/auto-scope.xml').existsSync(),
         isFalse,
         reason: 'a report-only run reads no manifest, so it writes none',
+      );
+    });
+
+    test('the materialized auto-scope manifest survives the census cleanup', () async {
+      // The census clears stale reports out of the sweep dir, but the auto
+      // scope IS a manifest written into that same dir: deleting it hands
+      // mutation_test a path that no longer exists (#50).
+      Directory('count-out').createSync(recursive: true);
+      File('count-out/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="1" failures="1" errors="0">'
+        '<testcase classname="lib/a.dart" name="stale"><failure/></testcase>'
+        '</testsuite></testsuites>',
+      );
+      String? sweptConfig;
+      var staleSurvived = true;
+      final code =
+          await GateCommand(
+            log: (_) {},
+            drySweepRunner: (String config, String out, String package) async {
+              expect(
+                File(config).existsSync(),
+                isTrue,
+                reason: 'the pre-sweep cleanup deleted $config',
+              );
+              sweptConfig = File(config).readAsStringSync();
+              staleSurvived = File('$out/mutation-test.xunit.xml').existsSync();
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite tests="1" failures="1" errors="0">'
+                '<testcase classname="lib/a.dart" name="builtin.op.eq">'
+                '<failure/></testcase>'
+                '</testsuite></testsuites>',
+              );
+              return 0;
+            },
+          ).run(<String>[
+            '--auto-scope',
+            '--measure-weights',
+            'weights.txt',
+            '--out',
+            'count-out',
+          ]);
+
+      expect(code, 0);
+      expect(sweptConfig, contains('<file>lib/a.dart</file>'));
+      expect(
+        staleSurvived,
+        isFalse,
+        reason: 'the cleanup still clears a stale report',
+      );
+      expect(
+        File('${project.path}/weights.txt').readAsStringSync(),
+        contains('lib/a.dart 1'),
       );
     });
 
