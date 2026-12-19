@@ -358,6 +358,14 @@ ArgParser _buildParser() => ArgParser()
         help: 'Files allowed in one batch.',
       )
       ..addOption(
+        'registry',
+        defaultsTo: _ratchetDefaultRegistry,
+        help:
+            'The backlog registry: one `<path><TAB><reason>` row per file a repo '
+            'declares out of the sweep. A clean batch promotes the file into the '
+            'manifest and drops its row.',
+      )
+      ..addOption(
         'budget-constant',
         defaultsTo: 'mutationBacklogBudget',
         help:

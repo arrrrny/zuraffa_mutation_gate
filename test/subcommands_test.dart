@@ -866,6 +866,40 @@ void main() {
       expect(RegExp(r'\tlib/src/').allMatches(output.join('\n')).length, 1);
     });
 
+    test('--registry names the backlog, wherever a repo keeps it', () async {
+      // codegen's registry is `mutation-scope-exempt.txt`; the point of the
+      // option is that it does not need a copy of this command to read it.
+      _write(
+        root,
+        'mutation-scope-exempt.txt',
+        'lib/src/cheap.dart\truns a compiler\n',
+      );
+      _write(root, 'mutation-sweep-backlog.txt', '');
+
+      final (_, output, _) = await ratchet(
+        <String>[
+          '--dry-run',
+          '--registry',
+          'mutation-scope-exempt.txt',
+          '--budget',
+          '10',
+        ],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+      );
+
+      expect(output.join('\n'), contains('5\tlib/src/cheap.dart'));
+    });
+
+    test('a registry that is not there is usage, naming the file', () async {
+      final (code, _, err) = await ratchet(<String>[
+        '--registry',
+        'absent-registry.txt',
+      ]);
+
+      expect(code, 2);
+      expect(err, contains('no registry at absent-registry.txt'));
+    });
+
     test('a row already in the scope is not added twice', () async {
       _write(root, 'mutation-sweep-backlog.txt', 'lib/src/kept.dart\tslow\n');
 

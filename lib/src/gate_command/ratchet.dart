@@ -1,7 +1,10 @@
 part of '../gate_command.dart';
 
 /// The files the ratchet reads and rewrites.
-const String _ratchetRegistry = 'mutation-sweep-backlog.txt';
+/// The default backlog registry, used when `--registry` is not given. A repo
+/// whose file has another name (codegen's is `mutation-scope-exempt.txt`) names
+/// it rather than keeping a copy of this command that reads its own.
+const String _ratchetDefaultRegistry = 'mutation-sweep-backlog.txt';
 const String _ratchetManifest = 'mutation-scope.xml';
 const String _ratchetWeights = 'mutation-weights.txt';
 const String _ratchetInventory = 'test/mutation_scope_inventory_test.dart';
@@ -27,9 +30,10 @@ extension _GateCommandRatchet on GateCommand {
     }
     final dryRun = command.flag('dry-run');
 
-    final registryFile = File(_rooted(root, _ratchetRegistry));
+    final registryName = command.option('registry')!;
+    final registryFile = File(_rooted(root, registryName));
     if (!registryFile.existsSync()) {
-      return _usage('no registry at $_ratchetRegistry');
+      return _usage('no registry at $registryName');
     }
     final manifestFile = File(_rooted(root, _ratchetManifest));
     if (!manifestFile.existsSync()) {
@@ -131,7 +135,7 @@ extension _GateCommandRatchet on GateCommand {
 
       // 3. SWEEP: promote, re-weigh, then grade only the promoted files.
       for (final (_, path) in batch) {
-        _ratchetPromote(path, root);
+        _ratchetPromote(path, root, registryName);
       }
       final scope = MutationScope.parse(manifestFile.readAsStringSync());
       final batchFiles = batch.map(((int, String) row) => row.$2).toList();
@@ -154,7 +158,13 @@ extension _GateCommandRatchet on GateCommand {
         packageDir: root,
       );
       if (reweigh != 0) {
-        _ratchetRestore(registryBackup, manifestBackup, weightsBackup, root);
+        _ratchetRestore(
+          registryBackup,
+          manifestBackup,
+          weightsBackup,
+          root,
+          registryName,
+        );
         stderr.writeln(
           'mutation_ratchet: could not re-measure the weights — batch '
           'reverted',
@@ -183,7 +193,13 @@ extension _GateCommandRatchet on GateCommand {
       // 4. VERDICT.
       final survivors = _ratchetSurvivors(outDir.path, sweepExit);
       if (survivors.isNotEmpty) {
-        _ratchetRestore(registryBackup, manifestBackup, weightsBackup, root);
+        _ratchetRestore(
+          registryBackup,
+          manifestBackup,
+          weightsBackup,
+          root,
+          registryName,
+        );
         File(
           _rooted(root, _ratchetReport),
         ).writeAsStringSync(survivors.map((String row) => '$row\n\n').join());
@@ -304,7 +320,7 @@ String _ratchetManifestText(
 }
 
 /// Moves [path] from the backlog registry into the scope manifest.
-void _ratchetPromote(String path, String root) {
+void _ratchetPromote(String path, String root, String registryName) {
   final manifest = File(_rooted(root, _ratchetManifest));
   final source = manifest.readAsStringSync();
   if (!source.contains('<file>$path</file>')) {
@@ -312,7 +328,7 @@ void _ratchetPromote(String path, String root) {
       source.replaceFirst('  </files>', '    <file>$path</file>\n  </files>'),
     );
   }
-  final registry = File(_rooted(root, _ratchetRegistry));
+  final registry = File(_rooted(root, registryName));
   final kept = <String>[
     for (final line in registry.readAsLinesSync())
       if (!line.startsWith('$path\t')) line,
@@ -326,8 +342,9 @@ void _ratchetRestore(
   String manifest,
   String? weights,
   String root,
+  String registryName,
 ) {
-  File(_rooted(root, _ratchetRegistry)).writeAsStringSync(registry);
+  File(_rooted(root, registryName)).writeAsStringSync(registry);
   File(_rooted(root, _ratchetManifest)).writeAsStringSync(manifest);
   if (weights != null) {
     File(_rooted(root, _ratchetWeights)).writeAsStringSync(weights);

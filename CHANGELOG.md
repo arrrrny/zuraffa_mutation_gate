@@ -1,3 +1,13 @@
+## [0.15.0] - 2026-12-19
+
+### Added
+
+- **`ratchet --registry <file>`: the backlog registry is named, not assumed.**
+  `mutation-sweep-backlog.txt` was a constant, so a repo whose file is called
+  something else (codegen's is `mutation-scope-exempt.txt`) had to keep a copy of
+  the command that reads its own — the last reason a repo-side ratchet existed.
+  The option also names the file in the error when it is missing.
+
 ## [0.14.1] - 2026-12-19
 
 ### Added
