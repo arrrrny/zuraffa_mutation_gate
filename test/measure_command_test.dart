@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -26,9 +27,9 @@ const String _manifest =
     '</mutations>\n';
 
 /// A package checkout a measurement can run against: one commit, a manifest,
-/// two scoped sources, and a resolved package config so a shard does not have
-/// to reach the network.
-Directory _package([String? at]) {
+/// two scoped sources, and (unless [resolved] is false) a resolved package
+/// config so a shard does not have to reach the network.
+Directory _package({String? at, bool resolved = true}) {
   final dir = at == null
       ? Directory.systemTemp.createTempSync('measure_command_')
       : (Directory(at)..createSync(recursive: true));
@@ -40,11 +41,13 @@ Directory _package([String? at]) {
     'pubspec.yaml',
     "name: pkg\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
   );
-  _write(
-    dir,
-    '.dart_tool/package_config.json',
-    '{"configVersion":2,"packages":[]}',
-  );
+  if (resolved) {
+    _write(
+      dir,
+      '.dart_tool/package_config.json',
+      '{"configVersion":2,"packages":[]}',
+    );
+  }
   _write(dir, 'lib/a.dart', '// a\n');
   _write(dir, 'lib/b.dart', '// b\n');
   _write(dir, 'mutation-scope.xml', _manifest);
@@ -99,19 +102,24 @@ Future<(int, List<String>)> _measure(
   required String worktreeRoot,
   required SweepRunner runner,
   List<String> extra = const <String>[],
+  List<String> globalExtra = const <String>[],
   List<String> packages = const <String>[],
   int shards = 2,
+  int? parallel,
+  PubGetRunner? pubGetRunner,
   Directory Function()? invocationDirectory,
 }) async {
   final lines = <String>[];
   final code =
       await GateCommand(
         sweepRunner: runner,
+        pubGetRunner: pubGetRunner,
         log: lines.add,
         invocationDirectory: invocationDirectory,
       ).run(<String>[
         '--root',
         package.path,
+        ...globalExtra,
         'measure',
         for (final dir in packages) ...<String>['--package', dir],
         '--worktree-root',
@@ -119,10 +127,28 @@ Future<(int, List<String>)> _measure(
         '--shards',
         '$shards',
         '--parallel',
-        '$shards',
+        '${parallel ?? shards}',
         ...extra,
       ]);
   return (code, lines);
+}
+
+/// A [Stdout] that only collects what the gate writes, so a test can assert a
+/// diagnostic without printing it.
+final class _CapturedStdout implements Stdout {
+  _CapturedStdout(this.buffer);
+
+  final StringBuffer buffer;
+
+  @override
+  void write(Object? object) => buffer.write(object);
+
+  @override
+  void writeln([Object? object = '']) => buffer.writeln(object);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('test capture carries writes only');
 }
 
 void main() {
@@ -354,8 +380,8 @@ void main() {
   test('two packages sharing a basename get distinct namespaces', () async {
     final root = Directory.systemTemp.createTempSync('measure_multi_');
     addTearDown(() => root.deleteSync(recursive: true));
-    final first = _package('${root.path}/apps/core');
-    final second = _package('${root.path}/packages/core');
+    final first = _package(at: '${root.path}/apps/core');
+    final second = _package(at: '${root.path}/packages/core');
 
     final artifacts = <String>[];
     final code =
@@ -387,5 +413,188 @@ void main() {
       artifacts.where((String a) => a.contains('packages-core')),
       hasLength(1),
     );
+  });
+
+  test(
+    'a Flutter package resolves with flutter pub get, a Dart package with dart',
+    () async {
+      final clients = <String>[];
+      Future<int> pubGet(String worktree, String sdk) async {
+        clients.add(sdk);
+        return 0;
+      }
+
+      final dartPackage = _package(resolved: false);
+      addTearDown(() => dartPackage.deleteSync(recursive: true));
+      final (dartCode, _) = await _measure(
+        dartPackage,
+        worktreeRoot: worktreeRoot.path,
+        runner: _sweep(),
+        shards: 1,
+        pubGetRunner: pubGet,
+      );
+      expect(dartCode, 0);
+      expect(clients, <String>['dart']);
+
+      final flutterPackage = _package(resolved: false);
+      addTearDown(() => flutterPackage.deleteSync(recursive: true));
+      _write(
+        flutterPackage,
+        'pubspec.yaml',
+        'name: pkg\n'
+            "environment:\n  sdk: '>=3.0.0 <4.0.0'\n"
+            'dependencies:\n  flutter:\n    sdk: flutter\n',
+      );
+      _git(flutterPackage, <String>['add', '-A']);
+      _git(flutterPackage, <String>['commit', '-qm', 'flutter package']);
+      clients.clear();
+      final (flutterCode, _) = await _measure(
+        flutterPackage,
+        worktreeRoot: worktreeRoot.path,
+        runner: _sweep(),
+        shards: 1,
+        pubGetRunner: pubGet,
+      );
+      expect(flutterCode, 0);
+      expect(clients, <String>['flutter']);
+    },
+  );
+
+  test(
+    'a free slot starts the next shard before the slow batch finishes',
+    () async {
+      _write(package, 'lib/c.dart', '// c\n');
+      _write(
+        package,
+        'mutation-scope.xml',
+        '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <file>lib/a.dart</file>\n'
+            '    <file>lib/b.dart</file>\n'
+            '    <file>lib/c.dart</file>\n'
+            '  </files>\n'
+            '</mutations>\n',
+      );
+      _git(package, <String>['add', '-A']);
+      _git(package, <String>['commit', '-qm', 'third file']);
+
+      var slowRunning = false;
+      var nextStartedWhileSlow = false;
+      final release = Completer<void>();
+      Future<int> runner(String config, String out, String worktree) async {
+        final shard = int.parse(
+          RegExp(r'mutation-shard-(\d+)').firstMatch(out)!.group(1)!,
+        );
+        if (shard == 0) {
+          slowRunning = true;
+          await release.future.timeout(
+            const Duration(seconds: 5),
+            onTimeout: () {},
+          );
+          slowRunning = false;
+        } else if (shard == 2) {
+          nextStartedWhileSlow = slowRunning;
+          if (!release.isCompleted) release.complete();
+        }
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+        return 0;
+      }
+
+      final (code, _) = await _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        runner: runner,
+        shards: 3,
+        parallel: 2,
+      );
+
+      expect(code, 0);
+      expect(
+        nextStartedWhileSlow,
+        isTrue,
+        reason: 'shard 2 waited for the whole batch instead of a free slot',
+      );
+    },
+  );
+
+  test('a throwing sweep still restores its worktree', () async {
+    late String sweptWorktree;
+    Future<int> runner(String config, String out, String worktree) async {
+      final shard = int.parse(
+        RegExp(r'mutation-shard-(\d+)').firstMatch(out)!.group(1)!,
+      );
+      sweptWorktree = worktree;
+      File('$worktree/lib/a.dart')
+          .writeAsStringSync('// a mutant left behind\n');
+      if (shard == 0) throw StateError('sweep blew up');
+      File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+      return 0;
+    }
+
+    await expectLater(
+      _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        runner: runner,
+        shards: 1,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(
+      _git(Directory(sweptWorktree), <String>['status', '--porcelain']),
+      isEmpty,
+      reason: 'the mutated worktree was left behind',
+    );
+  });
+
+  test(
+    'a malformed shard report is a configuration error, not a crash',
+    () async {
+      final err = StringBuffer();
+      final code = await IOOverrides.runZoned(() async {
+        final (code, _) = await _measure(
+          package,
+          worktreeRoot: worktreeRoot.path,
+          runner: _sweep(report: (int shard) => '<testsuites><testsuite>'),
+        );
+        return code;
+      }, stderr: () => _CapturedStdout(err));
+
+      expect(code, 2);
+      expect(err.toString(), contains('not valid XML'));
+    },
+  );
+
+  test('--command-timeout is forwarded into every shard manifest', () async {
+    _write(
+      package,
+      'mutation-scope.xml',
+      '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/a.dart</file>\n'
+          '    <file>lib/b.dart</file>\n'
+          '  </files>\n'
+          '  <commands>\n'
+          '    <command timeout="900">dart test</command>\n'
+          '  </commands>\n'
+          '</mutations>\n',
+    );
+    _git(package, <String>['add', '-A']);
+    _git(package, <String>['commit', '-qm', 'commands']);
+
+    final (code, _) = await _measure(
+      package,
+      worktreeRoot: worktreeRoot.path,
+      runner: _sweep(),
+      globalExtra: <String>['--command-timeout', '1800'],
+    );
+
+    expect(code, 0);
+    for (var shard = 0; shard < 2; shard++) {
+      final config = File('${artifact(shard)}/shard-config.xml')
+          .readAsStringSync();
+      expect(config, contains('<command timeout="1800">dart test</command>'));
+    }
   });
 }

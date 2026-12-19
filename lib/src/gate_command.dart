@@ -43,12 +43,38 @@ typedef SweepRunner = Future<int> Function(
   String packageDir,
 );
 
+/// Resolves one worktree's dependencies with `sdk` (`dart` or `flutter`) and
+/// returns the exit code.
+///
+/// A separate seam like [SweepRunner]: which SDK a package's pubspec selects is
+/// asserted here without a Flutter install on the host.
+typedef PubGetRunner = Future<int> Function(String worktree, String sdk);
+
 /// [path] resolved against [root], the checkout a subcommand was pointed at.
 ///
 /// Subcommands never move the process-wide working directory — it is shared
 /// with every concurrent suite and lane — so every relative path they read or
 /// write is resolved through here instead.
 String _rooted(String root, String path) => '$root/$path';
+
+/// The `--command-timeout` bound (the flag, then `$MUTATION_COMMAND_TIMEOUT`),
+/// or null when neither sets one.
+///
+/// Throws [FormatException] when the value is not a positive number of
+/// seconds; every caller reports that as a usage error (exit 2).
+int? _commandTimeout(ArgResults options) {
+  final raw =
+      options.option('command-timeout') ??
+      Platform.environment['MUTATION_COMMAND_TIMEOUT'];
+  if (raw == null || raw.trim().isEmpty) return null;
+  final seconds = int.tryParse(raw.trim());
+  if (seconds == null || seconds < 1) {
+    throw FormatException(
+      '--command-timeout needs a positive number of seconds, not "$raw"',
+    );
+  }
+  return seconds;
+}
 
 /// The one gate every Zuraffa repo runs.
 ///
@@ -66,6 +92,10 @@ final class GateCommand {
   /// would be a gate with no verdict, and a gate that counted would grade
   /// nothing, so the two invocations are never interchangeable.
   final SweepRunner drySweepRunner;
+
+  /// Resolves one shard worktree's dependencies with the SDK its pubspec
+  /// selects: `flutter pub get` for a Flutter package, `dart pub get` else.
+  final PubGetRunner pubGetRunner;
   final void Function(String line) log;
 
   /// Where `issues` reads and writes survivor issues.
@@ -89,12 +119,14 @@ final class GateCommand {
   GateCommand({
     SweepRunner? sweepRunner,
     SweepRunner? drySweepRunner,
+    PubGetRunner? pubGetRunner,
     void Function(String line)? log,
     SurvivorIssueBackend? issueBackend,
     Directory Function()? invocationDirectory,
     ProbeRunner? probeRunner,
   }) : sweepRunner = sweepRunner ?? _runMutationTest,
        drySweepRunner = drySweepRunner ?? _runDryMutationTest,
+       pubGetRunner = pubGetRunner ?? _pubGet,
        log = log ?? stdout.writeln,
        issueBackend = issueBackend ?? const GhSurvivorIssueBackend(),
        invocationDirectory = invocationDirectory ?? _currentDirectory,
@@ -285,18 +317,11 @@ final class GateCommand {
     // `timeout` (zuraffa_core ships 900). Overriding it is what a machine
     // running several sweeps at once needs, because one mutant under contention
     // is not one mutant on an idle box.
-    final timeoutRaw =
-        options.option('command-timeout') ??
-        Platform.environment['MUTATION_COMMAND_TIMEOUT'];
-    int? commandTimeout;
-    if (timeoutRaw != null && timeoutRaw.trim().isNotEmpty) {
-      commandTimeout = int.tryParse(timeoutRaw.trim());
-      if (commandTimeout == null || commandTimeout < 1) {
-        return _usage(
-          '--command-timeout needs a positive number of seconds, not '
-          '"$timeoutRaw"',
-        );
-      }
+    final int? commandTimeout;
+    try {
+      commandTimeout = _commandTimeout(options);
+    } on FormatException catch (error) {
+      return _usage(error.message);
     }
 
     if (options.flag('list-scope')) {
