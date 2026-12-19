@@ -5,6 +5,41 @@ part of '../gate_command.dart';
 /// network cannot hold the measurement.
 const Duration _pubTimeout = Duration(minutes: 5);
 
+/// Resolves [worktree]'s dependencies with [sdk], reporting any failure.
+Future<int> _pubGet(String worktree, String sdk) async {
+  final pub = await Process.run(sdk, <String>[
+    'pub',
+    'get',
+  ], workingDirectory: worktree).timeout(_pubTimeout);
+  if (pub.exitCode != 0) {
+    stderr.writeln(
+      'mutation_gate: measure — $sdk pub get failed in $worktree: '
+      '${(pub.stderr as String).trim()}',
+    );
+  }
+  return pub.exitCode;
+}
+
+/// The pub client [worktree]'s package needs: `flutter` when its pubspec
+/// declares `sdk: flutter`, `dart` otherwise.
+///
+/// This is a line heuristic, not a YAML parse: an indented `sdk:` key whose
+/// value is `flutter`, with an optional trailing comment. Indentation is
+/// spaces or tabs (never a newline), so a bare column-0 `sdk: flutter` does not
+/// match. A `sdk: flutter` line inside a block scalar still does; that is
+/// accepted because the wrong answer fails closed: a Flutter-less host answers
+/// exit 2 with a diagnostic instead of sweeping with the wrong SDK.
+String _pubClient(String worktree) {
+  final pubspec = File('$worktree/pubspec.yaml');
+  final text = pubspec.existsSync() ? pubspec.readAsStringSync() : '';
+  return RegExp(
+        r'^[ \t]+sdk:[ \t]*flutter[ \t]*(?:#.*)?\r?$',
+        multiLine: true,
+      ).hasMatch(text)
+      ? 'flutter'
+      : 'dart';
+}
+
 extension _GateCommandMeasure on GateCommand {
   /// `zmutation_gate measure`: sweep a package's whole scope locally, shard by
   /// shard, resumably.
@@ -156,6 +191,15 @@ extension _GateCommandMeasure on GateCommand {
       );
     }
 
+    // Concurrent local shards under contention are why this bound exists:
+    // forward it into every emitted shard manifest.
+    final int? commandTimeout;
+    try {
+      commandTimeout = _commandTimeout(global);
+    } on FormatException catch (error) {
+      return _usage(error.message);
+    }
+
     final pending = plan.pending(
       exists: (String path) => File(path).existsSync(),
       force: command.flag('force'),
@@ -169,25 +213,43 @@ extension _GateCommandMeasure on GateCommand {
     );
 
     var failures = 0;
-    for (var start = 0; start < pending.length; start += plan.parallel) {
-      final batch = pending.skip(start).take(plan.parallel).toList();
-      final codes = await Future.wait(<Future<int>>[
-        for (final shard in batch)
-          _sweepShard(packageDir, shard, scope, partition, head),
-      ]);
-      for (var index = 0; index < codes.length; index++) {
-        if (codes[index] != 0) {
+    var configurationError = false;
+    var next = 0;
+    // A bounded worker pool, not fixed waves: each worker pulls the next
+    // shard as soon as its own finishes, so a slow shard cannot idle the rest.
+    // `next++` never interleaves: no await sits between read and increment.
+    Future<void> sweepNext() async {
+      while (next < pending.length) {
+        final shard = pending[next++];
+        final code = await _sweepShard(
+          packageDir,
+          shard,
+          scope,
+          partition,
+          head,
+          commandTimeout,
+        );
+        if (code != 0) {
           failures += 1;
+          // Exit 2 is a configuration error (AGENTS.md rule 3), not a gate
+          // failure: it stays its own exit code instead of being folded into
+          // the survivors' exit 1.
+          if (code == 2) configurationError = true;
           stderr.writeln(
-            'mutation_gate: measure — shard ${batch[index].index} exited '
-            '${codes[index]} (see ${batch[index].artifacts})',
+            'mutation_gate: measure — shard ${shard.index} exited '
+            '$code (see ${shard.artifacts})',
           );
         }
       }
     }
 
-    final summary = _measureSummary(plan, scopeFiles);
+    await Future.wait(<Future<void>>[
+      for (var worker = 0; worker < plan.parallel; worker++) sweepNext(),
+    ]);
+
+    final (summaryCode, summary) = _measureSummary(plan, scopeFiles);
     if (summary != null) log(summary);
+    if (summaryCode != 0) return summaryCode;
     if (command.flag('grade')) {
       log(
         'mutation_gate: measure — grade these artifacts with '
@@ -195,6 +257,7 @@ extension _GateCommandMeasure on GateCommand {
         '${plan.shards.length}` (the verdict is the gate\'s, not this summary\'s)',
       );
     }
+    if (configurationError) return 2;
     return failures == 0 ? 0 : 1;
   }
 
@@ -206,6 +269,7 @@ extension _GateCommandMeasure on GateCommand {
     MutationScope scope,
     ShardPlan partition,
     String head,
+    int? commandTimeout,
   ) async {
     final files = partition.shards[shard.index];
     if (files.isEmpty) {
@@ -214,7 +278,11 @@ extension _GateCommandMeasure on GateCommand {
     }
     Directory(shard.artifacts).createSync(recursive: true);
     File(shard.configPath).writeAsStringSync(
-      partition.emitConfig(scope: scope, shardIndex: shard.index),
+      partition.emitConfig(
+        scope: scope,
+        shardIndex: shard.index,
+        commandTimeout: commandTimeout,
+      ),
     );
     // A report from an earlier run is not this run's evidence. With --force
     // (or a namespace collision) the shard already has one, and a sweep that
@@ -252,12 +320,11 @@ extension _GateCommandMeasure on GateCommand {
       );
     } finally {
       await shardLog.close();
+      // A killed sweep leaves a mutant written into the tree, and the next
+      // run's baseline fails on "unmodified" code. Clean it whatever the exit
+      // was, a throw from the sweep included.
+      await _cleanWorktree(shard.worktree);
     }
-
-    // A killed sweep leaves a mutant written into the tree, and the next run's
-    // baseline then fails on "unmodified" code. Clean it whatever the exit was.
-    await _cleanWorktree(shard.worktree);
-
     // Only a report this run produced is bound to this run's head and file
     // list: the summary counts a shard without one as missing, and
     // --aggregate-shards refuses to grade an unbound report.
@@ -334,17 +401,30 @@ extension _GateCommandMeasure on GateCommand {
     // A re-bound tree may sit at a commit whose pubspec differs, so its
     // resolved config is re-derived instead of trusted.
     if (marker.existsSync() && !rebound) return 0;
-    final pub = await Process.run('dart', <String>[
-      'pub',
-      'get',
-    ], workingDirectory: worktree).timeout(_pubTimeout);
-    if (pub.exitCode != 0) {
+    // A Flutter package's pubspec pulls the Flutter SDK in, and only
+    // `flutter pub get` provides it; `dart pub get` fails on the first
+    // `sdk: flutter` dependency.
+    final sdk = _pubClient(worktree);
+    final int resolved;
+    try {
+      resolved = await pubGetRunner(worktree, sdk);
+    } on ProcessException catch (error) {
+      // AGENTS.md rule 3: the selected SDK missing from PATH is a
+      // configuration error with a name, never an uncaught exception that
+      // reads as a crash (exit 255) instead of a failed gate.
       stderr.writeln(
-        'mutation_gate: measure — dart pub get failed in $worktree: '
-        '${(pub.stderr as String).trim()}',
+        'mutation_gate: measure — cannot run $sdk pub get in $worktree: '
+        '${error.message}',
+      );
+      return 2;
+    } on TimeoutException {
+      stderr.writeln(
+        'mutation_gate: measure — $sdk pub get timed out after '
+        '${_pubTimeout.inMinutes}m in $worktree',
       );
       return 2;
     }
+    if (resolved != 0) return 2;
     return 0;
   }
 
@@ -440,9 +520,10 @@ extension _GateCommandMeasure on GateCommand {
     return 0;
   }
 
-  /// The one-line per-shard summary a finished measurement prints, or null when
-  /// no report was written (nothing was swept).
-  String? _measureSummary(MeasurePlan plan, List<String> scopeFiles) {
+  /// The one-line per-shard summary a finished measurement prints, and the
+  /// exit code its evidence implies. A report that is not valid XML is a
+  /// configuration error (AGENTS.md rule 3): code 2, diagnostic on stderr.
+  (int, String?) _measureSummary(MeasurePlan plan, List<String> scopeFiles) {
     var mutants = 0;
     var survived = 0;
     var missing = 0;
@@ -453,7 +534,16 @@ extension _GateCommandMeasure on GateCommand {
         missing += 1;
         continue;
       }
-      final grade = MutationGrade.parse(report.readAsStringSync());
+      final MutationGrade grade;
+      try {
+        grade = MutationGrade.parse(report.readAsStringSync());
+      } on FormatException catch (error) {
+        stderr.writeln(
+          'mutation_gate: measure — cannot grade ${report.path}: '
+          '${error.message}',
+        );
+        return (2, null);
+      }
       // Excluded mutants are proofs of equivalence, not misses: the gate
       // removes them from the denominator (gradeKillRate), so this summary has
       // to as well or it disagrees with the verdict the same artifacts produce.
@@ -465,15 +555,18 @@ extension _GateCommandMeasure on GateCommand {
         '${grade.killedCount} killed, ${grade.survivors.length} undetected',
       );
     }
-    if (rows.isEmpty) return null;
+    if (rows.isEmpty) return (0, null);
     for (final row in rows) {
       log('mutation_gate: measure — $row');
     }
     final percent = mutants == 0 ? 0.0 : 100.0 * (mutants - survived) / mutants;
-    return 'mutation_gate: measure — ${plan.name}: $mutants mutant(s), '
-        '${mutants - survived} killed, $survived undetected '
-        '(${percent.toStringAsFixed(2)}%), $missing shard(s) without a report, '
-        '${scopeFiles.length} scoped file(s)';
+    return (
+      0,
+      'mutation_gate: measure — ${plan.name}: $mutants mutant(s), '
+          '${mutants - survived} killed, $survived undetected '
+          '(${percent.toStringAsFixed(2)}%), $missing shard(s) without a report, '
+          '${scopeFiles.length} scoped file(s)',
+    );
   }
 
   /// The unique, filesystem-safe namespace one package's worktrees and

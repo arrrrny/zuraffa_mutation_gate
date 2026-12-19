@@ -13,6 +13,7 @@ export 'src/gate_command.dart'
         GhRunner,
         GhSurvivorIssueBackend,
         ProbeRunner,
+        PubGetRunner,
         SweepRunner,
         SurvivorIssueBackend;
 export 'src/measure_plan.dart' show MeasurePlan, MeasureProgress, MeasureShard;
