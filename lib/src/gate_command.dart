@@ -31,6 +31,7 @@ part 'gate_command/auto_scope.dart';
 part 'gate_command/init.dart';
 part 'gate_command/sync.dart';
 part 'gate_command/measure.dart';
+part 'gate_command/process.dart';
 part 'gate_command/issues.dart';
 
 /// Runs `mutation_test` and returns its exit code.
@@ -71,15 +72,28 @@ final class GateCommand {
   /// without opening an issue anywhere.
   final SurvivorIssueBackend issueBackend;
 
+  /// Where a relative path on the command line is resolved from.
+  ///
+  /// `Directory.current` in production. A test injects a directory instead of
+  /// assigning `Directory.current`, which is process-wide state: a file that
+  /// changes it silently re-roots every other file `dart test` runs beside it,
+  /// and that is exactly how `--emit-changed-config` came to fail on a tree it
+  /// never touched.
+  final Directory Function() invocationDirectory;
+
   GateCommand({
     SweepRunner? sweepRunner,
     SweepRunner? drySweepRunner,
     void Function(String line)? log,
     SurvivorIssueBackend? issueBackend,
+    Directory Function()? invocationDirectory,
   }) : sweepRunner = sweepRunner ?? _runMutationTest,
        drySweepRunner = drySweepRunner ?? _runDryMutationTest,
        log = log ?? stdout.writeln,
-       issueBackend = issueBackend ?? const GhSurvivorIssueBackend();
+       issueBackend = issueBackend ?? const GhSurvivorIssueBackend(),
+       invocationDirectory = invocationDirectory ?? _currentDirectory;
+
+  static Directory _currentDirectory() => Directory.current;
 
   static Future<int> _runMutationTest(
     String configPath,
@@ -93,209 +107,33 @@ final class GateCommand {
     String packageDir,
   ) => _sweep(configPath, outputDir, packageDir, dry: true);
 
-  static Future<int> _sweep(
+  /// The `mutation_test` argv a sweep runs, with `-d` for the census.
+  ///
+  /// The body lives in `gate_command/process.dart` with the rest of the child
+  /// process plumbing; this stays a public static because it is the seam a
+  /// test asserts a census by.
+  static List<String> sweepArguments(
     String configPath,
-    String outputDir,
-    String packageDir, {
+    String outputDir, {
     bool dry = false,
-  }) => runChildProcess(
-    Platform.resolvedExecutable,
-    sweepArguments(configPath, outputDir, dry: dry),
-    workingDirectory: packageDir,
-    timeout: _sweepTimeout(),
-  );
+  }) => _sweepArguments(configPath, outputDir, dry: dry);
 
-  /// The hard bound on one sweep, from `MUTATION_SWEEP_TIMEOUT_SECONDS`.
+  /// Runs [executable] and streams its output instead of buffering it.
   ///
-  /// Unset means unbounded, which is what every sweep did before the bound
-  /// existed: a legitimately long shard must not be killed by a default nobody
-  /// asked for. CI (or a dispatcher sharing the host) sets it so an orphaned
-  /// sweep cannot hold a lane forever.
-  static Duration? _sweepTimeout() {
-    final raw = Platform.environment['MUTATION_SWEEP_TIMEOUT_SECONDS'];
-    final seconds = raw == null ? null : int.tryParse(raw.trim());
-    return seconds == null || seconds < 1 ? null : Duration(seconds: seconds);
-  }
-
-  /// Runs [executable] and streams its output, instead of buffering it.
-  ///
-  /// The sweep is a long mutation run: `Process.run` held every line in RAM
-  /// until it exited, so a hung sweep printed nothing, could not be bounded,
-  /// and a killed gate left `mutation_test` and its `dart test` workers running
-  /// against a half-mutated tree. This starts the child, forwards
-  /// `SIGINT`/`SIGTERM` to it and its descendants, and bounds it with
-  /// [timeout] when one is given.
-  ///
-  /// Returns the child's exit code, `2` when the sweep timed out (a
-  /// configuration failure: no verdict was produced), or the conventional
-  /// `130`/`143` when a signal cut it short.
+  /// The body lives in `gate_command/process.dart` with the rest of the child
+  /// process plumbing; this stays a public static because the signal, timeout
+  /// and descendant suites drive it directly.
   static Future<int> runChildProcess(
     String executable,
     List<String> arguments, {
     String? workingDirectory,
     Duration? timeout,
-  }) async {
-    final Process process;
-    try {
-      process = await Process.start(
-        executable,
-        arguments,
-        workingDirectory: workingDirectory,
-      );
-    } on ProcessException catch (error) {
-      stderr.writeln(
-        'mutation_gate: cannot start $executable: ${error.message}',
-      );
-      return 2;
-    }
-    // Malformed bytes are replaced, not thrown: a child that prints binary
-    // output must still answer with its exit code, which is the verdict.
-    final stdoutDone = process.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(stdout.write)
-        .asFuture<void>();
-    final stderrDone = process.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen(stderr.write)
-        .asFuture<void>();
-
-    var timedOut = false;
-    Timer? killTimer;
-    final timeoutTimer = timeout == null
-        ? null
-        : Timer(timeout, () {
-            timedOut = true;
-            _signalTree(process.pid, ProcessSignal.sigterm);
-            // A child that ignores SIGTERM must not outlive the bound.
-            killTimer = Timer(const Duration(seconds: 5), () {
-              _signalTree(process.pid, ProcessSignal.sigkill);
-            });
-          });
-
-    ProcessSignal? received;
-    final signals = <StreamSubscription<ProcessSignal>>[];
-    if (!Platform.isWindows) {
-      for (final signal in <ProcessSignal>[
-        ProcessSignal.sigint,
-        ProcessSignal.sigterm,
-      ]) {
-        try {
-          signals.add(
-            signal.watch().listen((ProcessSignal delivered) {
-              received ??= delivered;
-              _signalTree(process.pid, delivered);
-            }),
-          );
-        } on SignalException {
-          // A host that cannot watch this signal keeps the default
-          // disposition: the sweep still dies with the gate.
-        }
-      }
-    }
-
-    final int code;
-    try {
-      code = await process.exitCode;
-    } finally {
-      timeoutTimer?.cancel();
-      killTimer?.cancel();
-      for (final subscription in signals) {
-        await subscription.cancel();
-      }
-      // Concurrently: two pipes held by the same descendant cost one bound,
-      // not two.
-      await Future.wait(<Future<void>>[_drain(stdoutDone), _drain(stderrDone)]);
-    }
-
-    if (timedOut) {
-      stderr.writeln(
-        'mutation_gate: the sweep timed out after ${timeout!.inSeconds}s and '
-        'was killed',
-      );
-      return 2;
-    }
-    if (received == ProcessSignal.sigint) return 130;
-    if (received == ProcessSignal.sigterm) return 143;
-    return code;
-  }
-
-  /// How long the pipes of an exited child may take to close.
-  ///
-  /// A pipe closes only when every writer closes it, and a descendant that
-  /// inherited stdout can outlive the child that spawned it (an orphaned
-  /// `dart test` worker after a crashed `mutation_test`, or one that ignored
-  /// the SIGTERM sent on timeout). Awaiting such a pipe forever would undo the
-  /// bound the sweep just enforced.
-  static const Duration _drainTimeout = Duration(seconds: 5);
-
-  /// Waits for one pipe to close, but never past [_drainTimeout].
-  ///
-  /// Abandoning the pipe is not a failure: the child is gone and its exit code
-  /// is the verdict, so a descendant still holding the write end must not hold
-  /// the gate.
-  static Future<void> _drain(Future<void> done) async {
-    await done.timeout(_drainTimeout, onTimeout: () {});
-  }
-
-  /// Sends [signal] to [pid], its process group when it owns one, and every
-  /// descendant.
-  ///
-  /// The group is tried first (`kill(-pid)`), which reaches the whole tree at
-  /// once when the host started the sweep as a group leader; when it does not
-  /// own a group that call answers ESRCH and the walk covers the tree instead.
-  /// `mutation_test` spawns `dart test` workers as children, so killing only
-  /// the direct child is what orphans them.
-  static void _signalTree(int pid, ProcessSignal signal) {
-    Process.killPid(-pid, signal);
-    for (final child in _descendants(pid)) {
-      Process.killPid(child, signal);
-    }
-    Process.killPid(pid, signal);
-  }
-
-  /// Every descendant of [pid], deepest first, via `pgrep -P`.
-  static List<int> _descendants(int pid) {
-    final found = <int>[];
-    void walk(int parent) {
-      final List<String> lines;
-      try {
-        final result = Process.runSync('pgrep', <String>['-P', '$parent']);
-        if (result.exitCode != 0) return;
-        lines = (result.stdout as String).split('\n');
-      } on ProcessException {
-        return;
-      }
-      for (final line in lines) {
-        final child = int.tryParse(line.trim());
-        if (child == null) continue;
-        walk(child);
-        found.add(child);
-      }
-    }
-
-    walk(pid);
-    return found;
-  }
-
-  /// The `mutation_test` argv a sweep runs, with `-d` for the census.
-  ///
-  /// Named and separate so the one thing that makes a census a census — the
-  /// flag, not a substituted command — is asserted by a test rather than only
-  /// reached through a real process.
-  static List<String> sweepArguments(
-    String configPath,
-    String outputDir, {
-    bool dry = false,
-  }) => <String>[
-    'run',
-    'mutation_test',
-    if (dry) '-d',
-    '-f',
-    'all',
-    '-o',
-    outputDir,
-    configPath,
-  ];
+  }) => _runChildProcess(
+    executable,
+    arguments,
+    workingDirectory: workingDirectory,
+    timeout: timeout,
+  );
 
   ArgParser buildParser() => _buildParser();
 

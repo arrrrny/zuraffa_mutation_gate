@@ -35,6 +35,7 @@
     <file>lib/src/gate_command/measure_weights.dart</file>
     <file>lib/src/gate_command/packages.dart</file>
     <file>lib/src/gate_command/parser.dart</file>
+    <file>lib/src/gate_command/process.dart</file>
     <file>lib/src/gate_command/ratchet.dart</file>
     <file>lib/src/gate_command/run_command.dart</file>
     <file>lib/src/gate_command/shard_plan.dart</file>

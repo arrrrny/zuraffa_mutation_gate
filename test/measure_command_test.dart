@@ -101,23 +101,27 @@ Future<(int, List<String>)> _measure(
   List<String> extra = const <String>[],
   List<String> packages = const <String>[],
   int shards = 2,
+  Directory Function()? invocationDirectory,
 }) async {
   final lines = <String>[];
-  final code = await GateCommand(sweepRunner: runner, log: lines.add).run(
-    <String>[
-      '--root',
-      package.path,
-      'measure',
-      for (final dir in packages) ...<String>['--package', dir],
-      '--worktree-root',
-      worktreeRoot,
-      '--shards',
-      '$shards',
-      '--parallel',
-      '$shards',
-      ...extra,
-    ],
-  );
+  final code =
+      await GateCommand(
+        sweepRunner: runner,
+        log: lines.add,
+        invocationDirectory: invocationDirectory,
+      ).run(<String>[
+        '--root',
+        package.path,
+        'measure',
+        for (final dir in packages) ...<String>['--package', dir],
+        '--worktree-root',
+        worktreeRoot,
+        '--shards',
+        '$shards',
+        '--parallel',
+        '$shards',
+        ...extra,
+      ]);
   return (code, lines);
 }
 
@@ -323,31 +327,28 @@ void main() {
   });
 
   test('a relative worktree root is resolved to an absolute path', () async {
+    // The relative root is resolved against an INJECTED invocation directory,
+    // never `Directory.current`: that is process-wide, so assigning it re-roots
+    // every other file `dart test` runs concurrently and fails a test that
+    // never asked for it.
     final scratch = Directory.systemTemp.createTempSync('measure_relative_');
-    final previous = Directory.current;
-    Directory.current = scratch;
-    addTearDown(() {
-      Directory.current = previous;
-      scratch.deleteSync(recursive: true);
-    });
+    addTearDown(() => scratch.deleteSync(recursive: true));
 
     final worktrees = <String>[];
     final artifacts = <String>[];
     final (code, _) = await _measure(
       package,
       worktreeRoot: 'sweeps',
+      invocationDirectory: () => scratch,
       runner: _sweep(worktrees: worktrees, artifacts: artifacts),
     );
 
     expect(code, 0);
-    // The scratch path is spelled /var/folders/... on macOS while the resolved
-    // worktree paths come back as /private/var/folders/... (`/var` is a
-    // symlink there). Compare the resolved roots, so the assertion is about
-    // "under the relative root" and not about how the host spells its temp
-    // directory.
-    final resolvedScratch = scratch.resolveSymbolicLinksSync();
-    expect(worktrees, everyElement(startsWith(resolvedScratch)));
-    expect(artifacts, everyElement(startsWith(resolvedScratch)));
+    // No symlink-spelling caveat: the root is resolved from the injected
+    // directory itself, not from a cwd this test borrowed and had to
+    // re-resolve afterwards.
+    expect(worktrees, everyElement(startsWith(scratch.path)));
+    expect(artifacts, everyElement(startsWith(scratch.path)));
   });
 
   test('two packages sharing a basename get distinct namespaces', () async {

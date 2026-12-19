@@ -52,9 +52,10 @@ extension _GateCommandMeasure on GateCommand {
     // the sweep child resolves the same relative paths against its worktree, so
     // a relative root reads a config that does not exist and writes artifacts
     // where the parent never looks.
-    final worktreeRoot = Directory(
+    final worktreeRoot = _resolveFromInvocation(
       command.option('worktree-root') ?? '$home/sweeps',
-    ).absolute.path;
+      invocationDirectory(),
+    );
 
     var status = 0;
     for (final package in packages) {
@@ -531,3 +532,11 @@ final class _TeeStdout implements Stdout {
     'the shard-log tee carries writes only: ${invocation.memberName}',
   );
 }
+
+/// Resolves [path] against [from], so a relative `--worktree-root` means what
+/// the caller typed it against rather than whatever the process cwd happens to
+/// be when the command runs.
+String _resolveFromInvocation(String path, Directory from) =>
+    Directory(path).isAbsolute
+    ? Directory(path).absolute.path
+    : Directory('${from.path}${Platform.pathSeparator}$path').absolute.path;
