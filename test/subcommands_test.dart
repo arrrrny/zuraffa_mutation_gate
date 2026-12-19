@@ -380,7 +380,9 @@ void main() {
       final code = await GateCommand(log: (_) {})
           .run(<String>['--root', root.path, 'tree-guard']);
 
-      expect(code, 1);
+      // 3, not 1: the fleet's scripts already read "dirty" as 3, and this
+      // guard is the replacement for the one they called.
+      expect(code, 3);
     });
 
     test('outside a git work tree there is nothing to guard', () async {
@@ -407,8 +409,8 @@ void main() {
       final err = captured.buffer.toString();
       await captured.close();
 
-      expect(code, 1);
-      expect(err, contains('carries changes:'));
+      expect(code, 3);
+      expect(err, contains('refusing to sweep'));
       expect(err, contains('M tracked.dart'));
     });
 
@@ -444,6 +446,171 @@ void main() {
       );
       expect(lines.join('\n'), contains('restored'));
     });
+
+    /// Both files tracked, so a later edit is a modification and not an
+    /// untracked file the guard would also refuse.
+    void commitTree() {
+      _write(root, 'swept.dart', '// swept\n');
+      _write(root, 'elsewhere.dart', '// elsewhere\n');
+      _git(root, <String>['add', '-A']);
+      _git(root, <String>['commit', '-qm', 'tree']);
+    }
+
+    test('--path passes while a change outside the slice is present', () async {
+      commitTree();
+      _write(root, 'elsewhere.dart', '// edited outside the sweep\n');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--root',
+        root.path,
+        'tree-guard',
+        '--path',
+        'swept.dart',
+      ]);
+
+      // A change outside the swept slice is none of the sweep's business — the
+      // whole-tree guard made every unrelated edit block a sweep.
+      expect(code, 0);
+    });
+
+    test('--path fails on a change inside the slice, and names it', () async {
+      commitTree();
+      _write(root, 'swept.dart', '// leftover mutant\n');
+      final captured = _CapturedStdout();
+
+      final code = await IOOverrides.runZoned(
+        () => GateCommand(log: (_) {}).run(<String>[
+          '--root',
+          root.path,
+          'tree-guard',
+          '--path',
+          'swept.dart',
+        ]),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+
+      expect(code, 3);
+      expect(err, contains('swept.dart'));
+      expect(err, isNot(contains('elsewhere.dart')));
+    });
+
+    test('--restore --path puts back only the swept slice', () async {
+      commitTree();
+      _write(root, 'swept.dart', '// leftover mutant\n');
+      _write(root, 'elsewhere.dart', '// an author edit\n');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--root',
+        root.path,
+        'tree-guard',
+        '--path',
+        'swept.dart',
+        '--restore',
+      ]);
+
+      expect(code, 0);
+      expect(File('${root.path}/swept.dart').readAsStringSync(), '// swept\n');
+      // The author's edit is not the guard's to throw away.
+      expect(
+        File('${root.path}/elsewhere.dart').readAsStringSync(),
+        '// an author edit\n',
+      );
+    });
+
+    test('--exec restores the slice a command mutated', () async {
+      commitTree();
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--root',
+        root.path,
+        'tree-guard',
+        '--path',
+        'swept.dart',
+        '--exec',
+        '--',
+        '/bin/sh',
+        '-c',
+        'printf "// mutant\\n" > swept.dart',
+      ]);
+
+      expect(code, 0);
+      expect(File('${root.path}/swept.dart').readAsStringSync(), '// swept\n');
+    });
+
+    test('--exec exits with the command status, not its own', () async {
+      commitTree();
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--root',
+        root.path,
+        'tree-guard',
+        '--exec',
+        '--',
+        '/bin/sh',
+        '-c',
+        'exit 7',
+      ]);
+
+      // The wrapped command owns the verdict; a guard that reported 0 here
+      // would turn every failed sweep into a pass.
+      expect(code, 7);
+    });
+
+    test('--exec refuses to start on a dirty slice', () async {
+      commitTree();
+      _write(root, 'swept.dart', '// leftover mutant\n');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--root',
+        root.path,
+        'tree-guard',
+        '--path',
+        'swept.dart',
+        '--exec',
+        '--',
+        '/bin/sh',
+        '-c',
+        'printf ran > ran.txt',
+      ]);
+
+      expect(code, 3);
+      expect(File('${root.path}/ran.txt').existsSync(), isFalse);
+    });
+
+    test('--exec without a command is usage', () async {
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--root', root.path, 'tree-guard', '--exec']);
+
+      expect(code, 2);
+    });
+
+    test('--restore with --exec is usage', () async {
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--root',
+        root.path,
+        'tree-guard',
+        '--restore',
+        '--exec',
+        '--',
+        '/bin/sh',
+        '-c',
+        'exit 0',
+      ]);
+
+      expect(code, 2);
+    });
+
+    test(
+      'a positional argument is usage: the slice is named with --path',
+      () async {
+        final code = await GateCommand(log: (_) {})
+            .run(<String>['--root', root.path, 'tree-guard', 'lib']);
+
+        expect(code, 2);
+      },
+    );
   });
 
   group('zmutation_gate ratchet', () {

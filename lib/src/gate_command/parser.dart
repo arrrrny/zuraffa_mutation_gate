@@ -275,10 +275,23 @@ ArgParser _buildParser() => ArgParser()
   ..addCommand(
     'tree-guard',
     ArgParser()
+      ..addMultiOption(
+        'path',
+        help:
+            'A swept path, repo-relative, the guard is scoped to (repeatable). '
+            'Empty means the whole work tree.',
+      )
       ..addFlag(
         'restore',
         negatable: false,
         help: 'Put every tracked file back the way HEAD has it.',
+      )
+      ..addFlag(
+        'exec',
+        negatable: false,
+        help:
+            'Check, run the command given after `--`, restore, and exit with '
+            'that command\'s status.',
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
