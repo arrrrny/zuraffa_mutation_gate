@@ -398,26 +398,21 @@ final class ShardPlan {
     }
     final raw = scope.rawSource;
     if (raw != null) {
-      final filtered = raw.replaceAllMapped(
-        RegExp(r'[ \t]*<file>([^<]*)</file>[ \t]*\n?'),
-        (Match match) {
-          final text = match.group(0)!;
-          // The raw text is escaped; `whole` holds paths the parser decoded.
-          final entry = MutationScope.decodeText((match.group(1) ?? '').trim());
-          if (whole.contains(entry)) return text;
-          final assigned = ranges[entry];
-          if (assigned == null) return '';
-          final indent = text.substring(0, text.indexOf('<file>'));
-          final whitelist = assigned
-              .map(
-                (ShardUnit unit) =>
-                    '<lines begin="${unit.begin}" end="${unit.end}"/>',
-              )
-              .join();
-          return '$indent<file>${MutationScope.escapeText(entry)}'
-              '$whitelist</file>\n';
-        },
-      );
+      final filtered = MutationScope.rewriteFileEntries(raw, (
+        String path,
+        String entry,
+      ) {
+        if (whole.contains(path)) return entry;
+        final assigned = ranges[path];
+        if (assigned == null) return null;
+        final whitelist = assigned
+            .map(
+              (ShardUnit unit) =>
+                  '<lines begin="${unit.begin}" end="${unit.end}"/>',
+            )
+            .join();
+        return '<file>${MutationScope.escapeText(path)}$whitelist</file>';
+      });
       // A manifest that predates the schema attribute still sweeps, but the
       // emitted copy declares what it is: the same document, pinned to 1.2.
       final pinned = filtered.replaceFirstMapped(

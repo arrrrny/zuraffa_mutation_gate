@@ -58,6 +58,59 @@ void main() {
       expect(plan.assigned, <String>['lib/a.dart']);
     });
 
+    test('a raw file entry carrying <lines> is filtered like a plain one', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart<lines begin="1" end="10"/></file>
+    <file>lib/b.dart</file>
+  </files>
+</mutations>
+''');
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart'],
+        count: 2,
+      );
+
+      for (var index = 0; index < plan.count; index++) {
+        final manifest = plan.emitConfig(scope: scope, shardIndex: index);
+        for (final file in <String>['lib/a.dart', 'lib/b.dart']) {
+          if (plan.shards[index].contains(file)) {
+            expect(manifest, contains('<file>$file'));
+          } else {
+            expect(
+              manifest,
+              isNot(contains('<file>$file')),
+              reason: 'shard $index must not leak $file',
+            );
+          }
+        }
+        expect(() => XmlDocument.parse(manifest), returnsNormally);
+      }
+    });
+
+    test('a raw manifest keeps a commented <file> and <exclude><file>', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <!-- <file>lib/old.dart</file> -->
+  </files>
+  <exclude><file>lib/skip.dart</file></exclude>
+</mutations>
+''');
+      final plan = ShardPlan.partition(files: <String>['lib/a.dart'], count: 1);
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(manifest, contains('<!-- <file>lib/old.dart</file> -->'));
+      expect(
+        manifest,
+        contains('<exclude><file>lib/skip.dart</file></exclude>'),
+        reason: 'an excluded file is not a scoped target to filter',
+      );
+    });
+
     test('emits a per-shard manifest that keeps every exclusion proof', () {
       final scope = MutationScope.parse('''
 <mutations>

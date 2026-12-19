@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 void main() {
@@ -21,6 +22,34 @@ void main() {
       expect(scope.explicitFiles, <String>['lib/a.dart', 'lib/src/b.dart']);
       expect(scope.exclusions, hasLength(2));
       expect(scope.exclusions.last.dotAll, isTrue);
+    });
+
+    test('reads scoped files only from <files>, never <exclude><file>', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+  </files>
+  <exclude>
+    <file>lib/skip.dart</file>
+    <directory>lib/generated</directory>
+    <regex pattern="proof"/>
+  </exclude>
+  <rules>
+    <regex pattern="custom-rule"/>
+  </rules>
+</mutations>
+''');
+
+      expect(scope.explicitFiles, <String>['lib/a.dart']);
+      expect(
+        scope.exclusions.map((ScopeExclusion e) => e.pattern).toList(),
+        <String>[r'^lib/skip\.dart$', r'^lib/generated(?:/|$)', 'proof'],
+        reason: '<rules><regex> is a custom mutation rule, not a proof',
+      );
+      expect(scope.isExcluded('lib/skip.dart'), isTrue);
+      expect(scope.isExcluded('lib/generated/x.dart'), isTrue);
+      expect(scope.isExcluded('lib/a.dart'), isFalse);
     });
 
     test('an explicit list wins over includes, and drops an excluded file', () {
@@ -107,6 +136,60 @@ void main() {
           reason: 'a -- inside a comment body is not well-formed XML',
         );
       }
+    });
+
+    test('emitSubset keeps a file entry carrying <lines> children', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart<lines begin="1" end="10"/></file>
+    <file>lib/b.dart</file>
+  </files>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(
+        subset,
+        contains('<file>lib/a.dart<lines begin="1" end="10"/></file>'),
+      );
+      expect(subset, isNot(contains('lib/b.dart')));
+      expect(() => XmlDocument.parse(subset), returnsNormally);
+    });
+
+    test('emitSubset never strips a <file> inside a comment', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <!-- <file>lib/old.dart</file> -->
+  </files>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(subset, contains('<!-- <file>lib/old.dart</file> -->'));
+      expect(subset, contains('<file>lib/a.dart</file>'));
+    });
+
+    test('emitSubset is byte-deterministic and keeps the XML well-formed', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart<lines begin="1" end="10"/></file>
+    <file>lib/b.dart</file>
+    <!-- <file>lib/old.dart</file> -->
+  </files>
+</mutations>
+''');
+
+      final first = scope.emitSubset(<String>['lib/a.dart']);
+
+      expect(scope.emitSubset(<String>['lib/a.dart']), first);
+      expect(wellFormedComments(first), first);
+      expect(() => XmlDocument.parse(first), returnsNormally);
     });
 
     test('emitSubset leaves CDATA byte-identical', () {
