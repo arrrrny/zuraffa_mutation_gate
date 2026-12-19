@@ -571,7 +571,7 @@ void main() {
         '--',
         '/bin/sh',
         '-c',
-        'printf "// mutant\\n" > swept.dart',
+        'printf "// mutant\\n" > "${root.path}/swept.dart"',
       ]);
 
       expect(code, 0);

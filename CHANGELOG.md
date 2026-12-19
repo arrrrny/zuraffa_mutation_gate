@@ -1,3 +1,27 @@
+## [0.17.0] - 2026-12-20
+
+### Added
+
+- **`tree-guard --path <slice>`: the guard is scoped to what a sweep mutates.**
+  The whole-tree form refused to start on any edit anywhere, so an unrelated
+  change blocked a sweep. `--path` (repeatable) scopes both the check and the
+  restore to the swept slice; no `--path` keeps the whole-tree behaviour.
+- **`tree-guard --exec -- <command>`: check, run, restore, exit with the
+  command's status.** An interrupted sweep still unwinds, which is the invariant
+  a shell wrapper cannot keep without trapping and forwarding signals itself.
+  The command runs in the caller's directory, as the shell guard it replaces did.
+- **`3` is "cannot tell", distinct from "dirty".** `git status` that fails used
+  to return an empty listing — indistinguishable from a clean tree, which is the
+  one thing a guard must never report.
+
+### Changed
+
+- **A dirty tree now exits `3`, not `1`.** It is the code the fleet's
+  `scripts/mutation_tree_guard.sh` already used, and this guard replaces that
+  script, so an adapter reads one numbering instead of two. `4` now reports a
+  restore that could not complete, where the old form returned `0`
+  unconditionally.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

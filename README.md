@@ -301,6 +301,34 @@ downloaded artifacts together via `--aggregate-shards --shards <n>
 --expect-head <sha>`. Every sweeping job restores the tree it mutated with
 `tree-guard --restore`.
 
+### The tree guard: the one authority for a clean sweep
+
+`mutation_test` rewrites the source it judges in place, so a sweep that crashes,
+times out or is interrupted leaves a mutant behind — and a leftover mutant reads
+as the ORIGINAL, so the real source is then reported as a survivor. The gate
+guards itself before every sweep, and the same guard is callable:
+
+```bash
+# refused (3), and names every file: the slice is not clean
+dart run zuraffa_mutation_gate:zmutation_gate tree-guard --path zorphy/lib
+
+# put the slice back from git; 4 when it cannot, never a cheerful 0
+dart run zuraffa_mutation_gate:zmutation_gate tree-guard --path zorphy/lib --restore
+
+# check, run the sweep, restore, and exit with the sweep's own status
+dart run zuraffa_mutation_gate:zmutation_gate tree-guard --path zorphy/lib \
+  --exec -- dart run mutation_test zorphy/batch.xml -f all -o mutation-out
+```
+
+`--path` scopes the guard to the slice a sweep mutates, so an unrelated edit
+elsewhere in the tree does not block it; no `--path` guards the whole work tree.
+The wrapped command runs where the caller stands, as the shell guard it replaces
+did. Exit codes are the ones that guard used, so an adapter can drop the script
+and call this instead: `0` clean, `2` usage, `3` already dirty or *cannot tell*,
+`4` could not restore. A guard that cannot read the tree is never reported as
+clean — an empty `git status` from a broken git is indistinguishable from a
+clean tree.
+
 ### Onboarding tiers
 
 **Tier 1 — kernels (Scope, Core, Codegen, Zorphy): strict.** A committed
