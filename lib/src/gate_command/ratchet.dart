@@ -7,6 +7,7 @@ part of '../gate_command.dart';
 const String _ratchetDefaultRegistry = 'mutation-sweep-backlog.txt';
 const String _ratchetManifest = 'mutation-scope.xml';
 const String _ratchetWeights = 'mutation-weights.txt';
+
 /// Where the budget constant lives, unless `--inventory` names another path.
 /// zorphy and this package keep it at `test/`, codegen at `test/release/`.
 const String _ratchetDefaultInventory =
