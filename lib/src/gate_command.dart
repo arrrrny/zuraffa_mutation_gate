@@ -43,12 +43,18 @@ typedef SweepRunner = Future<int> Function(
   String packageDir,
 );
 
-/// [path] resolved against [root], the checkout a subcommand was pointed at.
+/// [path] resolved against [root], the checkout the command was pointed at.
 ///
-/// Subcommands never move the process-wide working directory — it is shared
-/// with every concurrent suite and lane — so every relative path they read or
-/// write is resolved through here instead.
-String _rooted(String root, String path) => '$root/$path';
+/// Nothing here moves the process-wide working directory — it is shared with
+/// every concurrent suite and lane — so every relative path read or written is
+/// resolved through here instead. [root] is `.` when no `--root` was given
+/// (the invocation directory), in which case [path] is kept exactly as the
+/// caller spelled it; an absolute [path] is already rooted and is returned
+/// unchanged.
+String _rooted(String root, String path) {
+  if (root == '.' || path.isEmpty || Directory(path).isAbsolute) return path;
+  return '$root/$path';
+}
 
 /// The one gate every Zuraffa repo runs.
 ///
@@ -123,7 +129,9 @@ final class GateCommand {
     String configPath,
     String outputDir, {
     bool dry = false,
-  }) => _sweepArguments(configPath, outputDir, dry: dry);
+    List<String> engineArgs = const <String>[],
+  }) =>
+      _sweepArguments(configPath, outputDir, dry: dry, engineArgs: engineArgs);
 
   /// Runs [executable] and streams its output instead of buffering it.
   ///
@@ -168,31 +176,24 @@ final class GateCommand {
         return 2;
       }
     }
+    // The checkout every path is resolved against. `--root` names it; without
+    // it `.` is the invocation directory, and every path keeps the spelling
+    // the caller gave it.
+    final root = rootOption == null ? '.' : Directory(rootOption).absolute.path;
     if (command != null) {
       // The subcommands resolve every path against `--root` explicitly instead
       // of moving the process-wide working directory: `Directory.current` is
       // shared by every isolate in the process, so a chdir here races any
       // concurrent suite or lane that reads a relative path.
-      return await _runSubcommand(
-        options,
-        command,
-        rootOption == null
-            ? Directory.current.path
-            : Directory(rootOption).absolute.path,
-      );
+      return await _runSubcommand(options, command, root);
     }
 
-    // `--root` moves the process-wide working directory, and every relative
-    // path below (the manifest, the diff, the reports) is read against it. It is
-    // restored in a `finally`: a caller that runs the gate in-process (a test,
-    // the dispatcher, another lane's task) must not inherit the root this run
-    // needed, and a throw mid-gate must not leave the process somewhere else.
-    final previous = Directory.current.path;
-    if (rootOption != null) {
-      Directory.current = Directory(rootOption).absolute.path;
-    }
+    // The top-level flags resolve their paths against [root] too, and never by
+    // assigning `Directory.current`: it is process-wide state shared by every
+    // concurrent suite and lane in this process, and a gate that moves it
+    // re-roots them all until it happens to restore it.
     try {
-      return await _execute(options);
+      return await _execute(options, root);
     } on FormatException catch (error) {
       // A malformed manifest, weights table or regex is a configuration error
       // (exit 2), never an uncaught exception that surfaces as 255 and reads as
@@ -201,8 +202,6 @@ final class GateCommand {
     } on FileSystemException catch (error) {
       final where = error.path == null ? '' : ' (${error.path})';
       return _usage('${error.message}$where');
-    } finally {
-      Directory.current = previous;
     }
   }
 
@@ -233,18 +232,20 @@ final class GateCommand {
     };
   }
 
-  /// Everything after option parsing, with `--root` already in effect.
-  Future<int> _execute(ArgResults options) async {
+  /// Everything after option parsing, with [root] the checkout every path is
+  /// resolved against.
+  Future<int> _execute(ArgResults options, String root) async {
+    final engineArgs = _engineArguments(options);
     final autoScope = options.flag('auto-scope');
     var configPath = options.option('config')!;
     String? autoManifest;
     final MutationScope parsed;
     if (autoScope) {
-      final scope = _resolveAutoScope(options);
+      final scope = _resolveAutoScope(options, root);
       if (scope == null) return 2;
       (parsed, autoManifest) = scope;
     } else {
-      final scopeFile = File(configPath);
+      final scopeFile = File(_rooted(root, configPath));
       if (!scopeFile.existsSync()) {
         stderr.writeln('mutation_gate: no scope manifest at $configPath');
         return 2;
@@ -259,6 +260,7 @@ final class GateCommand {
     final scope = _withWorkspace(
       parsed.withGenerated(include: options.flag('include-generated')),
       options.flag('auto-workspace'),
+      root,
     );
 
     final killRateRaw = options.option('min-kill-rate')!;
@@ -269,13 +271,14 @@ final class GateCommand {
       );
     }
 
-    var scopeFiles = _resolvedScopeFiles(scope, configPath);
+    var scopeFiles = _resolvedScopeFiles(scope, configPath, root);
     if (scopeFiles == null) return 2;
 
     final (changedExit, changedFiles) = await _applyChangedOnly(
       options,
       configPath,
       scopeFiles,
+      root,
     );
     if (changedExit != null) return changedExit;
     scopeFiles = changedFiles;
@@ -311,12 +314,12 @@ final class GateCommand {
     }
 
     if (options.flag('inert-exclusions')) {
-      return _inertExclusions(options, scope, scopeFiles);
+      return _inertExclusions(options, scope, scopeFiles, root);
     }
 
     final aggregateDir = options.option('aggregate-shards');
     if (aggregateDir != null) {
-      return _aggregateShards(aggregateDir, options, scopeFiles);
+      return _aggregateShards(aggregateDir, options, scopeFiles, root);
     }
 
     final changedOut = options.option('emit-changed-config');
@@ -327,6 +330,7 @@ final class GateCommand {
         configPath,
         scope,
         scopeFiles,
+        root,
       );
     }
 
@@ -334,7 +338,11 @@ final class GateCommand {
     // memory: write it under the out directory before anything reads the
     // config path. A report-only run reads no manifest, so it writes none.
     if (autoScope && options.option('report') == null) {
-      configPath = _materializeAutoScope(options.option('out')!, autoManifest!);
+      configPath = _materializeAutoScope(
+        options.option('out')!,
+        autoManifest!,
+        root,
+      );
     }
 
     final measure = options.option('measure-weights');
@@ -349,20 +357,23 @@ final class GateCommand {
         configPath,
         scopeFiles,
         json: options.flag('json'),
+        root: root,
       );
     }
 
     if (measure != null) {
       return _measureWeights(
         scopeFiles,
-        measure,
-        options.option('out')!,
+        _rooted(root, measure),
+        _rooted(root, options.option('out')!),
         configPath,
         allowDirty: options.flag('allow-dirty'),
+        packageDir: root,
+        root: root,
       );
     }
 
-    final weights = _weights(options.option('weights'));
+    final weights = _weights(options.option('weights'), root);
     final shardSpec = options.option('shard');
     final shardIndexCount = shardSpec == null ? null : _tryShardSpec(shardSpec);
     if (shardSpec != null && shardIndexCount == null) {
@@ -403,6 +414,7 @@ final class GateCommand {
         scopeFiles,
         weights,
         commandTimeout,
+        root,
       );
     }
     final plan = _partition(
@@ -420,6 +432,8 @@ final class GateCommand {
       shardSpec,
       minKillRate,
       commandTimeout,
+      root,
+      engineArgs,
     );
   }
 

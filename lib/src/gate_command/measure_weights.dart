@@ -30,6 +30,7 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     String configPath, {
     bool allowDirty = false,
     String packageDir = '.',
+    String? root,
   }) async {
     // The census reads whatever report `sweepDir` holds, so a report from an
     // earlier run must be impossible to mistake for this one's. The exit code
@@ -54,25 +55,29 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     // exactly the earlier-run report the cleanup exists to rule out.
     String? reportSource;
     String? reportPath;
-    final exit = await _guarded(() async {
-      final out = Directory(sweepDir);
-      if (out.existsSync()) {
-        for (final entity in out.listSync()) {
-          if (entity is File &&
-              entity.path.endsWith('.xml') &&
-              !_sweepManifests.contains(entity.uri.pathSegments.last)) {
-            entity.deleteSync();
+    final exit = await _guarded(
+      () async {
+        final out = Directory(sweepDir);
+        if (out.existsSync()) {
+          for (final entity in out.listSync()) {
+            if (entity is File &&
+                entity.path.endsWith('.xml') &&
+                !_sweepManifests.contains(entity.uri.pathSegments.last)) {
+              entity.deleteSync();
+            }
           }
         }
-      }
-      final code = await drySweepRunner(configPath, sweepDir, packageDir);
-      final report = _findReport(sweepDir);
-      if (report != null) {
-        reportPath = report.path;
-        reportSource = report.readAsStringSync();
-      }
-      return code;
-    }, allowDirty: allowDirty);
+        final code = await drySweepRunner(configPath, sweepDir, packageDir);
+        final report = _findReport(sweepDir);
+        if (report != null) {
+          reportPath = report.path;
+          reportSource = report.readAsStringSync();
+        }
+        return code;
+      },
+      allowDirty: allowDirty,
+      root: root,
+    );
     if (exit == null) return 2;
     final source = reportSource;
     if (source == null) {

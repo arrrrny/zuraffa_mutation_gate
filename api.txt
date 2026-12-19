@@ -53,7 +53,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     gradeKillRate (static method: int Function(MutationGrade))
     killRate (static method: int Function(int, int))
     runChildProcess (static method: Future<int> Function(String, List<String>, {Duration? timeout, String? workingDirectory}))
-    sweepArguments (static method: List<String> Function(String, String, {bool dry = false}))
+    sweepArguments (static method: List<String> Function(String, String, {bool dry = false, List<String> engineArgs = []}))
     new (constructor: GateCommand Function({Future<int> Function(String, String, String)? drySweepRunner, Directory Function()? invocationDirectory, SurvivorIssueBackend? issueBackend, void Function(String)? log, Future<int> Function(String, String, String, Duration)? probeRunner, Future<int> Function(String, String, String)? sweepRunner}))
     drySweepRunner (getter: Future<int> Function(String, String, String))
     invocationDirectory (getter: Directory Function())

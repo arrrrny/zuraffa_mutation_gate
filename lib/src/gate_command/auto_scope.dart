@@ -104,8 +104,8 @@ extension _GateCommandAutoScope on GateCommand {
   /// `mutation_test` takes a manifest path, so an auto scope has to exist on
   /// disk before it can be swept. The out directory is the one the run already
   /// owns, and the name says what the file is.
-  String _materializeAutoScope(String outDir, String manifest) {
-    final file = File('$outDir/auto-scope.xml');
+  String _materializeAutoScope(String outDir, String manifest, String root) {
+    final file = File(_rooted(root, '$outDir/auto-scope.xml'));
     file.parent.createSync(recursive: true);
     file.writeAsStringSync(manifest);
     return file.path;
@@ -113,9 +113,9 @@ extension _GateCommandAutoScope on GateCommand {
 
   /// The synthesized `--auto-scope` manifest, or null when the tree carries no
   /// hand-written source (the reason is already on stderr).
-  (MutationScope, String)? _resolveAutoScope(ArgResults options) {
+  (MutationScope, String)? _resolveAutoScope(ArgResults options, String root) {
     final discovered = _autoScopeFiles(
-      root: '.',
+      root: root,
       workspace: options.flag('auto-workspace'),
       includeGenerated: options.flag('include-generated'),
     );
@@ -129,9 +129,9 @@ extension _GateCommandAutoScope on GateCommand {
     final manifest = _autoScopeManifest(
       files: discovered,
       packages: options.flag('auto-workspace')
-          ? Workspace.discover().packages
+          ? Workspace.discover(root: root).packages
           : const <WorkspacePackage>[],
-      rootCommand: _rootTestCommand('.'),
+      rootCommand: _rootTestCommand(root),
     );
     log(
       'mutation_gate: --auto-scope discovered ${discovered.length} '
@@ -150,13 +150,17 @@ extension _GateCommandAutoScope on GateCommand {
 /// package's own spelling. Prefixing the manifest would break the completeness
 /// pass against a report that never used the prefix.
 extension _GateCommandAutoScopeFiles on GateCommand {
-  List<String>? _resolvedScopeFiles(MutationScope scope, String configPath) {
+  List<String>? _resolvedScopeFiles(
+    MutationScope scope,
+    String configPath,
+    String root,
+  ) {
     final files = scope.explicitFiles.isNotEmpty
         ? (<String>[
             for (final file in scope.explicitFiles)
               if (scope.admits(file)) MutationScope.normalizePath(file),
           ]..sort())
-        : scope.resolve(_candidateFiles());
+        : scope.resolve(_candidateFiles(root));
     if (files.isEmpty) {
       stderr.writeln(
         'mutation_gate: $configPath resolves to zero files -- refusing to '
