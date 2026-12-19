@@ -118,7 +118,8 @@ final class _WorkingTreeGuard {
   /// "restored" to the mutation.
   ///
   /// A restore that leaves a modified file behind is the one lie this must
-  /// never tell, so it reports false — the caller turns that into exit 4.
+  /// never tell, so it reports false: `tree-guard` exits 4 on it, while a
+  /// guarded sweep discards its exit code (exit 2).
   Future<bool> restore({
     required void Function(String line) log,
     List<String> paths = const <String>[],
