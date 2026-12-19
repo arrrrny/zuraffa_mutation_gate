@@ -105,7 +105,10 @@ void main() {
       // The body reaches `gh` through a file named for the marker, so a rerun
       // finds the record it wrote even if the run dies mid-upload.
       final bodyFile = create[6];
-      expect(bodyFile, endsWith('mutation-survivor-0123456789abcdef.md'));
+      // Under the temp dir AND named for the marker: a mutated separator
+      // builds a path that is neither.
+      expect(bodyFile, startsWith(Directory.systemTemp.path));
+      expect(bodyFile, endsWith('/mutation-survivor-0123456789abcdef.md'));
       expect(File(bodyFile).readAsStringSync(), '$_marker\n\nthe body');
     },
   );
@@ -168,6 +171,8 @@ void main() {
       final comment = gh.calls.last;
       expect(comment.take(4), <String>['gh', 'issue', 'comment', '42']);
       expect(comment[4], '--body-file');
+      expect(comment[5], startsWith(Directory.systemTemp.path));
+      expect(comment[5], endsWith('/mutation-survivor-comment-42.md'));
       expect(File(comment[5]).readAsStringSync(), 'still alive');
     },
   );

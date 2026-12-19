@@ -99,6 +99,8 @@ void main() {
         parsed.violations.single.message,
         contains('5 tab-separated cells'),
       );
+      // The line number is the reader's only way back to the row.
+      expect(parsed.violations.single.line, 1);
     });
 
     test('R8: an unreadable verdict or count is a violation', () {
