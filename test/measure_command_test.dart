@@ -461,6 +461,85 @@ void main() {
   );
 
   test(
+    'the pub client reads an indented sdk line, comment allowed, prose not',
+    () async {
+      final clients = <String>[];
+      Future<int> pubGet(String worktree, String sdk) async {
+        clients.add(sdk);
+        return 0;
+      }
+
+      Future<void> clientFor(String pubspec) async {
+        final dir = _package(resolved: false);
+        addTearDown(() => dir.deleteSync(recursive: true));
+        _write(dir, 'pubspec.yaml', pubspec);
+        _git(dir, <String>['add', '-A']);
+        _git(dir, <String>['commit', '-qm', 'pubspec']);
+        clients.clear();
+        final (code, _) = await _measure(
+          dir,
+          worktreeRoot: worktreeRoot.path,
+          runner: _sweep(),
+          shards: 1,
+          pubGetRunner: pubGet,
+        );
+        expect(code, 0);
+      }
+
+      await clientFor(
+        'name: pkg\ndependencies:\n  flutter:\n    sdk: flutter  # widgets\n',
+      );
+      expect(clients, <String>['flutter']);
+
+      await clientFor('name: pkg\nsdk: flutter\n');
+      expect(clients, <String>['dart']);
+    },
+  );
+
+  test(
+    'a pub get that cannot run is a configuration error, not a crash',
+    () async {
+      final err = StringBuffer();
+      final code = await IOOverrides.runZoned(() async {
+        final dartPackage = _package(resolved: false);
+        addTearDown(() => dartPackage.deleteSync(recursive: true));
+        final (code, _) = await _measure(
+          dartPackage,
+          worktreeRoot: worktreeRoot.path,
+          runner: _sweep(),
+          shards: 1,
+          pubGetRunner: (String worktree, String sdk) async =>
+              throw const ProcessException('dart', <String>['pub', 'get']),
+        );
+        return code;
+      }, stderr: () => _CapturedStdout(err));
+
+      expect(code, 2);
+      expect(err.toString(), contains('cannot run dart pub get'));
+    },
+  );
+
+  test('a pub get that times out is a configuration error', () async {
+    final err = StringBuffer();
+    final code = await IOOverrides.runZoned(() async {
+      final dartPackage = _package(resolved: false);
+      addTearDown(() => dartPackage.deleteSync(recursive: true));
+      final (code, _) = await _measure(
+        dartPackage,
+        worktreeRoot: worktreeRoot.path,
+        runner: _sweep(),
+        shards: 1,
+        pubGetRunner: (String worktree, String sdk) async =>
+            throw TimeoutException('pub get timed out'),
+      );
+      return code;
+    }, stderr: () => _CapturedStdout(err));
+
+    expect(code, 2);
+    expect(err.toString(), contains('pub get timed out after'));
+  });
+
+  test(
     'a free slot starts the next shard before the slow batch finishes',
     () async {
       _write(package, 'lib/c.dart', '// c\n');

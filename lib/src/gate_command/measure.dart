@@ -22,10 +22,20 @@ Future<int> _pubGet(String worktree, String sdk) async {
 
 /// The pub client [worktree]'s package needs: `flutter` when its pubspec
 /// declares `sdk: flutter`, `dart` otherwise.
+///
+/// This is a line heuristic, not a YAML parse: an indented `sdk:` key whose
+/// value is `flutter`, with an optional trailing comment. Indentation is
+/// spaces or tabs (never a newline), so a bare column-0 `sdk: flutter` does not
+/// match. A `sdk: flutter` line inside a block scalar still does; that is
+/// accepted because the wrong answer fails closed: a Flutter-less host answers
+/// exit 2 with a diagnostic instead of sweeping with the wrong SDK.
 String _pubClient(String worktree) {
   final pubspec = File('$worktree/pubspec.yaml');
   final text = pubspec.existsSync() ? pubspec.readAsStringSync() : '';
-  return RegExp(r'^\s+sdk:\s*flutter\s*$', multiLine: true).hasMatch(text)
+  return RegExp(
+        r'^[ \t]+sdk:[ \t]*flutter[ \t]*(?:#.*)?\r?$',
+        multiLine: true,
+      ).hasMatch(text)
       ? 'flutter'
       : 'dart';
 }
@@ -203,6 +213,7 @@ extension _GateCommandMeasure on GateCommand {
     );
 
     var failures = 0;
+    var configurationError = false;
     var next = 0;
     // A bounded worker pool, not fixed waves: each worker pulls the next
     // shard as soon as its own finishes, so a slow shard cannot idle the rest.
@@ -220,6 +231,10 @@ extension _GateCommandMeasure on GateCommand {
         );
         if (code != 0) {
           failures += 1;
+          // Exit 2 is a configuration error (AGENTS.md rule 3), not a gate
+          // failure: it stays its own exit code instead of being folded into
+          // the survivors' exit 1.
+          if (code == 2) configurationError = true;
           stderr.writeln(
             'mutation_gate: measure — shard ${shard.index} exited '
             '$code (see ${shard.artifacts})',
@@ -242,6 +257,7 @@ extension _GateCommandMeasure on GateCommand {
         '${plan.shards.length}` (the verdict is the gate\'s, not this summary\'s)',
       );
     }
+    if (configurationError) return 2;
     return failures == 0 ? 0 : 1;
   }
 
@@ -388,7 +404,27 @@ extension _GateCommandMeasure on GateCommand {
     // A Flutter package's pubspec pulls the Flutter SDK in, and only
     // `flutter pub get` provides it; `dart pub get` fails on the first
     // `sdk: flutter` dependency.
-    if (await pubGetRunner(worktree, _pubClient(worktree)) != 0) return 2;
+    final sdk = _pubClient(worktree);
+    final int resolved;
+    try {
+      resolved = await pubGetRunner(worktree, sdk);
+    } on ProcessException catch (error) {
+      // AGENTS.md rule 3: the selected SDK missing from PATH is a
+      // configuration error with a name, never an uncaught exception that
+      // reads as a crash (exit 255) instead of a failed gate.
+      stderr.writeln(
+        'mutation_gate: measure — cannot run $sdk pub get in $worktree: '
+        '${error.message}',
+      );
+      return 2;
+    } on TimeoutException {
+      stderr.writeln(
+        'mutation_gate: measure — $sdk pub get timed out after '
+        '${_pubTimeout.inMinutes}m in $worktree',
+      );
+      return 2;
+    }
+    if (resolved != 0) return 2;
     return 0;
   }
 
