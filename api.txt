@@ -3,6 +3,14 @@ environment:
 executables:
   zmutation_gate
 package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
+  survivorIssueLabel (static const getter: String = 'mutation-survivor')
+  mutantKey (function: String Function(MutantResult))
+  mutatorLabel (function: String Function(MutantResult))
+  parseExclusionProbes (function: Map<String, ExclusionProbe> Function(String, List<ExclusionViolation>))
+  parseExclusions (function: Exclusions Function(String, String))
+  renderProbe (function: String Function(ExclusionProbe))
+  survivorIssues (function: List<SurvivorIssue> Function(MutationGrade, {String label = 'mutation-survivor'}))
+  survivorMarker (function: String Function(MutantResult))
   wellFormedComments (function: String Function(String))
   EvidenceGrade (class extends Object, final):
     new (const constructor: EvidenceGrade Function({required int errors, required int failures, required int tests}))
@@ -15,17 +23,52 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     tests (getter: int)
     describe (method: List<String> Function())
     toJson (method: Map<String, Object?> Function())
+  ExclusionProbe (class extends Object, final):
+    new (const constructor: ExclusionProbe Function({required int mutants, required String path, required int seconds, required int survivors, required ExclusionVerdict verdict}))
+    mutants (getter: int)
+    path (getter: String)
+    seconds (getter: int)
+    survivors (getter: int)
+    verdict (getter: ExclusionVerdict)
+  ExclusionVerdict (enum):
+    excluded (enum constant: ExclusionVerdict)
+    noReport (enum constant: ExclusionVerdict)
+    promotable (enum constant: ExclusionVerdict)
+    timeout (enum constant: ExclusionVerdict)
+    values (static const getter: List<ExclusionVerdict>)
+    parse (static method: ExclusionVerdict? Function(String))
+    wire (getter: String)
+  ExclusionViolation (class extends Object, final):
+    new (const constructor: ExclusionViolation Function({required int line, required String message}))
+    line (getter: int)
+    message (getter: String)
+  Exclusions (class extends Object, final):
+    new (const constructor: Exclusions Function({required List<MutationExclusion> entries, required Map<String, ExclusionProbe> probes, required List<ExclusionViolation> violations}))
+    entries (getter: List<MutationExclusion>)
+    ghostProbes (getter: List<String>)
+    probes (getter: Map<String, ExclusionProbe>)
+    unprobed (getter: List<String>)
+    violations (getter: List<ExclusionViolation>)
   GateCommand (class extends Object, final):
     gradeKillRate (static method: int Function(MutationGrade))
     killRate (static method: int Function(int, int))
     runChildProcess (static method: Future<int> Function(String, List<String>, {Duration? timeout, String? workingDirectory}))
     sweepArguments (static method: List<String> Function(String, String, {bool dry = false}))
-    new (constructor: GateCommand Function({Future<int> Function(String, String, String)? drySweepRunner, void Function(String)? log, Future<int> Function(String, String, String)? sweepRunner}))
+    new (constructor: GateCommand Function({Future<int> Function(String, String, String)? drySweepRunner, Directory Function()? invocationDirectory, SurvivorIssueBackend? issueBackend, void Function(String)? log, Future<int> Function(String, String, String, Duration)? probeRunner, Future<int> Function(String, String, String)? sweepRunner}))
     drySweepRunner (getter: Future<int> Function(String, String, String))
+    invocationDirectory (getter: Directory Function())
+    issueBackend (getter: SurvivorIssueBackend)
     log (getter: void Function(String))
+    probeRunner (getter: Future<int> Function(String, String, String, Duration))
     sweepRunner (getter: Future<int> Function(String, String, String))
     buildParser (method: ArgParser Function())
     run (method: Future<int> Function(List<String>))
+  GhSurvivorIssueBackend (class extends Object implements SurvivorIssueBackend, final):
+    new (const constructor: GhSurvivorIssueBackend Function({Future<ProcessResult> Function(String, List<String>) runner}))
+    runner (getter: Future<ProcessResult> Function(String, List<String>))
+    comment (method: Future<void> Function(String, {required String body}))
+    create (method: Future<void> Function({required String body, required String label, required String title}))
+    openMarkers (method: Future<Set<String>> Function(String))
   MeasurePlan (class extends Object, final):
     create (static method: MeasurePlan Function({required String artifactRoot, required int count, required String name, required String packageDir, required int parallel, required String worktreeRoot}))
     new (const constructor: MeasurePlan Function({required String artifactRoot, required String name, required String packageDir, required int parallel, required List<MeasureShard> shards, required String worktreeRoot}))
@@ -63,6 +106,10 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     mutator (getter: String)
     survived (getter: bool)
     toString (method: String Function())
+  MutationExclusion (class extends Object, final):
+    new (const constructor: MutationExclusion Function({required String path, required String reason}))
+    path (getter: String)
+    reason (getter: String)
   MutationGrade (class extends Object, final):
     new (const constructor: MutationGrade Function({required List<MutantResult> mutants, List<String> zeroMutantFiles = []}))
     parse (constructor: MutationGrade Function(String))
@@ -162,6 +209,17 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     isRange (getter: bool)
     label (getter: String)
     mass (getter: int)
+  SurvivorIssue (class extends Object, final):
+    new (const constructor: SurvivorIssue Function({required String body, required String marker, required MutantResult mutant, required String title}))
+    body (getter: String)
+    key (getter: String)
+    marker (getter: String)
+    mutant (getter: MutantResult)
+    title (getter: String)
+  SurvivorIssueBackend (class extends Object, abstract, interface):
+    comment (method: Future<void> Function(String, {required String body}))
+    create (method: Future<void> Function({required String body, required String label, required String title}))
+    openMarkers (method: Future<Set<String>> Function(String))
   Workspace (class extends Object, final):
     discover (static method: Workspace Function({String root = '.'}))
     workspaceEntries (static method: List<String> Function(String))
@@ -177,6 +235,8 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     root (getter: String)
     testCommand (getter: String)
     contains (method: bool Function(String))
+  GhRunner (type alias for Future<ProcessResult> Function(String, List<String>))
+  ProbeRunner (type alias for Future<int> Function(String, String, String, Duration))
   SweepRunner (type alias for Future<int> Function(String, String, String))
 dart:async:
   Future (referenced)
@@ -188,8 +248,12 @@ dart:core:
   MapEntry (referenced)
   Object (referenced)
   RegExp (referenced)
+  Set (referenced)
   String (referenced)
   bool (referenced)
   int (referenced)
+dart:io:
+  Directory (referenced)
+  ProcessResult (referenced)
 package:args/src/arg_parser.dart (^2.7.0):
   ArgParser (referenced)
