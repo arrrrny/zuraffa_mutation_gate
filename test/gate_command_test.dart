@@ -1976,7 +1976,7 @@ Mutation: if (a || b) return 1;
       expect(commands['.'], 'dart test -j 2');
       expect(commands['packages/foo'], 'flutter test --concurrency=2');
       expect(
-        File('${project.path}/mutation-out/pkg-packages_foo/scope.xml')
+        File('${project.path}/mutation-out/pkg-packages%2Ffoo/scope.xml')
             .readAsStringSync(),
         contains('<file>lib/a.dart</file>'),
         reason: 'the sub-package sweep resolves its own files from its root',
@@ -1995,6 +1995,7 @@ Mutation: if (a || b) return 1;
   </commands>
   <exclude>
     <regex pattern="lib/a.dart:1 .* equivalent &amp; proved" dotAll="true"/>
+    <regex pattern="a&#10;b&#9;c&#13;d"/>
   </exclude>
   <package root="." test-command="dart test -j 2"/>
   <package root="packages/foo" test-command="flutter test --concurrency=2"/>
@@ -2044,23 +2045,39 @@ Mutation: if (a || b) return 1;
               '${entry.key}: the proof must survive, escaped for an attribute',
         );
         expect(entry.value, contains('timeout="42"'), reason: entry.key);
+        expect(
+          XmlDocument.parse(entry.value)
+              .findAllElements('regex')
+              .map((XmlElement regex) => regex.getAttribute('pattern')),
+          contains('a\nb\tc\rd'),
+          reason:
+              '${entry.key}: CR/LF/TAB must survive attribute normalization',
+        );
       }
     });
 
     test('distinct roots never share one artifact directory', () async {
       wsWrite('a/b_c/lib/x.dart', '// one\n');
       wsWrite('a_b/c/lib/y.dart', '// two\n');
+      // Segment-boundary pair: doubling `_` per segment still aliased these
+      // (`a_/b` and `a/_b` both `pkg-a___b`).
+      wsWrite('a_/b/lib/z.dart', '// three\n');
+      wsWrite('a/_b/lib/w.dart', '// four\n');
       wsWrite('mutation-scope.xml', '''
 <mutations version="1.2">
   <files>
     <file>a/b_c/lib/x.dart</file>
     <file>a_b/c/lib/y.dart</file>
+    <file>a_/b/lib/z.dart</file>
+    <file>a/_b/lib/w.dart</file>
   </files>
   <commands>
     <command group="test">dart test</command>
   </commands>
   <package root="a/b_c" test-command="t1"/>
   <package root="a_b/c" test-command="t2"/>
+  <package root="a_/b" test-command="t3"/>
+  <package root="a/_b" test-command="t4"/>
 </mutations>
 ''');
       final dirs = <String, String>{};
@@ -2091,14 +2108,20 @@ Mutation: if (a || b) return 1;
       );
 
       expect(code, 0);
-      expect(dirs.keys, <String>['a/b_c', 'a_b/c']);
+      // packages route in sorted root order
+      expect(dirs.keys, <String>['a/_b', 'a/b_c', 'a_/b', 'a_b/c']);
       expect(
         dirs.values.toSet(),
-        hasLength(2),
-        reason: 'a/b_c and a_b/c must not overwrite each other',
+        hasLength(4),
+        reason: 'no two distinct roots may overwrite each other',
       );
-      expect(File('${dirs['a/b_c']}/scope.xml').existsSync(), isTrue);
-      expect(File('${dirs['a_b/c']}/scope.xml').existsSync(), isTrue);
+      for (final root in dirs.keys) {
+        expect(
+          File('${dirs[root]}/scope.xml').existsSync(),
+          isTrue,
+          reason: root,
+        );
+      }
     });
 
     test('a survivor in any package fails the aggregate', () async {

@@ -80,8 +80,13 @@ final class EvidenceGrade {
     if (raw == null) {
       return 0;
     }
-    final value = int.tryParse(raw.trim());
-    if (value == null || value < 0) {
+    // `int.tryParse` also accepts `0x10` and `+5`, so the shape is pinned to
+    // decimal digits before parsing.
+    final trimmed = raw.trim();
+    final value = RegExp(r'^\d+$').hasMatch(trimmed)
+        ? int.parse(trimmed)
+        : null;
+    if (value == null) {
       throw FormatException(
         'the mutation report has an invalid $attribute attribute "$raw": '
         'expected a non-negative integer',

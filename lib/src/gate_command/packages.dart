@@ -179,18 +179,15 @@ extension _GateCommandPackages1 on GateCommand {
 ///
 /// `root.replaceAll('/', '_')` mapped `a/b_c` and `a_b/c` onto the same
 /// `a_b_c`, so one package's `scope.xml` and report overwrote the other's.
-/// Doubling `_` before mapping `/` to `_` is injective (`a_b__c` vs `a__b_c`),
-/// and the `pkg-` prefix keeps every non-root slug distinct from the root
-/// package's readable `root` directory.
+/// Percent-encoding is self-delimiting (`/` becomes `%2F` and `%` itself
+/// `%25`), so no two roots encode alike (`a_/b` → `a_%2Fb` vs `a/_b` →
+/// `a%2F_b`), and the `pkg-` prefix keeps every non-root slug distinct from
+/// the root package's readable `root` directory.
 String _packageArtifactDir(String root) {
   if (root == '.') {
     return 'root';
   }
-  final escaped = root
-      .split('/')
-      .map((String segment) => segment.replaceAll('_', '__'))
-      .join('_');
-  return 'pkg-$escaped';
+  return 'pkg-${Uri.encodeComponent(root)}';
 }
 
 /// The one-package manifest a routed sweep runs: this package's files, this
@@ -242,8 +239,15 @@ String _packageManifest(
 }
 
 /// [value] escaped for an XML attribute delimited by double quotes.
+///
+/// CR/LF/TAB must be character references: attribute-value normalization
+/// rewrites a literal one to a space when the manifest is re-parsed.
 String _escapeAttribute(String value) =>
-    MutationScope.escapeText(value).replaceAll('"', '&quot;');
+    MutationScope.escapeText(value)
+        .replaceAll('"', '&quot;')
+        .replaceAll('\r', '&#13;')
+        .replaceAll('\n', '&#10;')
+        .replaceAll('\t', '&#9;');
 
 /// [file] relative to [root]: the spelling a package's own sweep resolves.
 String _under(String root, String file) =>
