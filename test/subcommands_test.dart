@@ -494,6 +494,9 @@ void main() {
       expect(code, 3);
       expect(err, contains('swept.dart'));
       expect(err, isNot(contains('elsewhere.dart')));
+      // The hint is the half that turns a refusal into a fix.
+      expect(err, contains('A leftover mutant reads as the ORIGINAL'));
+      expect(err, contains('checkout -- swept.dart'));
     });
 
     test('--restore --path puts back only the swept slice', () async {
@@ -519,6 +522,42 @@ void main() {
       );
     });
 
+    test(
+      'a scoped listing names each entry, and no rename source field',
+      () async {
+        commitTree();
+        _write(root, 'a.dart', '// a\n');
+        _write(root, 'rename-me.dart', '// r\n');
+        _git(root, <String>['add', '-A']);
+        _git(root, <String>['commit', '-qm', 'entries']);
+        _write(root, 'a.dart', '// edited a\n');
+        _git(root, <String>['mv', 'rename-me.dart', 'renamed.dart']);
+        final captured = _CapturedStdout();
+
+        final code = await IOOverrides.runZoned(
+          () => GateCommand(log: (_) {})
+              .run(<String>['--root', root.path, 'tree-guard', '--path', '.']),
+          stderr: () => captured,
+        );
+        final err = captured.buffer.toString();
+        await captured.close();
+
+        // `git status -z` puts a rename's source path in its own field. Read as
+        // an entry it becomes a file nobody modified, so the guard reports a
+        // change that does not exist.
+        final named = err
+            .split('\n')
+            .where(
+              (String line) =>
+                  line.startsWith('    ') && line.contains('.dart'),
+            )
+            .map((String line) => line.trim())
+            .toList();
+        expect(code, 3);
+        expect(named, <String>['a.dart', 'renamed.dart']);
+      },
+    );
+
     test('--exec restores the slice a command mutated', () async {
       commitTree();
 
@@ -537,6 +576,44 @@ void main() {
 
       expect(code, 0);
       expect(File('${root.path}/swept.dart').readAsStringSync(), '// swept\n');
+    });
+
+    test('a restore that cannot complete exits 4 and says so', () async {
+      _write(root, 'sub/swept.dart', '// swept\n');
+      _git(root, <String>['add', '-A']);
+      _git(root, <String>['commit', '-qm', 'sub']);
+      // A read-only parent is what makes `git checkout` fail in the real world
+      // (a locked file, a permissions surprise on a network share).
+      addTearDown(
+        () => Process.runSync('chmod', <String>['-R', 'u+w', root.path]),
+      );
+      final lines = <String>[];
+      final captured = _CapturedStdout();
+
+      final code = await IOOverrides.runZoned(
+        () => GateCommand(log: lines.add).run(<String>[
+          '--root',
+          root.path,
+          'tree-guard',
+          '--path',
+          'sub',
+          '--exec',
+          '--',
+          '/bin/sh',
+          '-c',
+          'printf "// mutant\\n" > "${root.path}/sub/swept.dart"; '
+              'chmod a-w "${root.path}/sub"',
+        ]),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+
+      // The sweep's verdict is worthless if the tree it left behind cannot be
+      // put back: this is the exit that must never be reported as success.
+      expect(code, 4);
+      expect(err, contains('before the swept tree was restored'));
+      expect(lines.join('\n'), contains('could not restore'));
     });
 
     test('--exec exits with the command status, not its own', () async {
@@ -579,17 +656,28 @@ void main() {
       expect(File('${root.path}/ran.txt').existsSync(), isFalse);
     });
 
+    Future<(int, String)> usage(List<String> args) async {
+      final captured = _CapturedStdout();
+      final code = await IOOverrides.runZoned(
+        () =>
+            GateCommand(log: (_) {})
+                .run(<String>['--root', root.path, ...args]),
+        stderr: () => captured,
+      );
+      final err = captured.buffer.toString();
+      await captured.close();
+      return (code, err);
+    }
+
     test('--exec without a command is usage', () async {
-      final code = await GateCommand(log: (_) {})
-          .run(<String>['--root', root.path, 'tree-guard', '--exec']);
+      final (code, err) = await usage(<String>['tree-guard', '--exec']);
 
       expect(code, 2);
+      expect(err, contains('tree-guard --exec needs a command after --'));
     });
 
     test('--restore with --exec is usage', () async {
-      final code = await GateCommand(log: (_) {}).run(<String>[
-        '--root',
-        root.path,
+      final (code, err) = await usage(<String>[
         'tree-guard',
         '--restore',
         '--exec',
@@ -600,15 +688,16 @@ void main() {
       ]);
 
       expect(code, 2);
+      expect(err, contains('tree-guard takes --restore or --exec, never both'));
     });
 
     test(
       'a positional argument is usage: the slice is named with --path',
       () async {
-        final code = await GateCommand(log: (_) {})
-            .run(<String>['--root', root.path, 'tree-guard', 'lib']);
+        final (code, err) = await usage(<String>['tree-guard', 'lib']);
 
         expect(code, 2);
+        expect(err, contains('tree-guard takes no positional arguments'));
       },
     );
   });
