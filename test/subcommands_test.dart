@@ -652,7 +652,7 @@ void main() {
       expect(command.innerText, 'dart test');
       expect(command.getAttribute('working-directory'), root.path);
       expect(output.join('\n'), contains('batch (mutants, file):'));
-      expect(output.join('\n'), contains('backlog now 1 entries'));
+      expect(output.join('\n'), contains('mutationBacklogBudget lowered to 1'));
       expect(output.join('\n'), contains('batch landed cleanly'));
       expect(
         lastSweepOut,
@@ -946,6 +946,259 @@ void main() {
 
     test('an empty working-directory is rewritten too', () async {
       expect(await batchWorkingDirectory(''), root.path);
+    });
+
+    group('a swept ledger is the queue', () {
+      /// The ledger row for [entry]: a manifest is one package's view, and the
+      /// ledger stores repo-root-relative paths.
+      String row(String entry) {
+        final package = Directory(root.path).uri.pathSegments
+            .where((String segment) => segment.isNotEmpty)
+            .last;
+        return '$package/$entry';
+      }
+
+      String ledger() =>
+          File('${root.path}/mutation-swept.txt').readAsStringSync();
+
+      test('L1: a scoped file the ledger does not name is queued', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/kept.dart', 'lib/src/fresh.dart']),
+        );
+        _write(root, 'lib/src/fresh.dart', '// fresh\n');
+        _write(
+          root,
+          'mutation-swept.txt',
+          '# already graded\n${row('lib/src/kept.dart')}\n',
+        );
+        _write(root, 'mutation-sweep-backlog.txt', '');
+
+        final (_, output, _) = await ratchet(
+          <String>[
+            '--dry-run',
+            '--swept',
+            'mutation-swept.txt',
+            '--budget',
+            '10',
+          ],
+          mass: <String, int>{'lib/src/fresh.dart': 4},
+        );
+
+        expect(output.join('\n'), contains('4\tlib/src/fresh.dart'));
+        expect(output.join('\n'), isNot(contains('lib/src/kept.dart')));
+      });
+
+      test(
+        'L2: a clean batch appends itself to the ledger, comments kept',
+        () async {
+          _write(
+            root,
+            'mutation-scope.xml',
+            _manifest(
+              files: <String>['lib/src/kept.dart', 'lib/src/fresh.dart'],
+            ),
+          );
+          _write(root, 'lib/src/fresh.dart', '// fresh\n');
+          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          _write(root, 'mutation-sweep-backlog.txt', '');
+
+          final (code, _, _) = await ratchet(
+            <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
+            mass: <String, int>{
+              'lib/src/kept.dart': 1,
+              'lib/src/fresh.dart': 1,
+            },
+          );
+
+          expect(code, 0);
+          final written = ledger();
+          expect(written, startsWith('# graded so far\n'));
+          expect(written, contains('${row('lib/src/fresh.dart')}\n'));
+          expect(written, contains('${row('lib/src/kept.dart')}\n'));
+        },
+      );
+
+      test('L3: a survivor batch leaves the ledger untouched', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/kept.dart', 'lib/src/fresh.dart']),
+        );
+        _write(root, 'lib/src/fresh.dart', '// fresh\n');
+        _write(root, 'mutation-swept.txt', '# graded so far\n');
+        _write(root, 'mutation-sweep-backlog.txt', '');
+        final before = ledger();
+
+        final (code, _, _) = await ratchet(
+          <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
+          mass: <String, int>{'lib/src/kept.dart': 1, 'lib/src/fresh.dart': 1},
+          survivor: true,
+        );
+
+        expect(code, 1);
+        expect(ledger(), before);
+      });
+
+      test('L4: --dry-run appends nothing', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/kept.dart', 'lib/src/fresh.dart']),
+        );
+        _write(root, 'lib/src/fresh.dart', '// fresh\n');
+        _write(root, 'mutation-swept.txt', '# graded so far\n');
+        _write(root, 'mutation-sweep-backlog.txt', '');
+        final before = ledger();
+
+        final (code, _, _) = await ratchet(
+          <String>[
+            '--dry-run',
+            '--swept',
+            'mutation-swept.txt',
+            '--budget',
+            '10',
+          ],
+          mass: <String, int>{'lib/src/fresh.dart': 1},
+        );
+
+        expect(code, 0);
+        expect(ledger(), before);
+      });
+
+      test('L5: a missing ledger is usage, exit 2', () async {
+        final (code, _, err) = await ratchet(<String>[
+          '--swept',
+          'absent-ledger.txt',
+        ]);
+
+        expect(code, 2);
+        expect(err, contains('no swept ledger at absent-ledger.txt'));
+      });
+
+      test(
+        'L6: a sibling package entry lands as the sibling, not under ../',
+        () async {
+          _write(
+            root,
+            'mutation-scope.xml',
+            _manifest(
+              files: <String>[
+                'lib/src/kept.dart',
+                '../sibling/lib/src/shared.dart',
+              ],
+            ),
+          );
+          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          _write(root, 'mutation-sweep-backlog.txt', '');
+
+          final (code, _, _) = await ratchet(
+            <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
+            mass: <String, int>{
+              'lib/src/kept.dart': 1,
+              '../sibling/lib/src/shared.dart': 1,
+            },
+          );
+
+          expect(code, 0);
+          final written = ledger();
+          expect(written, contains('sibling/lib/src/shared.dart\n'));
+          expect(written, isNot(contains('../')));
+        },
+      );
+
+      test('L8: a ledger batch lowers the constant it was told to lower', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/kept.dart', 'lib/src/fresh.dart']),
+        );
+        _write(root, 'lib/src/fresh.dart', '// fresh\n');
+        _write(root, 'mutation-swept.txt', '# graded so far\n');
+        _write(root, 'mutation-sweep-backlog.txt', '');
+        _write(
+          root,
+          'test/mutation_scope_inventory_test.dart',
+          'const int mutationBacklogBudget = 0;\n'
+              'const int mutationUngradedBudget = 9;\n',
+        );
+
+        final (code, _, _) = await ratchet(
+          <String>[
+            '--swept',
+            'mutation-swept.txt',
+            '--budget-constant',
+            'mutationUngradedBudget',
+            '--budget',
+            '10',
+          ],
+          mass: <String, int>{'lib/src/kept.dart': 1, 'lib/src/fresh.dart': 1},
+        );
+
+        expect(code, 0);
+        final inventory = File(
+          '${root.path}/test/mutation_scope_inventory_test.dart',
+        ).readAsStringSync();
+        // The ledger's own ceiling counts scoped-but-ungraded files: both were
+        // graded by this batch, so it reaches 0 — and the backlog constant is
+        // not the number this queue measures.
+        expect(inventory, contains('const int mutationUngradedBudget = 0;'));
+        expect(inventory, contains('const int mutationBacklogBudget = 0;'));
+      });
+
+      test(
+        'L9: a constant that is not declared fails, naming the constant',
+        () async {
+          _write(
+            root,
+            'mutation-scope.xml',
+            _manifest(files: <String>['lib/src/kept.dart']),
+          );
+          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          _write(root, 'mutation-sweep-backlog.txt', '');
+
+          final (code, _, err) = await ratchet(
+            <String>[
+              '--swept',
+              'mutation-swept.txt',
+              '--budget-constant',
+              'mutationUngradedBudget',
+              '--budget',
+              '10',
+            ],
+            mass: <String, int>{'lib/src/kept.dart': 1},
+          );
+
+          expect(code, 1);
+          expect(err, contains('no mutationUngradedBudget constant to lower'));
+        },
+      );
+
+      test('L7: an empty registry leaves the budget constant alone', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/kept.dart', 'lib/src/fresh.dart']),
+        );
+        _write(root, 'lib/src/fresh.dart', '// fresh\n');
+        _write(root, 'mutation-swept.txt', '# graded so far\n');
+        _write(root, 'mutation-sweep-backlog.txt', '');
+        final inventory = 'const int mutationBacklogBudget = 0;\n';
+        _write(root, 'test/mutation_scope_inventory_test.dart', inventory);
+
+        final (code, _, _) = await ratchet(
+          <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
+          mass: <String, int>{'lib/src/kept.dart': 1, 'lib/src/fresh.dart': 1},
+        );
+
+        expect(code, 0);
+        expect(
+          File('${root.path}/test/mutation_scope_inventory_test.dart')
+              .readAsStringSync(),
+          inventory,
+        );
+      });
     });
   });
 

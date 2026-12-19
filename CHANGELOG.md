@@ -1,3 +1,32 @@
+## [0.14.0] - 2026-12-19
+
+### Added
+
+- **`ratchet --swept <ledger>`: the inverted queue, so a repo can delete its own
+  ratchet script.** `--registry` queues the files a repo *declared* out of the
+  sweep; a swept ledger records the files a sweep already *graded* clean, so the
+  queue becomes every scoped file the ledger does not name. That is the bigger
+  hole of the two: a scope promotion changes a manifest, not a source, so a push
+  run cancelled by the next merge leaves a file the manifest claims is covered
+  and no sweep has ever touched. A clean batch appends itself to the ledger
+  (comments preserved, rows sorted, repo-root-relative paths — a federated
+  `../sibling/lib/b.dart` entry resolves to `sibling/lib/b.dart`); a batch that
+  finds a survivor appends nothing and reverts the tree.
+
+- **`ratchet --budget-constant <name>`: each queue lowers its own ceiling.** The
+  constant a landed batch lowers is named by the caller, because the two queues
+  answer different questions and one number cannot stand for both. zorphy's
+  `mutationBacklogBudget = 0` read as "nothing outstanding" while 103 of its 210
+  scoped files had never been graded — the registry was simply empty. A ledger
+  run lowers `mutationUngradedBudget` instead, and a missing constant fails with
+  that constant's name in the message.
+
+### Fixed
+
+- **A ratchet run with no `--swept` queues only the registry's rows.** Computing
+  the ungraded set unconditionally turned a 0-row backlog into a whole-scope
+  sweep the caller never asked for.
+
 ## [0.13.0] - 2026-12-19
 
 ### Added

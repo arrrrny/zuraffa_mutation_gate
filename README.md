@@ -86,6 +86,38 @@ A table with no per-line or no span rows for a heavy file, a per-line sum that
 disagrees with the file total, or a budget no packing can meet is a
 configuration error (exit 2), never a silently heavier shard.
 
+### The ratchet's two queues: `--registry` and `--swept`
+
+`zmutation_gate ratchet` works a backlog down unattended in measured batches.
+Which backlog is the repo's choice, and the two are not interchangeable:
+
+```bash
+# A declared backlog: each row is a file somebody decided is out of the sweep
+# for now, with its reason. A clean batch promotes the file into the manifest
+# and lowers `mutationBacklogBudget`.
+dart run zuraffa_mutation_gate:zmutation_gate ratchet --budget 60 --max-files 2
+
+# A swept LEDGER: each row is a file a sweep already graded with zero
+# survivors. The queue is then the inversion — every SCOPED file the ledger
+# does not name — and a clean batch appends itself to the ledger and lowers
+# the constant that counts the gap.
+dart run zuraffa_mutation_gate:zmutation_gate ratchet \
+  --swept mutation-swept.txt --budget-constant mutationUngradedBudget
+```
+
+The distinction matters because the two numbers answer different questions. A
+registry row is a **declared exemption**; a scoped file missing from the ledger
+is **work nobody has done yet**. zorphy read `mutationBacklogBudget = 0` as
+"nothing outstanding" while 103 of its 210 scoped files had never been graded —
+the registry was simply empty. `--budget-constant` exists so each queue carries
+its own ceiling and neither can stand in for the other.
+
+A ledger row enters only after that file's sweep came back clean, and a batch
+that finds a survivor appends nothing and reverts the tree. Ledger paths are
+repo-root-relative (`pkg/lib/a.dart`, and `../sibling/lib/b.dart` resolves to
+`sibling/lib/b.dart`), which is what lets one queue compare a federated
+manifest's entries against its rows.
+
 ### Subcommands: `exclusions` and `issues`
 
 Two lanes that used to be a script in each repo's own adapter now live here,

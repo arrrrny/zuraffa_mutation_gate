@@ -35,7 +35,40 @@ extension _GateCommandRatchet on GateCommand {
     if (!manifestFile.existsSync()) {
       return _usage('no manifest at $_ratchetManifest');
     }
-    final backlog = _ratchetRows(registryFile);
+    // A swept ledger inverts the queue: the rows are the files already graded
+    // clean, so the work is every SCOPED file the ledger does not name. That is
+    // a bigger hole than an ungraded backlog entry — a scope promotion changes a
+    // manifest, not a source, and a push run cancelled by the next merge grades
+    // nothing while the manifest claims the file is covered.
+    final sweptOption = command.option('swept');
+    final ledgerFile = sweptOption == null
+        ? null
+        : File(_rooted(root, sweptOption));
+    if (ledgerFile != null && !ledgerFile.existsSync()) {
+      return _usage('no swept ledger at $sweptOption');
+    }
+    final graded = ledgerFile == null
+        ? const <String>{}
+        : <String>{
+            for (final line in ledgerFile.readAsLinesSync())
+              if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
+                line.split('\t').first.trim(),
+          };
+    final scoped = MutationScope.parse(manifestFile.readAsStringSync())
+        .explicitFiles;
+    // Only a ledger inverts the queue. Without one, the queue is exactly the
+    // registry's rows: treating every scoped file as "ungraded" would turn a
+    // 0-row backlog into a whole-scope sweep nobody asked for.
+    final ungraded = ledgerFile == null
+        ? const <String>[]
+        : <String>[
+            for (final entry in scoped)
+              if (!graded.contains(_repoTarget(root, entry))) entry,
+          ];
+    final backlog = <String>{
+      ...ungraded,
+      ..._ratchetRows(registryFile),
+    }.toList(growable: false)..sort();
     if (backlog.isEmpty) {
       log('mutation_ratchet: the backlog is empty — nothing to do');
       return 0;
@@ -161,26 +194,37 @@ extension _GateCommandRatchet on GateCommand {
         return 1;
       }
 
-      final remaining = _ratchetRows(registryFile).length;
+      if (ledgerFile != null) {
+        _ratchetAppendSwept(ledgerFile, root, batchFiles);
+        log(
+          'mutation_ratchet: ${batchFiles.length} file(s) joined '
+          '${ledgerFile.path.substring(root.length + 1)}',
+        );
+      }
+
+      // Whichever queue this batch drained, the constant that measures it goes
+      // down. Two queues need two numbers: a registry row is a declared
+      // exemption, a scoped file missing from the ledger is work nobody has
+      // done yet, and reporting only the first is how a repo reads "budget 0"
+      // while 103 of its 210 scoped files were never graded.
+      final remaining = ledgerFile == null
+          ? _ratchetRows(registryFile).length
+          : _ratchetUngraded(scoped, ledgerFile, root).length;
       final inventory = File(_rooted(root, _ratchetInventory));
       final inventorySource = inventory.readAsStringSync();
-      final budgetLine = RegExp(r'const int mutationBacklogBudget = \d+;');
+      final budgetName = command.option('budget-constant')!;
+      final budgetLine = RegExp('const int $budgetName = \\d+;');
       if (!budgetLine.hasMatch(inventorySource)) {
-        stderr.writeln(
-          'mutation_ratchet: no mutationBacklogBudget constant to lower',
-        );
+        stderr.writeln('mutation_ratchet: no $budgetName constant to lower');
         return 1;
       }
       inventory.writeAsStringSync(
         inventorySource.replaceFirst(
           budgetLine,
-          'const int mutationBacklogBudget = $remaining;',
+          'const int $budgetName = $remaining;',
         ),
       );
-      log(
-        'mutation_ratchet: backlog now $remaining entries, budget lowered to '
-        '$remaining',
-      );
+      log('mutation_ratchet: $budgetName lowered to $remaining');
       log('mutation_ratchet: batch landed cleanly');
       return 0;
     } finally {
@@ -313,5 +357,73 @@ List<String> _ratchetSurvivors(String outDir, int sweepExit) {
       'File: ${mutant.file}\n'
           'Line: ${mutant.line ?? 0}\n'
           'Mutation: ${mutant.mutator}',
+  ];
+}
+
+/// [entry] (relative to the manifest beside [root]) as a repo-root-relative
+/// path, which is what a swept ledger stores.
+///
+/// A manifest is one package's view of a repo: `lib/a.dart` is
+/// `<package>/lib/a.dart` from the root, and `../sibling/lib/b.dart` is
+/// `sibling/lib/b.dart`. Resolving the two forms the same way is what lets the
+/// queue compare a manifest entry against a ledger row.
+String _repoTarget(String root, String entry) {
+  final segments = Directory(root).absolute.uri.pathSegments
+      .where((String segment) => segment.isNotEmpty);
+  final package = segments.isEmpty ? '' : segments.last;
+  final parts = <String>[];
+  for (final segment in '$package/$entry'.split('/')) {
+    if (segment.isEmpty || segment == '.') continue;
+    if (segment == '..') {
+      if (parts.isNotEmpty) parts.removeLast();
+      continue;
+    }
+    parts.add(segment);
+  }
+  return parts.join('/');
+}
+
+/// Appends [entries] to the swept ledger as repo-root-relative rows.
+///
+/// Comments are preserved and the rows are sorted, so the same batch always
+/// writes the same bytes (rule 2 of this package's `AGENTS.md`). A row is
+/// evidence: it enters only after the sweep graded that file with zero
+/// survivors.
+void _ratchetAppendSwept(File ledger, String root, List<String> entries) {
+  final comments = <String>[];
+  final rows = <String>{};
+  for (final line in ledger.readAsLinesSync()) {
+    if (line.trim().isEmpty) continue;
+    if (line.trimLeft().startsWith('#')) {
+      comments.add(line);
+      continue;
+    }
+    rows.add(line.split('\t').first.trim());
+  }
+  for (final entry in entries) {
+    rows.add(_repoTarget(root, entry));
+  }
+  final sorted = rows.toList()..sort();
+  ledger.writeAsStringSync('${<String>[...comments, ...sorted].join('\n')}\n');
+}
+
+/// The scoped files [ledgerFile] does not name, as manifest entries.
+///
+/// The same inversion the queue uses, re-read after the batch appended itself:
+/// what the ratchet reports as "remaining" has to be what the inventory test
+/// will recompute on a fresh clone.
+List<String> _ratchetUngraded(
+  List<String> scoped,
+  File ledgerFile,
+  String root,
+) {
+  final graded = <String>{
+    for (final line in ledgerFile.readAsLinesSync())
+      if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
+        line.split('\t').first.trim(),
+  };
+  return <String>[
+    for (final entry in scoped)
+      if (!graded.contains(_repoTarget(root, entry))) entry,
   ];
 }

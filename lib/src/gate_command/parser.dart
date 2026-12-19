@@ -357,6 +357,24 @@ ArgParser _buildParser() => ArgParser()
         defaultsTo: '2',
         help: 'Files allowed in one batch.',
       )
+      ..addOption(
+        'budget-constant',
+        defaultsTo: 'mutationBacklogBudget',
+        help:
+            'The Dart constant the landed batch lowers, by name. A registry '
+            'queue lowers `mutationBacklogBudget`; a swept ledger lowers the '
+            'ceiling that counts scoped-but-ungraded files, so each queue has '
+            'its own number and neither can stand in for the other.',
+      )
+      ..addOption(
+        'swept',
+        help:
+            'A swept ledger: one repo-root-relative path per scoped file '
+            'already graded with zero survivors. The queue then becomes every '
+            'SCOPED file the ledger does not name (plus the registry\'s rows), '
+            'and a clean batch appends itself to the ledger. This is what lets '
+            'a repo drop its own ratchet script.',
+      )
       ..addFlag(
         'dry-run',
         negatable: false,
