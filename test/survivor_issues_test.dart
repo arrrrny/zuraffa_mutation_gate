@@ -25,6 +25,34 @@ MutantResult killed(String file, int line, String mutator) =>
     MutantResult(file: file, mutator: mutator, line: line, killed: true);
 
 void main() {
+  test('S0: the label is the token every repo filters on', () {
+    expect(survivorIssueLabel, 'mutation-survivor');
+  });
+
+  test(
+    'S0b: a default label reaches both the body and the issue title path',
+    () {
+      const mutant = MutantResult(
+        file: 'lib/a.dart',
+        mutator: 'Line12_builtin.op.leq_0',
+        line: 12,
+        killed: false,
+        detail: 'Original line: a <= 0; Mutation: a < 0;',
+      );
+
+      final issue = survivorIssues(
+        const MutationGrade(mutants: <MutantResult>[mutant]),
+      ).single;
+
+      expect(issue.title, 'mutation survivor: lib/a.dart:12 builtin.op.leq_0');
+      // The body names the location and the mutator a reader must act on.
+      expect(issue.body, contains('`lib/a.dart:12`'));
+      expect(issue.body, contains('**`builtin.op.leq_0`**'));
+      expect(issue.body, contains('`mutation-survivor` label'));
+      expect(issue.body, contains('Original line: a <= 0;'));
+    },
+  );
+
   test('U1: one issue per distinct survivor, and none for a killed mutant', () {
     final grade = MutationGrade(
       mutants: <MutantResult>[

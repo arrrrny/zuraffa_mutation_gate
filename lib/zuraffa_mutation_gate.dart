@@ -8,7 +8,13 @@ library;
 
 export 'src/evidence_grade.dart' show EvidenceGrade;
 export 'src/gate_command.dart'
-    show GateCommand, ProbeRunner, SweepRunner, SurvivorIssueBackend;
+    show
+        GateCommand,
+        GhRunner,
+        GhSurvivorIssueBackend,
+        ProbeRunner,
+        SweepRunner,
+        SurvivorIssueBackend;
 export 'src/measure_plan.dart' show MeasurePlan, MeasureProgress, MeasureShard;
 export 'src/mutation_exclusions.dart'
     show

@@ -274,4 +274,132 @@ void main() {
     expect(readRegistry(), contains('lib/src/a.dart\twhy'));
     expect(lines.join('\n'), contains('would record'));
   });
+
+  test('E12: a negative --budget is usage, exit 2', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+
+    final (code, _) = await run(<String>['--budget', '-1']);
+
+    expect(code, 2);
+  });
+
+  test('E13: a zero --probe-timeout is usage, exit 2', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+
+    final (code, _) = await run(<String>[
+      '--probe',
+      'lib/src/a.dart',
+      '--probe-timeout',
+      '0',
+    ], probe: FakeProbe(code: 0));
+
+    expect(code, 2);
+  });
+
+  test(
+    'E14: a promotion whose census fails still promotes, and says so',
+    () async {
+      writeRegistry('lib/src/a.dart\twhy\n');
+      final lines = <String>[];
+      final code =
+          await GateCommand(
+            log: lines.add,
+            probeRunner: FakeProbe(
+              code: 0,
+              mutants: <String>[
+                '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+              ],
+            ).call,
+            // A census report with no span cannot be sharded: the promotion stands,
+            // but the run must fail loudly rather than leave a stale weights table.
+            drySweepRunner: (String config, String out, String package) async {
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite tests="1">'
+                '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>'
+                '</testsuite></testsuites>',
+              );
+              return 0;
+            },
+          ).run(<String>[
+            '--root',
+            root.path,
+            'exclusions',
+            '--probe',
+            'lib/src/a.dart',
+          ]);
+
+      expect(code, 2);
+      expect(lines.join('\n'), contains('the promotion stands'));
+      expect(readRegistry(), isNot(contains('lib/src/a.dart')));
+    },
+  );
+
+  test(
+    'E15: the rewritten registry keeps its header and reason column',
+    () async {
+      writeRegistry('lib/src/a.dart\tsweep never returns\n');
+      final lines = <String>[];
+
+      await GateCommand(
+        log: lines.add,
+        probeRunner: FakeProbe(
+          code: 0,
+          mutants: <String>[
+            '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+          ],
+        ).call,
+        drySweepRunner: (String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(
+            '<testsuites><testsuite tests="1">'
+            '<testcase classname="lib/src/a.dart" name="Line1_builtin.op.eq_0">'
+            '<failure type="undetected">\nFile: lib/src/a.dart\nLine: 1\n'
+            'Original line: a == b;\nMutation: a != b;\n</failure></testcase>'
+            '</testsuite></testsuites>',
+          );
+          return 0;
+        },
+      ).run(<String>[
+        '--root',
+        root.path,
+        'exclusions',
+        '--probe',
+        'lib/src/a.dart',
+      ]);
+
+      final registry = readRegistry();
+      expect(registry, startsWith('# mutation-exclusions.txt'));
+      expect(registry, contains('# <path><TAB><reason>'));
+      expect(registry, isNot(contains('lib/src/a.dart')));
+    },
+  );
+
+  test('E16: a manifest with no <files> block still gains one', () async {
+    File('${root.path}/mutation-scope.xml').writeAsStringSync(
+      '<?xml version="1.0" encoding="UTF-8"?>\n'
+      '<mutations version="1.2">\n'
+      '  <commands>\n'
+      '    <command group="test">dart test</command>\n'
+      '  </commands>\n'
+      '</mutations>\n',
+    );
+    writeRegistry('lib/src/a.dart\twhy\n');
+
+    final (code, _) = await run(
+      <String>['--probe', 'lib/src/a.dart'],
+      probe: FakeProbe(
+        code: 0,
+        mutants: <String>[
+          '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+        ],
+      ),
+    );
+
+    expect(code, 0);
+    final manifest = File('${root.path}/mutation-scope.xml').readAsStringSync();
+    expect(manifest, contains('<files>'));
+    expect(manifest, contains('<file>lib/src/a.dart</file>'));
+    expect(manifest, contains('<command group="test">dart test</command>'));
+  });
 }

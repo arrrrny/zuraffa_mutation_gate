@@ -215,7 +215,7 @@ extension _GateCommandExclusions on GateCommand {
     );
     log('promoted  $path — it is swept now, and the registry lost a row');
     if (census != 0) {
-      stderr.writeln(
+      log(
         'mutation_gate: the promotion stands but the census failed — '
         're-run --measure-weights before trusting a shard plan',
       );

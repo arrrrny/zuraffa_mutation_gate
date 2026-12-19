@@ -22,13 +22,30 @@ abstract interface class SurvivorIssueBackend {
   Future<void> comment(String marker, {required String body});
 }
 
+/// How the `gh` backend invokes `gh`.
+///
+/// A seam, because every branch worth asserting here is a decision about an
+/// external process: the argv it builds, and what a non-zero exit means. The
+/// production value is `Process.run`; a test supplies its own and reads back the
+/// argv, so `gh` never runs in a suite.
+typedef GhRunner = Future<ProcessResult> Function(
+  String executable,
+  List<String> arguments,
+);
+
+Future<ProcessResult> _runGh(String executable, List<String> arguments) =>
+    Process.run(executable, arguments);
+
 /// The `gh`-backed implementation every repo uses.
 final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
-  const GhSurvivorIssueBackend();
+  const GhSurvivorIssueBackend({this.runner = _runGh});
+
+  /// The process seam; `Process.run` unless a test supplies its own.
+  final GhRunner runner;
 
   @override
   Future<Set<String>> openMarkers(String label) async {
-    final result = await Process.run('gh', <String>[
+    final result = await runner('gh', <String>[
       'issue',
       'list',
       '--label',
@@ -65,7 +82,7 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
     // `--label` fails the whole call when the label does not exist yet, and the
     // survivor record — the artifact the next pass reads — is then lost. Create
     // it first, tolerating "already exists".
-    await Process.run('gh', <String>['label', 'create', label, '--force']);
+    await runner('gh', <String>['label', 'create', label, '--force']);
     final marker =
         RegExp(r'<!-- mutation-survivor: [0-9a-f]{16} -->')
             .firstMatch(body)
@@ -77,7 +94,7 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
     final file = File(
       '${Directory.systemTemp.path}/mutation-survivor-$marker.md',
     )..writeAsStringSync(body);
-    final result = await Process.run('gh', <String>[
+    final result = await runner('gh', <String>[
       'issue',
       'create',
       '--title',
@@ -94,7 +111,7 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
 
   @override
   Future<void> comment(String marker, {required String body}) async {
-    final result = await Process.run('gh', <String>[
+    final result = await runner('gh', <String>[
       'issue',
       'list',
       '--state',
@@ -116,7 +133,7 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
         '${Directory.systemTemp.path}/mutation-survivor-comment-'
         '${issue['number']}.md',
       )..writeAsStringSync(body);
-      final comment = await Process.run('gh', <String>[
+      final comment = await runner('gh', <String>[
         'issue',
         'comment',
         '${issue['number']}',

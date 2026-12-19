@@ -47,6 +47,7 @@ void main() {
       );
 
       expect(parsed.violations.single.message, contains('declared twice'));
+      expect(parsed.violations.single.line, 2);
       expect(parsed.entries, hasLength(1));
     });
 
@@ -107,6 +108,7 @@ void main() {
       );
 
       expect(parsed.violations.single.message, contains('unreadable'));
+      expect(parsed.violations.single.line, 1);
     });
 
     test(
