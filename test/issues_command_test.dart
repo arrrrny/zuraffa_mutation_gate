@@ -54,6 +54,24 @@ String survived(String file, int line, String mutator) =>
 String killed(String file, int line, String mutator) =>
     '<testcase classname="$file" name="Line${line}_$mutator"/>';
 
+/// Captures what the command writes to stderr, so a usage message is asserted
+/// as a value instead of being unobservable (and therefore unkillable).
+class _CapturedStderr implements Stdout {
+  final StringBuffer buffer = StringBuffer();
+
+  @override
+  void write(Object? object) => buffer.write(object);
+
+  @override
+  void writeln([Object? object = '']) => buffer.writeln(object);
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late Directory root;
 
@@ -246,5 +264,44 @@ void main() {
     ).run(<String>['--root', root.path, 'issues']);
 
     expect(code, 2);
+  });
+
+  test('U10: the report is required, and the error says so', () async {
+    final captured = _CapturedStderr();
+
+    final code = await IOOverrides.runZoned(
+      () => GateCommand(
+        log: (_) {},
+        issueBackend: FakeFiler(),
+      ).run(<String>['--root', root.path, 'issues']),
+      stderr: () => captured,
+    );
+    await captured.close();
+
+    expect(code, 2);
+    expect(
+      captured.buffer.toString(),
+      contains('issues needs --report <mutation-test.xunit.xml>'),
+    );
+  });
+
+  test('U11: the run summarises what it opened and what it updated', () async {
+    writeReport(report(<String>[survived('lib/a.dart', 12, 'builtin.op.leq')]));
+    final lines = <String>[];
+
+    final code = await GateCommand(log: lines.add, issueBackend: FakeFiler())
+        .run(<String>[
+          '--root',
+          root.path,
+          'issues',
+          '--report',
+          'mutation-test.xunit.xml',
+        ]);
+
+    expect(code, 0);
+    expect(
+      lines.join('\n'),
+      contains('mutation_issues: 1 survivor(s) — 1 opened, 0 updated'),
+    );
   });
 }

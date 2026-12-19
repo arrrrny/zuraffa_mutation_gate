@@ -9,6 +9,8 @@ library;
 
 import 'dart:io';
 
+import 'package:xml/xml.dart';
+
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
@@ -56,6 +58,24 @@ const String _manifest = '''<?xml version="1.0" encoding="UTF-8"?>
   </files>
 </mutations>
 ''';
+
+/// Captures what the command writes to stderr, so a usage message is asserted
+/// as a value instead of being unobservable (and therefore unkillable).
+class _CapturedStderr implements Stdout {
+  final StringBuffer buffer = StringBuffer();
+
+  @override
+  void write(Object? object) => buffer.write(object);
+
+  @override
+  void writeln([Object? object = '']) => buffer.writeln(object);
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late Directory root;
@@ -130,7 +150,12 @@ void main() {
       final (code, lines) = await run(<String>['--strict']);
 
       expect(code, 1);
-      expect(lines.join('\n'), contains('unprobed'));
+      // The row AND the summary both say "unprobed", so the assertion names
+      // the row: a substring let the branch that prints it be deleted.
+      expect(
+        lines.join('\n'),
+        contains('unprobed  lib/src/a.dart — sweep never returns'),
+      );
       expect(lines.join('\n'), contains('probe one, do not raise it'));
     },
   );
@@ -164,7 +189,10 @@ void main() {
       final (code, lines) = await run(<String>['--strict']);
 
       expect(code, 1);
-      expect(lines.join('\n'), contains('missing'));
+      expect(
+        lines.join('\n'),
+        contains('missing   lib/src/gone.dart — declared, but not in the tree'),
+      );
       expect(lines.join('\n'), contains('stale row cannot be probed'));
     },
   );
@@ -402,4 +430,112 @@ void main() {
     expect(manifest, contains('<file>lib/src/a.dart</file>'));
     expect(manifest, contains('<command group="test">dart test</command>'));
   });
+
+  test(
+    'E17: the two option errors name the option and the shape it takes',
+    () async {
+      writeRegistry('lib/src/a.dart\twhy\n');
+      final negative = _CapturedStderr();
+      final budgetCode = await IOOverrides.runZoned(
+        () => GateCommand(log: (_) {})
+            .run(<String>['--root', root.path, 'exclusions', '--budget', '-1']),
+        stderr: () => negative,
+      );
+      await negative.close();
+      expect(budgetCode, 2);
+      expect(
+        negative.buffer.toString(),
+        contains('--budget needs a non-negative number of unprobed files'),
+      );
+
+      final zero = _CapturedStderr();
+      final timeoutCode = await IOOverrides.runZoned(
+        () => GateCommand(log: (_) {}, probeRunner: FakeProbe(code: 0).call)
+            .run(<String>[
+              '--root',
+              root.path,
+              'exclusions',
+              '--probe',
+              'lib/src/a.dart',
+              '--probe-timeout',
+              '0',
+            ]),
+        stderr: () => zero,
+      );
+      await zero.close();
+      expect(timeoutCode, 2);
+      expect(
+        zero.buffer.toString(),
+        contains('--probe-timeout needs a positive number of seconds'),
+      );
+    },
+  );
+
+  test('E18: a promotion says the weights table needs re-measuring', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+    final lines = <String>[];
+
+    final code =
+        await GateCommand(
+          log: lines.add,
+          probeRunner: FakeProbe(
+            code: 0,
+            mutants: <String>[
+              '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+            ],
+          ).call,
+          drySweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml').writeAsStringSync(
+              '<testsuites><testsuite tests="1">'
+              '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>'
+              '</testsuite></testsuites>',
+            );
+            return 0;
+          },
+        ).run(<String>[
+          '--root',
+          root.path,
+          'exclusions',
+          '--probe',
+          'lib/src/a.dart',
+        ]);
+
+    expect(code, 2);
+    expect(
+      lines.join('\n'),
+      contains('re-run --measure-weights before trusting a shard plan'),
+    );
+  });
+
+  test(
+    'E19: a manifest that gains a <files> block stays well formed',
+    () async {
+      File('${root.path}/mutation-scope.xml').writeAsStringSync(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<mutations version="1.2">\n'
+        '  <commands>\n'
+        '    <command group="test">dart test</command>\n'
+        '  </commands>\n'
+        '</mutations>\n',
+      );
+      writeRegistry('lib/src/a.dart\twhy\n');
+
+      await run(
+        <String>['--probe', 'lib/src/a.dart'],
+        probe: FakeProbe(
+          code: 0,
+          mutants: <String>[
+            '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+          ],
+        ),
+      );
+
+      final manifest = File('${root.path}/mutation-scope.xml')
+          .readAsStringSync();
+      expect(manifest.trimRight(), endsWith('</mutations>'));
+      // Parsing is the assertion: a mutated closing tag is not XML at all.
+      expect(() => XmlDocument.parse(manifest), returnsNormally);
+    },
+  );
 }
