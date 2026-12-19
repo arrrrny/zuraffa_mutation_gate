@@ -146,6 +146,74 @@ void main() {
     expect(seen['out-b'], 'cmd-b');
   });
 
+  /// A checkout with two scoped files, a totals report for one of them and
+  /// the HTML completeness row proving the other is zero-mutant.
+  void seedEvidence() {
+    write(project, 'lib/a.dart', '// scoped\n');
+    write(project, 'lib/src/b.dart', '// scoped\n');
+    write(
+      project,
+      'mutation-scope.xml',
+      '<mutations version="1.2">\n'
+          '  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>\n'
+          '</mutations>\n',
+    );
+    write(
+      project,
+      'evidence/report.xml',
+      '<testsuites><testsuite tests="1" failures="0" errors="0">'
+          '<testcase classname="lib/a.dart:1" name="m"/></testsuite></testsuites>',
+    );
+    write(
+      project,
+      'evidence/mutation-test-report.html',
+      '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>'
+          '<td>0 / 0</td></tr>\n',
+    );
+  }
+
+  test('--root resolves the HTML sibling of a relative --report', () async {
+    seedEvidence();
+
+    final code = await GateCommand(log: (_) {}).run(<String>[
+      '--root',
+      project.path,
+      '--report',
+      'evidence/report.xml',
+      '--require-cover',
+    ]);
+
+    expect(
+      code,
+      0,
+      reason:
+          'the sibling HTML lives beside the rooted report, not under the '
+          'invocation cwd',
+    );
+  });
+
+  test('--root resolves a relative --zero-mutant-evidence', () async {
+    seedEvidence();
+    write(
+      project,
+      'evidence/zero.html',
+      '<tr><td class="FileLink"><a href="x">lib/src/b.dart</a></td>'
+          '<td>0 / 0</td></tr>\n',
+    );
+
+    final code = await GateCommand(log: (_) {}).run(<String>[
+      '--root',
+      project.path,
+      '--report',
+      'evidence/report.xml',
+      '--zero-mutant-evidence',
+      'evidence/zero.html',
+      '--require-cover',
+    ]);
+
+    expect(code, 0);
+  });
+
   test('--root re-roots the git-backed diff commands', () async {
     seed(project, 'cmd-a');
     write(project, 'lib/a.dart', '// changed\n');

@@ -321,7 +321,29 @@ extension _GateCommandRun4 on GateCommand {
 
     // The structured report is the first-class source when the engine wrote
     // one: it carries every mutant's verdict and every swept file, so the
-    // suite totals and the HTML completeness scrape are not consulted.
+    // suite totals and the HTML completeness scrape are not consulted. The
+    // HEAD pin runs before either source is graded: a stale report must not
+    // grade a fresh commit whichever shape it is written in.
+    final marker = options.option('head-marker');
+    if (marker != null) {
+      final markerFile = File(_rooted(root, marker));
+      final expected = await _headSha(root);
+      if (!markerFile.existsSync()) {
+        stderr.writeln(
+          'mutation_gate: FAIL — mutation run marker is missing at $marker',
+        );
+        return 1;
+      }
+      if (expected == null ||
+          markerFile.readAsStringSync().trim() != expected) {
+        stderr.writeln(
+          'mutation_gate: FAIL — the report does not match HEAD (marker '
+          '${markerFile.readAsStringSync().trim()} vs $expected)',
+        );
+        return 1;
+      }
+    }
+
     if (structured != null) {
       return _gradeStructured(
         options,
@@ -361,29 +383,12 @@ extension _GateCommandRun4 on GateCommand {
       evidence = null;
     }
 
-    final marker = options.option('head-marker');
-    if (marker != null) {
-      final markerFile = File(_rooted(root, marker));
-      final expected = await _headSha(root);
-      if (!markerFile.existsSync()) {
-        stderr.writeln(
-          'mutation_gate: FAIL — mutation run marker is missing at $marker',
-        );
-        return 1;
-      }
-      if (expected == null ||
-          markerFile.readAsStringSync().trim() != expected) {
-        stderr.writeln(
-          'mutation_gate: FAIL — the report does not match HEAD (marker '
-          '${markerFile.readAsStringSync().trim()} vs $expected)',
-        );
-        return 1;
-      }
-    }
-
     if (evidence != null) {
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
-        final evidencePath = options.option('zero-mutant-evidence');
+        final rawEvidence = options.option('zero-mutant-evidence');
+        final evidencePath = rawEvidence == null
+            ? null
+            : _rooted(root, rawEvidence);
         final uncovered = _zeroMutantUncovered(evidencePath, shardFiles);
         if (uncovered.isEmpty) {
           log(
@@ -402,11 +407,15 @@ extension _GateCommandRun4 on GateCommand {
         return 1;
       }
       if (options.flag('require-cover')) {
+        final rawEvidence = options.option('zero-mutant-evidence');
         final missing = _uncoveredFiles(
           xunit,
           shardFiles,
-          options.option('zero-mutant-evidence') ??
-              _siblingHtmlReport(reportPath),
+          rawEvidence != null
+              ? _rooted(root, rawEvidence)
+              : _siblingHtmlReport(
+                  reportPath == null ? null : _rooted(root, reportPath),
+                ),
         );
         if (missing.isNotEmpty) {
           stderr.writeln(
