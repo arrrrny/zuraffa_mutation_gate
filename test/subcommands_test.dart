@@ -866,6 +866,44 @@ void main() {
       expect(RegExp(r'\tlib/src/').allMatches(output.join('\n')).length, 1);
     });
 
+    test('--inventory finds the budget constant outside test/', () async {
+      // codegen keeps its inventory test at `test/release/`; the constant it
+      // lowers is the same constant, wherever the file sits.
+      _write(
+        root,
+        'test/release/mutation_scope_inventory_test.dart',
+        'const int mutationBacklogBudget = 5;\n',
+      );
+
+      final (code, _, _) = await ratchet(
+        <String>[
+          '--inventory',
+          'test/release/mutation_scope_inventory_test.dart',
+          '--max-files',
+          '1',
+          '--budget',
+          '10',
+        ],
+        mass: <String, int>{'lib/src/cheap.dart': 5},
+      );
+
+      expect(code, 0);
+      // One of the two registry rows drained, so the constant names the one
+      // that is left — in the file `--inventory` names.
+      expect(
+        File('${root.path}/test/release/mutation_scope_inventory_test.dart')
+            .readAsStringSync(),
+        contains('const int mutationBacklogBudget = 1;'),
+      );
+      // The default location is untouched: the option moved the constant, it
+      // did not write to both.
+      expect(
+        File('${root.path}/test/mutation_scope_inventory_test.dart')
+            .readAsStringSync(),
+        contains('const int mutationBacklogBudget = 2;'),
+      );
+    });
+
     test('--registry names the backlog, wherever a repo keeps it', () async {
       // codegen's registry is `mutation-scope-exempt.txt`; the point of the
       // option is that it does not need a copy of this command to read it.

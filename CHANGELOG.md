@@ -1,3 +1,14 @@
+## [0.16.0] - 2026-12-20
+
+### Added
+
+- **`ratchet --inventory <file>`: the budget constant is found, not assumed.**
+  The constant was read from `test/mutation_scope_inventory_test.dart`, which is
+  where zorphy keeps it and where codegen does not (its test is
+  `test/release/mutation_scope_inventory_test.dart`). Together with
+  `--registry`, the command now names both halves of a repo's layout, so the
+  last repo-side copy of it can be deleted.
+
 ## [0.15.0] - 2026-12-19
 
 ### Added

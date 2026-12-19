@@ -112,6 +112,19 @@ is **work nobody has done yet**. zorphy read `mutationBacklogBudget = 0` as
 the registry was simply empty. `--budget-constant` exists so each queue carries
 its own ceiling and neither can stand in for the other.
 
+Both queues lower a constant declared in the repo's inventory test. Two repos
+keep that test somewhere other than `test/mutation_scope_inventory_test.dart`,
+and two keep their backlog under a name other than
+`mutation-sweep-backlog.txt`; `--inventory` and `--registry` name them, so a repo
+with its own layout needs no fork of this command:
+
+```bash
+dart run zuraffa_mutation_gate:zmutation_gate ratchet \
+  --registry mutation-scope-exempt.txt \
+  --inventory test/release/mutation_scope_inventory_test.dart \
+  --budget-constant mutationBacklogBudget --budget 60
+```
+
 A ledger row enters only after that file's sweep came back clean, and a batch
 that finds a survivor appends nothing and reverts the tree. Ledger paths are
 repo-root-relative (`pkg/lib/a.dart`, and `../sibling/lib/b.dart` resolves to

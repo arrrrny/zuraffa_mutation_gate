@@ -366,6 +366,13 @@ ArgParser _buildParser() => ArgParser()
             'manifest and drops its row.',
       )
       ..addOption(
+        'inventory',
+        defaultsTo: _ratchetDefaultInventory,
+        help:
+            'The test file that declares the budget constant the landed batch '
+            'lowers. zorphy keeps it at `test/`, codegen at `test/release/`.',
+      )
+      ..addOption(
         'budget-constant',
         defaultsTo: 'mutationBacklogBudget',
         help:

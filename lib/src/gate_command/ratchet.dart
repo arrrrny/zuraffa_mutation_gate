@@ -7,7 +7,10 @@ part of '../gate_command.dart';
 const String _ratchetDefaultRegistry = 'mutation-sweep-backlog.txt';
 const String _ratchetManifest = 'mutation-scope.xml';
 const String _ratchetWeights = 'mutation-weights.txt';
-const String _ratchetInventory = 'test/mutation_scope_inventory_test.dart';
+/// Where the budget constant lives, unless `--inventory` names another path.
+/// zorphy and this package keep it at `test/`, codegen at `test/release/`.
+const String _ratchetDefaultInventory =
+    'test/mutation_scope_inventory_test.dart';
 const String _ratchetReport = 'mutation-ratchet-survivors.md';
 
 /// Walks this package's mutation backlog down, unattended.
@@ -228,7 +231,7 @@ extension _GateCommandRatchet on GateCommand {
       final remaining = ledgerFile == null
           ? _ratchetRows(registryFile).length
           : _ratchetUngraded(scoped, ledgerFile, root).length;
-      final inventory = File(_rooted(root, _ratchetInventory));
+      final inventory = File(_rooted(root, command.option('inventory')!));
       final inventorySource = inventory.readAsStringSync();
       final budgetName = command.option('budget-constant')!;
       final budgetLine = RegExp('const int $budgetName = \\d+;');
