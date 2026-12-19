@@ -86,6 +86,50 @@ A table with no per-line or no span rows for a heavy file, a per-line sum that
 disagrees with the file total, or a budget no packing can meet is a
 configuration error (exit 2), never a silently heavier shard.
 
+### Subcommands: `exclusions` and `issues`
+
+Two lanes that used to be a script in each repo's own adapter now live here,
+because each of them reads the same report and rewrites the same manifest the
+gate already owns.
+
+`exclusions` is the bounded replacement for a per-repo `EXCLUDES=( ... )` array.
+A file is out of the sweep for exactly one honest reason — its sweep never
+returns, so `mutation_test` can never produce a verdict on it — and that reason
+is a measurement:
+
+```bash
+# Every declared exclusion, with the verdict behind it. --strict fails an
+# unprobed row, so the queue only ever shrinks.
+dart run zuraffa_mutation_gate:zmutation_gate exclusions --strict --budget 0
+
+# Probe one file: sweep it alone, bounded, record the verdict, and promote it
+# into the manifest when nothing survived.
+dart run zuraffa_mutation_gate:zmutation_gate exclusions \
+  --probe zorphy/lib/src/emission/lens_emitter.dart --probe-timeout 900
+```
+
+`mutation-exclusions.txt` holds `<path><TAB><reason>`; a row without a reason is
+a configuration error, never a silent exemption. `mutation-exclusion-probes.txt`
+records `<path><TAB><verdict><TAB><mutants><TAB><survivors><TAB><seconds>` per
+probe, so `timeout`, `excluded`, `no-report` and `promotable` are read from the
+ledger instead of re-derived. A `promotable` verdict removes the row from the
+registry, adds the file to `mutation-scope.xml` and re-measures the weights in
+the same command.
+
+`issues` files the survivors a graded report names — one issue per mutant, not
+per file:
+
+```bash
+dart run zuraffa_mutation_gate:zmutation_gate issues \
+  --report mutation-out/mutation-test.xunit.xml [--label mutation-survivor] \
+  [--dry-run] [--json]
+```
+
+Identity is a 16-hex marker in the issue body, derived from the path, line,
+mutator and mutated text: a nightly rerun comments on the issue already tracking
+that mutant instead of opening a duplicate, and `--dry-run` prints the survivor
+list without touching the tracker.
+
 ## Federated workspaces
 
 A monorepo roots each package at its own `pubspec.yaml`. Declare the routing in

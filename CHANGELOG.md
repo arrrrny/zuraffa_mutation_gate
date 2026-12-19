@@ -1,3 +1,48 @@
+## [0.13.0] - 2026-12-19
+
+### Added
+
+- **`exclusions`: the bounded, measured replacement for a per-repo `EXCLUDES`
+  array.** `zorphy/scripts/mutation_gate.sh` names nine emission files no
+  manifest lists: nothing measured them, nothing scheduled them, and the
+  ratchet's batch walk never touched them, so an exemption could be added
+  without evidence and never worked down. The registry is a file
+  (`mutation-exclusions.txt`, one `<path><TAB><reason>` row each) and every row
+  can be probed: `--probe <path>` sweeps that file alone under
+  `--probe-timeout`, records `promotable` / `excluded` / `timeout` / `no-report`
+  in `mutation-exclusion-probes.txt`, and — on `promotable` — removes the row,
+  adds the file to `mutation-scope.xml` and re-measures the weights. `--strict`
+  fails on an unprobed row beyond `--budget` and on a row naming a file that is
+  gone, so the queue only shrinks. An unreasoned or unparseable registry is a
+  configuration error (exit 2), never a silent exemption.
+
+- **`issues`: the survivors of a graded report, filed as one issue per mutant.**
+  Identity is a 16-hex marker in the body, derived from path, line, mutator and
+  mutated text, so a rerun comments on the issue already tracking that mutant
+  instead of duplicating it; `--dry-run` and `--json` print without filing.
+  This is the lane codegen's `mutation-secondary.yaml` and zorphy's ratchet each
+  drove through their own filer script.
+
+### Changed
+
+- **The child-process plumbing moved to `gate_command/process.dart`.** The sweep,
+  its timeout, the signal tree and the pipe drain are a separate responsibility,
+  and `gate_command.dart` had reached the package's 600-line ceiling. The two
+  public statics (`runChildProcess`, `sweepArguments`) stay as delegates.
+- **`GateCommand` takes the invocation directory as a seam.** Resolving a
+  relative `--worktree-root` used to be tested by assigning `Directory.current`,
+  which is process-wide: whichever file `dart test` ran beside it was re-rooted
+  mid-run, and `--emit-changed-config writes only the scoped files the diff
+  touches` failed on a tree it never touched. The concurrent suite is green
+  without `-j 1`.
+
+### Fixed
+
+- **`mutation-weights.txt` described a tree that no longer existed.** The last
+  census was 12-17; `measure.dart` and `shard_plan.dart` changed on 12-18 and
+  were never re-measured, so the table understated both (`shard_plan.dart` 54 vs
+  149 mutants) and could not split a heavy file across shards.
+
 ## [0.12.2] - 2026-12-18
 
 ### Fixed

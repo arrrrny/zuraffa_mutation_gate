@@ -309,6 +309,42 @@ ArgParser _buildParser() => ArgParser()
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
   ..addCommand(
+    'exclusions',
+    ArgParser()
+      ..addOption(
+        'budget',
+        defaultsTo: '0',
+        help:
+            'Unprobed exclusions allowed. Defaults to 0: every declared '
+            'exclusion needs a probe behind it, so the queue only shrinks.',
+      )
+      ..addOption(
+        'probe',
+        help:
+            'Probe one declared exclusion: sweep that file alone, bounded by '
+            '--probe-timeout, record the verdict, and promote it into the '
+            'manifest when nothing survived.',
+      )
+      ..addOption(
+        'probe-timeout',
+        defaultsTo: '900',
+        help: 'Seconds one probe may run before it is a `timeout` verdict.',
+      )
+      ..addFlag(
+        'strict',
+        negatable: false,
+        help:
+            'Exit 1 when more exclusions are unprobed than --budget allows, or '
+            'a declared row names a file that is gone.',
+      )
+      ..addFlag(
+        'dry-run',
+        negatable: false,
+        help: 'Print the verdict a probe would record, and record nothing.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
+  )
+  ..addCommand(
     'ratchet',
     ArgParser()
       ..addOption(

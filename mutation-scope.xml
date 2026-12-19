@@ -31,6 +31,7 @@
     <file>lib/src/gate_command/delta.dart</file>
     <file>lib/src/gate_command/init.dart</file>
     <file>lib/src/gate_command/issues.dart</file>
+    <file>lib/src/gate_command/exclusions.dart</file>
     <file>lib/src/gate_command/measure.dart</file>
     <file>lib/src/gate_command/measure_weights.dart</file>
     <file>lib/src/gate_command/packages.dart</file>
@@ -43,6 +44,7 @@
     <file>lib/src/gate_command/sync.dart</file>
     <file>lib/src/gate_command/tree_guard.dart</file>
     <file>lib/src/gate_command/working_tree_guard.dart</file>
+    <file>lib/src/mutation_exclusions.dart</file>
     <file>lib/src/mutation_grade.dart</file>
     <file>lib/src/measure_plan.dart</file>
     <file>lib/src/mutation_scope.dart</file>

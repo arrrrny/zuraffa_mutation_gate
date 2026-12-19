@@ -1,0 +1,277 @@
+/// Tests for `zmutation_gate exclusions` — the lane that replaces a repo's own
+/// `EXCLUDES` array.
+///
+/// The sweep is a fake: what is asserted is the decision each outcome produces —
+/// which verdict is recorded, when a row leaves the registry, when the manifest
+/// gains a file — and that an unusable registry is a configuration error rather
+/// than a clean run.
+library;
+
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+
+/// The sweep a probe would run, replaced with a scripted answer.
+class FakeProbe {
+  FakeProbe({required this.code, List<String>? mutants, this.report = true})
+    : mutants = mutants ?? <String>[];
+
+  final int code;
+  final List<String> mutants;
+  final bool report;
+  final List<String> calls = <String>[];
+  Duration? timeout;
+
+  Future<int> call(
+    String config,
+    String out,
+    String package,
+    Duration limit,
+  ) async {
+    calls.add(config);
+    timeout = limit;
+    Directory(out).createSync(recursive: true);
+    if (!report) return code;
+    File('$out/mutation-test.xunit.xml').writeAsStringSync(
+      '<testsuites><testsuite tests="${mutants.length}">'
+      '${mutants.join()}</testsuite></testsuites>',
+    );
+    return code;
+  }
+}
+
+String survived(String file, int line, String mutator) =>
+    '<testcase classname="$file" name="Line${line}_${mutator}_0">'
+    '<failure type="undetected">\nFile: $file\nLine: $line\n'
+    'Original line: a &lt;= 0;\nMutation: a &lt; 0;\n</failure></testcase>';
+
+const String _manifest = '''<?xml version="1.0" encoding="UTF-8"?>
+<mutations version="1.2">
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test</command>
+  </commands>
+  <files>
+    <file>lib/src/kept.dart</file>
+  </files>
+</mutations>
+''';
+
+void main() {
+  late Directory root;
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('gate_exclusions');
+    File('${root.path}/mutation-scope.xml').writeAsStringSync(_manifest);
+    File('${root.path}/lib/src/a.dart').parent.createSync(recursive: true);
+    File('${root.path}/lib/src/a.dart').writeAsStringSync('// a\n');
+    File('${root.path}/lib/src/kept.dart').writeAsStringSync('// kept\n');
+  });
+
+  tearDown(() {
+    if (root.existsSync()) root.deleteSync(recursive: true);
+  });
+
+  void writeRegistry(String text) =>
+      File('${root.path}/mutation-exclusions.txt').writeAsStringSync(text);
+
+  String readRegistry() =>
+      File('${root.path}/mutation-exclusions.txt').readAsStringSync();
+
+  String readLedger() =>
+      File('${root.path}/mutation-exclusion-probes.txt').readAsStringSync();
+
+  Future<(int, List<String>)> run(
+    List<String> arguments, {
+    FakeProbe? probe,
+  }) async {
+    final lines = <String>[];
+    final code = await GateCommand(
+      log: lines.add,
+      probeRunner: (probe ?? FakeProbe(code: 1, report: false)).call,
+      drySweepRunner: (String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite tests="1">'
+          // The census measures a mutant's SPAN, so its report carries the
+          // original line: a report without one cannot be split across shards.
+          '<testcase classname="lib/src/a.dart" name="Line1_builtin.op.eq_0">'
+          '<failure type="undetected">\nFile: lib/src/a.dart\nLine: 1\n'
+          'Original line: a == b;\nMutation: a != b;\n</failure></testcase>'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      },
+    ).run(<String>['--root', root.path, 'exclusions', ...arguments]);
+    return (code, lines);
+  }
+
+  test(
+    'E1: the report names each exclusion with the verdict behind it',
+    () async {
+      writeRegistry('lib/src/a.dart\tsweep never returns\n');
+      File('${root.path}/mutation-exclusion-probes.txt')
+          .writeAsStringSync('lib/src/a.dart\ttimeout\t12\t0\t900\n');
+
+      final (code, lines) = await run(<String>[]);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('timeout'));
+      expect(lines.join('\n'), contains('12 mutants, 0 survived, 900s'));
+      expect(lines.join('\n'), contains('0 unprobed (budget 0)'));
+    },
+  );
+
+  test(
+    'E2: --strict fails on an unprobed exclusion, and names the fix',
+    () async {
+      writeRegistry('lib/src/a.dart\tsweep never returns\n');
+
+      final (code, lines) = await run(<String>['--strict']);
+
+      expect(code, 1);
+      expect(lines.join('\n'), contains('unprobed'));
+      expect(lines.join('\n'), contains('probe one, do not raise it'));
+    },
+  );
+
+  test(
+    'E3: --strict passes when every row has a probe and the budget is met',
+    () async {
+      writeRegistry('lib/src/a.dart\tsweep never returns\n');
+      File('${root.path}/mutation-exclusion-probes.txt')
+          .writeAsStringSync('lib/src/a.dart\ttimeout\t12\t0\t900\n');
+
+      final (code, _) = await run(<String>['--strict']);
+
+      expect(code, 0);
+    },
+  );
+
+  test('E4: an unreasoned row is a configuration error, exit 2', () async {
+    writeRegistry('lib/src/a.dart\n');
+
+    final (code, _) = await run(<String>[]);
+
+    expect(code, 2);
+  });
+
+  test(
+    'E5: --strict fails when a declared row names a file that is gone',
+    () async {
+      writeRegistry('lib/src/a.dart\twhy\nlib/src/gone.dart\twhy\n');
+
+      final (code, lines) = await run(<String>['--strict']);
+
+      expect(code, 1);
+      expect(lines.join('\n'), contains('missing'));
+      expect(lines.join('\n'), contains('stale row cannot be probed'));
+    },
+  );
+
+  test('E6: probing a path nobody declared is usage, exit 2', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+
+    final (code, _) = await run(<String>['--probe', 'lib/src/other.dart']);
+
+    expect(code, 2);
+  });
+
+  test(
+    'E7: a probe with survivors records `excluded` and keeps the row',
+    () async {
+      writeRegistry('lib/src/a.dart\twhy\n');
+      final probe = FakeProbe(
+        code: 1,
+        mutants: <String>[survived('lib/src/a.dart', 3, 'builtin.op.leq')],
+      );
+
+      final (code, _) = await run(<String>[
+        '--probe',
+        'lib/src/a.dart',
+      ], probe: probe);
+
+      expect(code, 0);
+      expect(probe.timeout, const Duration(seconds: 900));
+      expect(readLedger(), contains('lib/src/a.dart\texcluded\t1\t1\t'));
+      expect(readRegistry(), contains('lib/src/a.dart\twhy'));
+    },
+  );
+
+  test('E8: a clean probe promotes the file into the manifest', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+    final probe = FakeProbe(
+      code: 0,
+      mutants: <String>[
+        '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+      ],
+    );
+
+    final (code, lines) = await run(<String>[
+      '--probe',
+      'lib/src/a.dart',
+    ], probe: probe);
+
+    expect(code, 0);
+    expect(readLedger(), contains('\tpromotable\t1\t0\t'));
+    // The row left the registry and the file joined the sweep.
+    expect(readRegistry(), isNot(contains('lib/src/a.dart')));
+    final manifest = File('${root.path}/mutation-scope.xml').readAsStringSync();
+    expect(manifest, contains('<file>lib/src/a.dart</file>'));
+    expect(manifest, contains('<file>lib/src/kept.dart</file>'));
+    expect(manifest, contains('<command group="test"'));
+    expect(lines.join('\n'), contains('the registry lost a row'));
+  });
+
+  test('E9: a probe that never returned is a `timeout` verdict', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+    final probe = FakeProbe(code: 2, report: false);
+
+    final (code, _) = await run(<String>[
+      '--probe',
+      'lib/src/a.dart',
+      '--probe-timeout',
+      '30',
+    ], probe: probe);
+
+    expect(code, 0);
+    expect(probe.timeout, const Duration(seconds: 30));
+    expect(readLedger(), contains('lib/src/a.dart\ttimeout\t0\t0\t'));
+  });
+
+  test('E10: a probe with no report and a zero exit is `no-report`', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+
+    final (code, _) = await run(<String>[
+      '--probe',
+      'lib/src/a.dart',
+    ], probe: FakeProbe(code: 0, report: false));
+
+    expect(code, 0);
+    expect(readLedger(), contains('lib/src/a.dart\tno-report\t'));
+  });
+
+  test('E11: --dry-run records nothing at all', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+    final probe = FakeProbe(
+      code: 0,
+      mutants: <String>[
+        '<testcase classname="lib/src/a.dart" name="Line3_builtin.op.leq_0"/>',
+      ],
+    );
+
+    final (code, lines) = await run(<String>[
+      '--probe',
+      'lib/src/a.dart',
+      '--dry-run',
+    ], probe: probe);
+
+    expect(code, 0);
+    expect(
+      File('${root.path}/mutation-exclusion-probes.txt').existsSync(),
+      isFalse,
+    );
+    expect(readRegistry(), contains('lib/src/a.dart\twhy'));
+    expect(lines.join('\n'), contains('would record'));
+  });
+}

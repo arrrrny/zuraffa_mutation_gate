@@ -7,6 +7,7 @@ import 'package:xml/xml.dart';
 
 import 'evidence_grade.dart';
 import 'measure_plan.dart';
+import 'mutation_exclusions.dart';
 import 'mutation_grade.dart';
 import 'mutation_scope.dart';
 import 'mutation_survey.dart';
@@ -33,6 +34,7 @@ part 'gate_command/sync.dart';
 part 'gate_command/measure.dart';
 part 'gate_command/process.dart';
 part 'gate_command/issues.dart';
+part 'gate_command/exclusions.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -81,17 +83,22 @@ final class GateCommand {
   /// never touched.
   final Directory Function() invocationDirectory;
 
+  /// How a probe sweeps one file, bounded by the probe's own timeout.
+  final ProbeRunner probeRunner;
+
   GateCommand({
     SweepRunner? sweepRunner,
     SweepRunner? drySweepRunner,
     void Function(String line)? log,
     SurvivorIssueBackend? issueBackend,
     Directory Function()? invocationDirectory,
+    ProbeRunner? probeRunner,
   }) : sweepRunner = sweepRunner ?? _runMutationTest,
        drySweepRunner = drySweepRunner ?? _runDryMutationTest,
        log = log ?? stdout.writeln,
        issueBackend = issueBackend ?? const GhSurvivorIssueBackend(),
-       invocationDirectory = invocationDirectory ?? _currentDirectory;
+       invocationDirectory = invocationDirectory ?? _currentDirectory,
+       probeRunner = probeRunner ?? _probeSweep;
 
   static Directory _currentDirectory() => Directory.current;
 
@@ -221,6 +228,7 @@ final class GateCommand {
       'sync' => _sync(command, options, root),
       'measure' => _measure(command, options, root),
       'issues' => _fileIssues(command, root),
+      'exclusions' => _exclusions(command, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }
