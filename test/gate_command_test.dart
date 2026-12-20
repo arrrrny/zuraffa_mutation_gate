@@ -1330,6 +1330,90 @@ Mutation: if (a || b) return 1;
       }
     }
 
+    test('passes with published JSON evidence and no xunit sibling', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      final dir = Directory('${reports.path}/mutation-shard-0')
+        ..createSync(recursive: true);
+      File('${dir.path}/mutation-test-report.json').writeAsStringSync('''
+{
+  "schemaVersion": 1,
+  "toolVersion": "mutation-test version: 2.0.0",
+  "summary": {"total": 1, "detected": 1, "undetected": 0},
+  "files": [
+    {"path": "lib/a.dart", "total": 1, "detected": 1},
+    {"path": "lib/src/b.dart", "total": 0, "detected": 0}
+  ],
+  "mutants": [
+    {"id": 0, "file": "lib/a.dart", "line": 2, "ruleId": "builtin.if", "status": "detected"}
+  ]
+}
+''');
+      File('${dir.path}/mutation-shard-files')
+          .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+      File('${dir.path}/mutation-run.head').writeAsStringSync('abc123\n');
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '1',
+        '--expect-head',
+        'abc123',
+      ]);
+
+      expect(code, 0, reason: lines.join('\n'));
+      expect(
+        lines.join('\n'),
+        contains('mutation-shard-0 — 1 mutants, 0 undetected, 0 blocked'),
+      );
+    });
+
+    test(
+      'JSON survivors and blocked mutants keep their distinct totals',
+      () async {
+        final reports = Directory('${project.path}/shards')
+          ..createSync(recursive: true);
+        final dir = Directory('${reports.path}/mutation-shard-0')
+          ..createSync(recursive: true);
+        File('${dir.path}/mutation-test-report.json').writeAsStringSync('''
+{
+  "schemaVersion": 1,
+  "files": [
+    {"path": "lib/a.dart", "total": 3},
+    {"path": "lib/src/b.dart", "total": 0}
+  ],
+  "mutants": [
+    {"file": "lib/a.dart", "line": 1, "ruleId": "builtin.if", "status": "detected"},
+    {"file": "lib/a.dart", "line": 2, "ruleId": "builtin.if", "status": "undetected"},
+    {"file": "lib/a.dart", "line": 3, "ruleId": "builtin.if", "status": "timeout"},
+    {"file": "lib/a.dart", "line": 4, "ruleId": "builtin.if", "status": "notCovered"}
+  ]
+}
+''');
+        File('${dir.path}/mutation-shard-files')
+            .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+        File('${dir.path}/mutation-run.head').writeAsStringSync('abc123\n');
+
+        final lines = <String>[];
+        final code = await GateCommand(log: lines.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '1',
+          '--expect-head',
+          'abc123',
+        ]);
+
+        expect(code, 1);
+        expect(
+          lines.join('\n'),
+          contains('mutation-shard-0 — 4 mutants, 1 undetected, 2 blocked'),
+        );
+      },
+    );
+
     test('passes when every shard is fresh, complete and clean', () async {
       final reports = Directory('${project.path}/shards')
         ..createSync(recursive: true);
@@ -3280,7 +3364,10 @@ Future<void> main() async {
       final (code, err) = await aggregate(<String>[]);
 
       expect(code, 1);
-      expect(err, contains('FAIL — mutation-shard-0 carries no xunit report'));
+      expect(
+        err,
+        contains('FAIL — mutation-shard-0 carries no xunit or JSON report'),
+      );
     });
 
     test('an unreadable shard report is named', () async {

@@ -219,6 +219,62 @@ void main() {
     );
   });
 
+  test('measure binds a JSON report when JSON format is forwarded', () async {
+    _write(
+      package,
+      'pubspec.yaml',
+      'name: pkg\n'
+          "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
+          'dev_dependencies:\n'
+          '  test: ^1.31.1\n'
+          '  zuraffa_mutation_test: 2.0.0\n',
+    );
+    _write(
+      package,
+      'lib/a.dart',
+      'int f(bool x) {\n  if (x) {\n    return 1;\n  }\n  return 0;\n}\n',
+    );
+    _write(package, 'lib/b.dart', '// barrel\n');
+    _write(
+      package,
+      'test/a_test.dart',
+      "import 'package:test/test.dart';\n"
+          "import 'package:pkg/a.dart';\n"
+          "void main() => test('f', () { expect(f(true), 1); expect(f(false), 0); });\n",
+    );
+    _write(
+      package,
+      'mutation-scope.xml',
+      '<mutations version="1.2"><files><file>lib/a.dart</file></files>'
+          '<commands><command group="test">dart test</command></commands></mutations>',
+    );
+    final pub = await Process.run(Platform.resolvedExecutable, <String>[
+      'pub',
+      'get',
+      '--offline',
+    ], workingDirectory: package.path);
+    expect(pub.exitCode, 0, reason: '${pub.stdout}${pub.stderr}');
+    _git(package, <String>['add', '-A']);
+    _git(package, <String>['commit', '-qm', 'real engine fixture']);
+
+    final (code, lines) = await _measure(
+      package,
+      worktreeRoot: worktreeRoot.path,
+      runner: _sweep(),
+      shards: 1,
+      globalExtra: <String>['--engine-arg=--format=json'],
+    );
+
+    expect(code, 0, reason: lines.join('\n'));
+    expect(
+      File('${artifact(0)}/mutation-test-report.json').existsSync(),
+      isTrue,
+    );
+    expect(File('${artifact(0)}/mutation-run.head').existsSync(), isTrue);
+    expect(File('${artifact(0)}/mutation-shard-files').existsSync(), isTrue);
+    expect(lines.join('\n'), contains('1 mutant(s), 1 killed, 0 undetected'));
+  });
+
   test('measure refuses gate-owned engine args before sweeping', () async {
     var swept = false;
     final err = StringBuffer();

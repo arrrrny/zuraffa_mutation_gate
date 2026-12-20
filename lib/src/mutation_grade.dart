@@ -240,7 +240,14 @@ final class JsonMutationReport {
   /// Every file the document names, whether it produced a mutant or not.
   final Set<String> files;
 
-  const JsonMutationReport({required this.grade, required this.files});
+  /// Mutants whose timeout or missing coverage blocks a verdict.
+  final int blockedCount;
+
+  const JsonMutationReport({
+    required this.grade,
+    required this.files,
+    this.blockedCount = 0,
+  });
 
   /// Parses [source]; [origin] names the document in every error raised.
   factory JsonMutationReport.parse(
@@ -262,6 +269,7 @@ final class JsonMutationReport {
     }
     final mutants = <MutantResult>[];
     final files = <String>{};
+    var blockedCount = 0;
     for (final entry in entries) {
       if (entry is! Map<String, Object?>) {
         throw FormatException('$origin: every "files" entry must be an object');
@@ -285,7 +293,9 @@ final class JsonMutationReport {
             '$origin: every mutation of "$file" must be an object',
           );
         }
-        mutants.add(_mutant(file, mutation, origin));
+        final mutant = _mutant(file, mutation, origin);
+        mutants.add(mutant);
+        if (_isBlocked(mutation)) blockedCount += 1;
       }
     }
     final publishedMutants = document['mutants'];
@@ -309,6 +319,7 @@ final class JsonMutationReport {
             'mutator': mutation['ruleId'] ?? mutation['mutator'],
           }, origin),
         );
+        if (_isBlocked(mutation)) blockedCount += 1;
       }
     }
     mutants.sort((MutantResult a, MutantResult b) {
@@ -319,7 +330,15 @@ final class JsonMutationReport {
     return JsonMutationReport(
       grade: MutationGrade(mutants: mutants),
       files: files,
+      blockedCount: blockedCount,
     );
+  }
+
+  static bool _isBlocked(Map<String, Object?> entry) {
+    final status = entry['status'];
+    if (status is! String) return false;
+    final normalized = status.replaceAll(RegExp(r'[-_]'), '').toLowerCase();
+    return normalized == 'timeout' || normalized == 'notcovered';
   }
 
   /// One mutation [entry] of [file], with its verdict read from `status`.

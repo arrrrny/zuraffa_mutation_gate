@@ -94,6 +94,15 @@ void main() {
       parallel: 4,
     );
 
+    test('skips a shard whose JSON report is already on disk', () {
+      final shard = plan.shards[1];
+      final pending = plan.pending(
+        exists: (String path) =>
+            path == '${shard.artifacts}/mutation-test-report.json',
+      );
+      expect(pending.map((MeasureShard s) => s.index), [0, 2, 3]);
+    });
+
     test('skips a shard whose report is already on disk', () {
       final done = plan.shards[1].reportPath;
       final pending = plan.pending(exists: (String path) => path == done);

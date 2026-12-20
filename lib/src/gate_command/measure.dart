@@ -261,6 +261,7 @@ extension _GateCommandMeasure on GateCommand {
     // grades by freshness, so stale evidence under a fresh head grades fresh.
     for (final path in <String>[
       shard.reportPath,
+      '${shard.artifacts}/mutation-test-report.json',
       shard.filesPath,
       shard.headPath,
     ]) {
@@ -305,7 +306,7 @@ extension _GateCommandMeasure on GateCommand {
     // Only a report this run produced is bound to this run's head and file
     // list: the summary counts a shard without one as missing, and
     // --aggregate-shards refuses to grade an unbound report.
-    if (File(shard.reportPath).existsSync()) {
+    if (shard.finished((String path) => File(path).existsSync())) {
       final sorted = <String>[...files]..sort();
       File(shard.filesPath).writeAsStringSync('${sorted.join('\n')}\n');
       File(shard.headPath).writeAsStringSync('$head\n');
@@ -318,8 +319,7 @@ extension _GateCommandMeasure on GateCommand {
     var total = 0;
     var done = 0;
     for (final shard in plan.shards) {
-      final report = File(shard.reportPath);
-      if (report.existsSync()) {
+      if (shard.finished((String path) => File(path).existsSync())) {
         log(
           'mutation_gate: measure — shard ${shard.index}: report on disk — '
           'skipped (resume)',
@@ -361,14 +361,21 @@ extension _GateCommandMeasure on GateCommand {
     var missing = 0;
     final rows = <String>[];
     for (final shard in plan.shards) {
-      final report = File(shard.reportPath);
+      final report = File(
+        File('${shard.artifacts}/mutation-test-report.json').existsSync()
+            ? '${shard.artifacts}/mutation-test-report.json'
+            : shard.reportPath,
+      );
       if (!report.existsSync()) {
         missing += 1;
         continue;
       }
       final MutationGrade grade;
       try {
-        grade = MutationGrade.parse(report.readAsStringSync());
+        final source = report.readAsStringSync();
+        grade = report.path.endsWith('.json')
+            ? JsonMutationReport.parse(source, origin: report.path).grade
+            : MutationGrade.parse(source);
       } on FormatException catch (error) {
         stderr.writeln(
           'mutation_gate: measure — cannot grade ${report.path}: '

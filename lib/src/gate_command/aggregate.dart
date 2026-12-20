@@ -55,15 +55,30 @@ extension _GateCommandAggregate1 on GateCommand {
     final strictMissing = <String>[];
     for (final path in entries) {
       final name = path.split(Platform.pathSeparator).last;
-      final report = _findReport(path);
+      final jsonReport = _findJsonReport(path);
+      final report = jsonReport ?? _findReport(path);
       if (report == null) {
-        stderr.writeln('mutation_gate: FAIL — $name carries no xunit report');
+        stderr.writeln(
+          'mutation_gate: FAIL — $name carries no xunit or JSON report',
+        );
         return 1;
       }
       final source = report.readAsStringSync();
       final EvidenceGrade grade;
+      final MutationGrade? structured;
       try {
-        grade = EvidenceGrade.parse(source);
+        if (jsonReport != null) {
+          final parsed = JsonMutationReport.parse(source, origin: report.path);
+          structured = parsed.grade;
+          grade = EvidenceGrade(
+            tests: structured.mutants.length,
+            failures: structured.survivors.length - parsed.blockedCount,
+            errors: parsed.blockedCount,
+          );
+        } else {
+          structured = null;
+          grade = EvidenceGrade.parse(source);
+        }
       } on FormatException catch (error) {
         stderr.writeln('mutation_gate: FAIL — $name: ${error.message}');
         return 1;
@@ -81,7 +96,7 @@ extension _GateCommandAggregate1 on GateCommand {
       ];
       final head = File('$path/mutation-run.head');
       if (options.flag('strict')) {
-        final rows = _tryRows(source);
+        final rows = structured ?? _tryRows(source);
         if (rows == null || rows.mutants.length != grade.tests) {
           stderr.writeln(
             'mutation_gate: FAIL — $name reports ${grade.tests} mutant(s) but '
