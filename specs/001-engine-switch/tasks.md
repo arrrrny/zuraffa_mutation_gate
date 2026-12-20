@@ -16,9 +16,9 @@
 
 **Independent Test**: `test/engine_options_test.dart` proves the new executable in default, forwarded-format, and census argv; `dart pub get` proves dependency resolution.
 
-- [ ] T002 [US1] [A1] Add a failing engine argv expectation for `zuraffa_mutation_test` in `test/engine_options_test.dart` and record the red output
-- [ ] T003 [US1] [A1] Replace `mutation_test` with `zuraffa_mutation_test` in `pubspec.yaml`, `pubspec.lock`, and `lib/src/gate_command/process.dart`
-- [ ] T004 [US1] [A1] Run the engine options tests and dependency resolution until green
+- [x] T002 [US1] [A1] Add a failing engine argv expectation for `zuraffa_mutation_test` in `test/engine_options_test.dart` and record the red output
+- [x] T003 [US1] [A1] Replace `mutation_test` with `zuraffa_mutation_test` in `pubspec.yaml`, `pubspec.lock`, and `lib/src/gate_command/process.dart`
+- [x] T004 [US1] [A1] Run the engine options tests and dependency resolution until green
 
 ## Phase 3: User Story 2 - Accelerate every local measurement shard (P1)
 
@@ -26,10 +26,10 @@
 
 **Independent Test**: `test/measure_command_test.dart` drives the real CLI and a recording fixture engine, proving ordered argv on every shard and preserving default behavior.
 
-- [ ] T005 [US2] [A2] Add a failing real-process measure forwarding test and gate-owned option validation coverage in `test/measure_command_test.dart`; record the red output
-- [ ] T006 [US2] [A2] Validate global engine options in `lib/src/gate_command/measure.dart` and thread them through `_measurePackage` and `_sweepShard` to `_sweep`
-- [ ] T007 [US2] [A2] Preserve report discovery and artifact binding for caller-selected JSON format in the measure path, with focused tests
-- [ ] T008 [US2] [A2] Run measure and engine tests until green; refactor only while green
+- [x] T005 [US2] [A2] Add a failing real-process measure forwarding test and gate-owned option validation coverage in `test/measure_command_test.dart`; record the red output
+- [x] T006 [US2] [A2] Validate global engine options in `lib/src/gate_command/measure.dart` and thread them through `_measurePackage` and `_sweepShard` to `_sweep`
+- [x] T007 [US2] [A2] Preserve report discovery and artifact binding for caller-selected JSON format in the measure path, with focused tests
+- [x] T008 [US2] [A2] Run measure and engine tests until green; refactor only while green
 
 ## Phase 4: User Story 3 - Pass acceleration options through reusable CI (P2)
 
@@ -37,10 +37,10 @@
 
 **Independent Test**: `test/reusable_workflow_test.dart` parses the workflow and verifies input declaration, argument forwarding, engine name, report selection, and recommended defaults.
 
-- [ ] T009 [US3] [A3] Add failing reusable workflow contract tests in `test/reusable_workflow_test.dart` and record the red output
-- [ ] T010 [US3] [A3] Add `engine-args` and safe argument forwarding to both sweep steps in `.github/workflows/reusable-mutation.yml`
-- [ ] T011 [US3] [A3] Select the emitted JSON or xunit report for grading in both jobs and document the recommended fast PR defaults
-- [ ] T012 [US3] [A3] Run the reusable workflow tests until green
+- [x] T009 [US3] [A3] Add failing reusable workflow contract tests in `test/reusable_workflow_test.dart` and record the red output
+- [x] T010 [US3] [A3] Add `engine-args` and safe argument forwarding to both sweep steps in `.github/workflows/reusable-mutation.yml`
+- [x] T011 [US3] [A3] Select the emitted JSON or xunit report for grading in both jobs and document the recommended fast PR defaults
+- [x] T012 [US3] [A3] Run the reusable workflow tests until green
 
 ## Phase 5: User Story 4 - Prepare the accumulated gate release (P2)
 
@@ -48,14 +48,14 @@
 
 **Independent Test**: Version and changelog agree; API golden and publish dry run pass. AC-4 remains explicitly post-merge until registry resolution is observed.
 
-- [ ] T013 [US4] [A4] Update `CHANGELOG.md` for PRs #59–#65 and this feature, and bump `pubspec.yaml` to 0.18.0
-- [ ] T014 [US4] [A4] Regenerate `api.txt` only if the checked public surface changed; record the post-merge publish step as pending
+- [x] T013 [US4] [A4] Update `CHANGELOG.md` for PRs #59–#65 and this feature, and bump `pubspec.yaml` to 0.18.0
+- [x] T014 [US4] [A4] Regenerate `api.txt` only if the checked public surface changed; record the post-merge publish step as pending
 
 ## Phase 6: Final verification and pool handoff
 
 - [ ] T015 [A5] Run formatting, fatal-info analysis, API golden, focused tests, and the final full suite; record exact outputs
 - [ ] T016 [A5] Run `dart pub publish --dry-run` and inspect the final diff for scope and generated files
-- [ ] T017 [A5] Run the TDD audit and remediate any findings, or record an explicit evidence-based waiver
+- [x] T017 [A5] Run the TDD audit and remediate any findings, or record an explicit evidence-based waiver
 - [ ] T018 Push the green branch, open a PR with command evidence and `Closes #66` as the last line, then settle the implementation pool task with the PR URL
 - [ ] T019 [A4] After pool merge, run the pristine production release and verify the new version resolves from pub.dev
 
