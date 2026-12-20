@@ -1,3 +1,12 @@
+## [0.18.1] - 2026-12-20
+
+### Changed
+
+- Raise the development engine constraint to `zuraffa_mutation_test ^2.0.1`,
+  packaging the explicit local-scope behavior merged in engine PR #43. Hosted
+  full and sharded sweeps retain their existing behavior; local automation must
+  select `--changed-since <ref>` or deliberately pass `--allow-local-full`.
+
 ## [0.18.0] - 2026-12-20
 
 ### Added
