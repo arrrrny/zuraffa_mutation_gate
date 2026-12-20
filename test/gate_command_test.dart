@@ -4380,7 +4380,21 @@ int f(int a) {
         final captured = _CapturedStdout();
 
         await IOOverrides.runZoned(
-          () => GateCommand(log: (_) {}).sweepRunner(config.path, out, root),
+          // A real full sweep locally: the per-invocation consent the
+          // changed-scope default requires, for the gate and for the engine
+          // it drives (the same pair the measure tests pass).
+          () => GateCommand(log: (_) {}).run(<String>[
+            '--root',
+            root,
+            '--config',
+            config.path,
+            '--run',
+            config.path,
+            '--out',
+            out,
+            '--allow-local-full',
+            '--engine-arg=--allow-local-full',
+          ]),
           stdout: () => captured,
         );
         await captured.close();
