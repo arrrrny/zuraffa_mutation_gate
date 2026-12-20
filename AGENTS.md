@@ -53,6 +53,7 @@ lib/src/gate_command/           one part module per subcommand handler
     aggregate.dart              N shard reports → one verdict
     survey.dart                 one-off probe → named survivors
     measure_weights.dart        census → mutant-mass table
+    measure_worktree.dart       measure's worktree lifecycle + pub resolution
     packages.dart               federated per-package sweeps
     parser.dart                 the argument surface
     working_tree_guard.dart     the tree a sweep mutates
