@@ -289,6 +289,7 @@ extension _GateCommandMeasure on GateCommand {
     );
     final shardLog = File('${shard.artifacts}/shard.log').openWrite();
     final realStdout = stdout;
+    final tee = _TeeStdout(realStdout, shardLog);
     final int code;
     try {
       // `--progress` reads this log while a shard sweeps, so the sweep's own
@@ -304,14 +305,25 @@ extension _GateCommandMeasure on GateCommand {
                 shard.worktree,
                 engineArgs: engineArgs,
               ),
-        stdout: () => _TeeStdout(realStdout, shardLog),
+        stdout: () => tee,
       );
     } finally {
-      await shardLog.close();
-      // A killed sweep leaves a mutant written into the tree, and the next
-      // run's baseline fails on "unmodified" code. Clean it whatever the exit
-      // was, a throw from the sweep included.
-      await _cleanWorktree(shard.worktree);
+      // The console copy is line-buffered: a last partial line must not die
+      // with the shard. Closing the tee closes its log sink, so the explicit
+      // close below is the idempotent second call that owns the resource.
+      //
+      // The sink shutdown gets its own try: `tee.close()` flushes the console
+      // and can throw when the downstream reader is gone, and that throw must
+      // not skip the worktree cleanup below.
+      try {
+        await tee.close();
+        await shardLog.close();
+      } finally {
+        // A killed sweep leaves a mutant written into the tree, and the next
+        // run's baseline fails on "unmodified" code. Clean it whatever the
+        // exit was, a throw from the sweep included.
+        await _cleanWorktree(shard.worktree);
+      }
     }
     // Only a report this run produced is bound to this run's head and file
     // list: the summary counts a shard without one as missing, and
@@ -392,6 +404,16 @@ extension _GateCommandMeasure on GateCommand {
           '${error.message}',
         );
         return (2, null);
+      } on FileSystemException catch (error) {
+        // AGENTS.md rule 3: a report that exists but cannot be read is a
+        // configuration error (exit 2), never an uncaught exception that
+        // reads as a gate failure.
+        final where = error.path == null ? '' : ' (${error.path})';
+        stderr.writeln(
+          'mutation_gate: measure — cannot grade ${report.path}: '
+          '${error.message}$where',
+        );
+        return (2, null);
       }
       // Excluded mutants are proofs of equivalence, not misses: the gate
       // removes them from the denominator (gradeKillRate), so this summary has
@@ -428,8 +450,12 @@ extension _GateCommandMeasure on GateCommand {
   /// outside it keeps its absolute path. Returns null when nothing is left to
   /// name the measurement with.
   String? _measureNamespace(String packageDir, String root) {
-    final dir = packageDir.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
-    final prefix = root.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
+    final dir = packageDir
+        .replaceAll(r'\', '/')
+        .replaceAll(_measureTrailingSlashes, '');
+    final prefix = root
+        .replaceAll(r'\', '/')
+        .replaceAll(_measureTrailingSlashes, '');
     var relative = dir;
     if (dir == prefix) {
       relative = '';
@@ -437,43 +463,19 @@ extension _GateCommandMeasure on GateCommand {
       relative = dir.substring(prefix.length + 1);
     }
     final slug = relative
-        .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-')
-        .replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
+        .replaceAll(_measureUnsafeChars, '-')
+        .replaceAll(_measureEdgeDots, '');
     if (slug.isNotEmpty) return slug;
     final basename = dir.split('/').last;
     return basename.isEmpty ? null : basename;
   }
 }
 
-/// A [Stdout] that forwards writes to the real one and copies them into the
-/// shard log `--progress` reads.
-///
-/// The sweep streams through `stdout.write`, so the two streaming writes are
-/// what carry the engine's progress; any other member is unsupported in the
-/// tee's zone instead of silently writing nowhere.
-final class _TeeStdout implements Stdout {
-  _TeeStdout(this._out, this._log);
-
-  final Stdout _out;
-  final IOSink _log;
-
-  @override
-  void write(Object? object) {
-    _out.write(object);
-    _log.write(object);
-  }
-
-  @override
-  void writeln([Object? object = '']) {
-    _out.writeln(object);
-    _log.writeln(object);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
-    'the shard-log tee carries writes only: ${invocation.memberName}',
-  );
-}
+/// [_GateCommandMeasure._measureNamespace]'s patterns, compiled once instead
+/// of on every call.
+final RegExp _measureTrailingSlashes = RegExp(r'/+$');
+final RegExp _measureUnsafeChars = RegExp(r'[^A-Za-z0-9._-]+');
+final RegExp _measureEdgeDots = RegExp(r'^[-.]+|[-.]+$');
 
 /// Resolves [path] against [from], so a relative `--worktree-root` means what
 /// the caller typed it against rather than whatever the process cwd happens to

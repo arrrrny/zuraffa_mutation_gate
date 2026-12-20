@@ -33,6 +33,7 @@ part 'gate_command/init.dart';
 part 'gate_command/sync.dart';
 part 'gate_command/measure.dart';
 part 'gate_command/measure_worktree.dart';
+part 'gate_command/measure_tee.dart';
 part 'gate_command/process.dart';
 part 'gate_command/issues.dart';
 part 'gate_command/exclusions.dart';
