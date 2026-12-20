@@ -288,6 +288,29 @@ final class JsonMutationReport {
         mutants.add(_mutant(file, mutation, origin));
       }
     }
+    final publishedMutants = document['mutants'];
+    if (publishedMutants != null) {
+      if (publishedMutants is! List<Object?>) {
+        throw FormatException('$origin: "mutants" is not a list');
+      }
+      for (final mutation in publishedMutants) {
+        if (mutation is! Map<String, Object?>) {
+          throw FormatException('$origin: every mutant must be an object');
+        }
+        final path = mutation['file'];
+        if (path is! String || path.trim().isEmpty) {
+          throw FormatException('$origin: a mutant carries no "file"');
+        }
+        final file = MutationScope.normalizePath(path.trim());
+        files.add(file);
+        mutants.add(
+          _mutant(file, <String, Object?>{
+            ...mutation,
+            'mutator': mutation['ruleId'] ?? mutation['mutator'],
+          }, origin),
+        );
+      }
+    }
     mutants.sort((MutantResult a, MutantResult b) {
       final byFile = a.file.compareTo(b.file);
       if (byFile != 0) return byFile;

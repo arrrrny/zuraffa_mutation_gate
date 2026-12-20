@@ -25,6 +25,12 @@ extension _GateCommandMeasure on GateCommand {
     ArgResults global,
     String root,
   ) async {
+    final List<String> engineArgs;
+    try {
+      engineArgs = _engineArguments(global);
+    } on FormatException catch (error) {
+      return _usage(error.message);
+    }
     final scopeOption = global.option('config')!;
     final requested = command.multiOption('package');
     final packages = requested.isEmpty
@@ -64,6 +70,7 @@ extension _GateCommandMeasure on GateCommand {
         parallel: parallel,
         worktreeRoot: worktreeRoot,
         progressOnly: command.flag('progress'),
+        engineArgs: engineArgs,
       );
       if (code != 0) status = code;
     }
@@ -86,6 +93,7 @@ extension _GateCommandMeasure on GateCommand {
     required int parallel,
     required String worktreeRoot,
     required bool progressOnly,
+    required List<String> engineArgs,
   }) async {
     final name = _measureNamespace(packageDir, root);
     if (name == null) {
@@ -188,6 +196,7 @@ extension _GateCommandMeasure on GateCommand {
           partition,
           head,
           commandTimeout,
+          engineArgs,
         );
         if (code != 0) {
           failures += 1;
@@ -230,6 +239,7 @@ extension _GateCommandMeasure on GateCommand {
     ShardPlan partition,
     String head,
     int? commandTimeout,
+    List<String> engineArgs,
   ) async {
     final files = partition.shards[shard.index];
     if (files.isEmpty) {
@@ -275,7 +285,14 @@ extension _GateCommandMeasure on GateCommand {
       // copy is a tee on the zone's stdout: every write the engine makes lands
       // in both places, and the runner's signature stays what tests fake.
       code = await IOOverrides.runZoned(
-        () => sweepRunner(shard.configPath, shard.artifacts, shard.worktree),
+        () => engineArgs.isEmpty
+            ? sweepRunner(shard.configPath, shard.artifacts, shard.worktree)
+            : _sweep(
+                shard.configPath,
+                shard.artifacts,
+                shard.worktree,
+                engineArgs: engineArgs,
+              ),
         stdout: () => _TeeStdout(realStdout, shardLog),
       );
     } finally {

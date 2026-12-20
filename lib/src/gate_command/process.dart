@@ -211,7 +211,7 @@ List<String> _sweepArguments(
   List<String> engineArgs = const <String>[],
 }) => <String>[
   'run',
-  'mutation_test',
+  'zuraffa_mutation_test',
   if (dry) '-d',
   if (!engineArgs.any(_isFormatArgument)) ...<String>['-f', 'all'],
   '-o',

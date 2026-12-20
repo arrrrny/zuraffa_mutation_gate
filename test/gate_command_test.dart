@@ -4131,7 +4131,7 @@ Future<void> main() async {
     test('the grading argv is the documented one', () {
       expect(GateCommand.sweepArguments('scope.xml', 'out'), <String>[
         'run',
-        'mutation_test',
+        'zuraffa_mutation_test',
         '-f',
         'all',
         '-o',
@@ -4192,7 +4192,7 @@ Future<void> main() async {
     }
 
     test(
-      'the default sweep runs mutation_test and echoes its output',
+      'the default sweep runs zuraffa_mutation_test and echoes its output',
       () async {
         final root = await packageRoot();
         final probe = File('${project.path}/probe.dart')
@@ -4229,7 +4229,7 @@ int f(int a) {
           reports,
           isNotEmpty,
           reason:
-              'the sweep argv must reach mutation_test, which writes a '
+              'the sweep argv must reach zuraffa_mutation_test, which writes a '
               'report: ${captured.buffer}',
         );
       },

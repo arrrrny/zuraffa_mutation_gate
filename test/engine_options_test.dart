@@ -38,10 +38,10 @@ Future<(int, String)> _runCapturingStderr(
 
 void main() {
   group('engine arguments', () {
-    test('the default argv is unchanged', () {
+    test('the default argv uses the Zuraffa engine', () {
       expect(GateCommand.sweepArguments('scope.xml', 'out'), <String>[
         'run',
-        'mutation_test',
+        'zuraffa_mutation_test',
         '-f',
         'all',
         '-o',
@@ -65,7 +65,7 @@ void main() {
         ),
         <String>[
           'run',
-          'mutation_test',
+          'zuraffa_mutation_test',
           '-f',
           'all',
           '-o',
@@ -89,7 +89,7 @@ void main() {
         ),
         <String>[
           'run',
-          'mutation_test',
+          'zuraffa_mutation_test',
           '-o',
           'out',
           '-f',
@@ -105,7 +105,7 @@ void main() {
         ),
         <String>[
           'run',
-          'mutation_test',
+          'zuraffa_mutation_test',
           '-o',
           'out',
           '--format=json',
@@ -119,7 +119,7 @@ void main() {
         GateCommand.sweepArguments('scope.xml', 'out', dry: true),
         <String>[
           'run',
-          'mutation_test',
+          'zuraffa_mutation_test',
           '-d',
           '-f',
           'all',
@@ -150,6 +150,85 @@ void main() {
         expect(code, 2, reason: owned);
         expect(err, contains('gate-owned'), reason: owned);
       }
+    });
+  });
+
+  group('published engine JSON report', () {
+    late Directory project;
+
+    setUp(() {
+      project = Directory.systemTemp.createTempSync('zmg_engine_json_');
+      File('${project.path}/lib/a.dart')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('// a\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync(
+        '<mutations version="1.2">\n'
+        '  <files><file>lib/a.dart</file></files>\n'
+        '  <commands><command group="test">true</command></commands>\n'
+        '</mutations>\n',
+      );
+    });
+
+    tearDown(() => project.deleteSync(recursive: true));
+
+    test('grades the schema emitted by zuraffa_mutation_test 2.0.0', () async {
+      File('${project.path}/out/mutation-test-report.json')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('''
+{
+  "schemaVersion": 1,
+  "toolVersion": "mutation-test version: 2.0.0",
+  "shard": null,
+  "summary": {
+    "total": 2,
+    "detected": 1,
+    "undetected": 1,
+    "timeout": 0,
+    "notCovered": 0,
+    "killRate": 0.5
+  },
+  "files": [
+    {
+      "path": "lib/a.dart",
+      "total": 2,
+      "detected": 1,
+      "undetected": 1,
+      "timeout": 0,
+      "notCovered": 0
+    }
+  ],
+  "mutants": [
+    {
+      "id": 0,
+      "file": "lib/a.dart",
+      "line": 2,
+      "ruleId": "builtin.if",
+      "status": "detected"
+    },
+    {
+      "id": 1,
+      "file": "lib/a.dart",
+      "line": 4,
+      "ruleId": "builtin.op.eq",
+      "status": "undetected"
+    }
+  ]
+}
+''');
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--root',
+        project.path,
+        '--config',
+        'mutation-scope.xml',
+        '--report',
+        'out/mutation-test-report.json',
+      ]);
+
+      expect(code, 1);
+      expect(lines.join('\n'), contains('lib/a.dart:4 builtin.op.eq'));
+      expect(lines.join('\n'), isNot(contains('lib/a.dart:2 builtin.if\n')));
     });
   });
 
