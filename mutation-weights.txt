@@ -9,6 +9,7 @@ lib/src/gate_command/exclusions.dart 72
 lib/src/gate_command/init.dart 37
 lib/src/gate_command/issues.dart 50
 lib/src/gate_command/measure.dart 109
+lib/src/gate_command/measure_tee.dart 29
 lib/src/gate_command/measure_weights.dart 42
 lib/src/gate_command/measure_worktree.dart 42
 lib/src/gate_command/packages.dart 64
@@ -343,6 +344,20 @@ lib/src/workspace.dart 89
 # mutant-line lib/src/gate_command/measure.dart 433 1
 # mutant-line lib/src/gate_command/measure.dart 434 1
 # mutant-line lib/src/gate_command/measure.dart 440 1
+# mutant-line lib/src/gate_command/measure_tee.dart 12 1
+# mutant-line lib/src/gate_command/measure_tee.dart 21 1
+# mutant-line lib/src/gate_command/measure_tee.dart 22 1
+# mutant-line lib/src/gate_command/measure_tee.dart 34 8
+# mutant-line lib/src/gate_command/measure_tee.dart 35 1
+# mutant-line lib/src/gate_command/measure_tee.dart 36 7
+# mutant-line lib/src/gate_command/measure_tee.dart 37 1
+# mutant-line lib/src/gate_command/measure_tee.dart 38 1
+# mutant-line lib/src/gate_command/measure_tee.dart 41 1
+# mutant-line lib/src/gate_command/measure_tee.dart 43 2
+# mutant-line lib/src/gate_command/measure_tee.dart 51 2
+# mutant-line lib/src/gate_command/measure_tee.dart 71 1
+# mutant-line lib/src/gate_command/measure_tee.dart 92 1
+# mutant-line lib/src/gate_command/measure_tee.dart 98 1
 # mutant-line lib/src/gate_command/measure_weights.dart 59 1
 # mutant-line lib/src/gate_command/measure_weights.dart 61 4
 # mutant-line lib/src/gate_command/measure_weights.dart 62 2
@@ -1448,6 +1463,20 @@ lib/src/workspace.dart 89
 # mutant-span lib/src/gate_command/measure.dart 433 434
 # mutant-span lib/src/gate_command/measure.dart 434 435
 # mutant-span lib/src/gate_command/measure.dart 440 440
+# mutant-span lib/src/gate_command/measure_tee.dart 12 13
+# mutant-span lib/src/gate_command/measure_tee.dart 21 22
+# mutant-span lib/src/gate_command/measure_tee.dart 22 23
+# mutant-span lib/src/gate_command/measure_tee.dart 34 36
+# mutant-span lib/src/gate_command/measure_tee.dart 35 35
+# mutant-span lib/src/gate_command/measure_tee.dart 36 36
+# mutant-span lib/src/gate_command/measure_tee.dart 37 37
+# mutant-span lib/src/gate_command/measure_tee.dart 38 39
+# mutant-span lib/src/gate_command/measure_tee.dart 41 41
+# mutant-span lib/src/gate_command/measure_tee.dart 43 50
+# mutant-span lib/src/gate_command/measure_tee.dart 51 70
+# mutant-span lib/src/gate_command/measure_tee.dart 71 72
+# mutant-span lib/src/gate_command/measure_tee.dart 92 92
+# mutant-span lib/src/gate_command/measure_tee.dart 98 98
 # mutant-span lib/src/gate_command/measure_weights.dart 59 59
 # mutant-span lib/src/gate_command/measure_weights.dart 61 63
 # mutant-span lib/src/gate_command/measure_weights.dart 62 63
