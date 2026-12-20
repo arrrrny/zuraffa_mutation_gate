@@ -44,7 +44,7 @@ dart run zuraffa_mutation_gate:zmutation_gate --survey --file lib/src/plugins/di
 # Sweep only what a push touched, instead of the whole scope
 dart run zuraffa_mutation_gate:zmutation_gate --base "$BEFORE" --head "$AFTER" \
   --emit-changed-config changed-scope.xml
-dart run mutation_test -f all -o mutation-out changed-scope.xml
+dart run zuraffa_mutation_test -f all -o mutation-out changed-scope.xml
 
 `--emit-changed-config` writes the same manifest with only the scoped files the
 diff touches, commands and exclusions carried through. A post-merge sweep costs
@@ -289,7 +289,12 @@ jobs:
 ```
 
 Inputs: `mode` (`diff` | `sharded`), `auto-scope`, `auto-workspace`, `shards`,
-`min-kill-rate`, `aggregate-shards`, `base-ref`, `scope`, `weights`, `flutter`.
+`min-kill-rate`, `aggregate-shards`, `base-ref`, `scope`, `weights`, `flutter`,
+`engine-args`. The optional `engine-args` string is split into engine arguments
+for both diff and sharded sweeps. Recommended fast PR defaults:
+`--select-tests=imports --fail-fast-tests --cache .dart_tool/mutation_cache -f json`.
+The grading steps read the format recorded by the sweep and select
+`mutation-test-report.json` for JSON or `mutation-test.xunit.xml` otherwise.
 `flutter` (`auto` | `true` | `false`, default `auto`) provisions the Flutter SDK
 instead of the standalone Dart SDK when the caller's manifests declare a Flutter
 dependency or `environment.flutter`; `auto` reads the root `pubspec.yaml`, every
@@ -317,7 +322,7 @@ dart run zuraffa_mutation_gate:zmutation_gate tree-guard --path zorphy/lib --res
 
 # check, run the sweep, restore, and exit with the sweep's own status
 dart run zuraffa_mutation_gate:zmutation_gate tree-guard --path zorphy/lib \
-  --exec -- dart run mutation_test zorphy/batch.xml -f all -o mutation-out
+  --exec -- dart run zuraffa_mutation_test zorphy/batch.xml -f all -o mutation-out
 ```
 
 `--path` scopes the guard to the slice a sweep mutates, so an unrelated edit
