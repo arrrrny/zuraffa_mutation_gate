@@ -191,6 +191,37 @@ void main() {
       },
     );
 
+    test(
+      'a small-scope grade below the kill floor names the kill rate',
+      () async {
+        // The one-sided shard count must not turn a complete but weak grade
+        // into "partial": the operator needs the real cause.
+        final file = writeStatuses('small-scope-kill', <Map<String, Object?>>[
+          status(
+            createdAt: stamp(const Duration(hours: 1)),
+            description:
+                'scope=full shards=3/6 kill=0 head=$head complete=true',
+          ),
+        ]);
+        final (code, out, _) = await run(<String>[
+          'certify',
+          '--head',
+          head,
+          '--statuses',
+          file.path,
+          '--now',
+          now.toIso8601String(),
+          '--json',
+        ]);
+        expect(code, 0);
+        final document =
+            jsonDecode(out.substring(out.indexOf('{'))) as Map<String, Object?>;
+        expect(document['run'], isTrue);
+        expect('${document['reason']}', contains('kill rate'));
+        expect('${document['reason']}', isNot(contains('partial')));
+      },
+    );
+
     test('a full grade with zero shards runs the sweep', () async {
       expect(
         await decide(<Map<String, Object?>>[

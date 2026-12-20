@@ -178,7 +178,9 @@ final class CertificationEvidence {
   /// `success` only when the run's own verdict was a pass.
   final String conclusion;
 
-  /// Whether the aggregate saw every declared shard and a complete report.
+  /// Whether the report itself was complete, not truncated or partial. An
+  /// empty slice is skipped during a sweep, so a complete report may still
+  /// grade fewer than [expectedShards] shards.
   final bool complete;
 
   /// Shard reports the aggregate actually graded.
@@ -400,7 +402,8 @@ CertificationDecision decideCertification({
   }
   if (!latest.complete ||
       latest.expectedShards < 1 ||
-      latest.shards != latest.expectedShards) {
+      latest.shards < 1 ||
+      latest.shards > latest.expectedShards) {
     return CertificationDecision(
       shouldRun: true,
       reason:
