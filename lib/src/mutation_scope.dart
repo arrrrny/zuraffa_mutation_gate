@@ -146,12 +146,9 @@ final class MutationScope {
       buffer.writeln('</mutations>');
       return buffer.toString();
     }
-    final filtered = raw.replaceAllMapped(
-      RegExp(r'[ \t]*<file>([^<]*)</file>[ \t]*\n?'),
-      (Match match) {
-        final entry = decodeText((match.group(1) ?? '').trim());
-        return wanted.contains(entry) ? match.group(0)! : '';
-      },
+    final filtered = rewriteFileEntries(
+      raw,
+      (String path, String entry) => wanted.contains(path) ? entry : null,
     );
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
@@ -170,6 +167,110 @@ final class MutationScope {
         ? pinned
         : pinned.replaceFirst('</mutations>', '$blocks\n</mutations>');
     return wellFormedComments(routed);
+  }
+
+  /// Rewrites the `<file>` entries of every `<files>` element in [raw].
+  ///
+  /// [rewrite] receives an entry's decoded path and its verbatim
+  /// `<file>…</file>` source text, and returns the entry text to keep, or
+  /// `null` to drop the entry together with its indentation and line break.
+  ///
+  /// The entry is matched as a whole element, so one carrying `<lines/>`
+  /// children is handled like a plain one. Regions a manifest may carry but
+  /// the sweep does not read as markup are skipped: a `<file>` inside a
+  /// comment or a CDATA section is never visited, and `<exclude><file>` is out
+  /// of reach because only `<files>` is rewritten. Every `<files>` block is
+  /// rewritten because [parse] reads files from every one of them.
+  static String rewriteFileEntries(
+    String raw,
+    String? Function(String path, String entry) rewrite,
+  ) {
+    final masked = _maskedNonMarkup(raw);
+    final open = RegExp(r'<files\b[^>]*>');
+    final buffer = StringBuffer();
+    var last = 0;
+    for (final match in open.allMatches(masked)) {
+      if (match.start < last || match.group(0)!.endsWith('/>')) continue;
+      final close = masked.indexOf('</files>', match.end);
+      if (close < 0) continue;
+      buffer
+        ..write(raw.substring(last, match.end))
+        ..write(
+          _rewriteEntries(
+            raw.substring(match.end, close),
+            masked.substring(match.end, close),
+            rewrite,
+          ),
+        );
+      last = close;
+    }
+    buffer.write(raw.substring(last));
+    return buffer.toString();
+  }
+
+  /// [region]'s `<file>` entries rewritten; [maskedRegion] is the same span of
+  /// [_maskedNonMarkup], used only to locate the entries.
+  static String _rewriteEntries(
+    String region,
+    String maskedRegion,
+    String? Function(String path, String entry) rewrite,
+  ) {
+    final entry = RegExp(r'([ \t]*)(<file>[\s\S]*?</file>)([ \t]*\n?)');
+    final buffer = StringBuffer();
+    var last = 0;
+    for (final match in entry.allMatches(maskedRegion)) {
+      final indent = match.group(1)!;
+      final entryStart = match.start + indent.length;
+      final entryEnd = entryStart + match.group(2)!.length;
+      final originalEntry = region.substring(entryStart, entryEnd);
+      // Sliced from the ORIGINAL region: the match ran against the masked
+      // text, where a comment (or CDATA) reads as spaces, and writing those
+      // spaces back would erase it from the manifest.
+      final tail = region.substring(entryEnd, match.end);
+      final replacement = rewrite(_entryPath(originalEntry), originalEntry);
+      buffer.write(region.substring(last, match.start));
+      if (replacement == originalEntry) {
+        buffer.write(region.substring(match.start, match.end));
+      } else if (replacement != null) {
+        buffer
+          ..write(indent)
+          ..write(replacement)
+          ..write(tail);
+      } else {
+        // The entry goes, but never a comment riding on its line.
+        final comment = tail.trimLeft();
+        if (comment.trim().isNotEmpty) {
+          buffer
+            ..write(indent)
+            ..write(comment);
+        }
+      }
+      last = match.end;
+    }
+    buffer.write(region.substring(last));
+    return buffer.toString();
+  }
+
+  /// [xml] with every comment and CDATA section blanked to spaces.
+  ///
+  /// Offsets and line breaks are preserved, so a match against the masked text
+  /// maps back onto the original byte for byte.
+  static String _maskedNonMarkup(String xml) => xml.replaceAllMapped(
+    RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
+    (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
+  );
+
+  /// The path one raw `<file>` entry names, `<lines/>` children ignored.
+  static String _entryPath(String entry) {
+    try {
+      return XmlDocument.parse(entry).rootElement.innerText.trim();
+    } on XmlException {
+      final inner = entry.substring(
+        entry.indexOf('>') + 1,
+        entry.lastIndexOf('</file>'),
+      );
+      return decodeText(inner.split('<').first).trim();
+    }
   }
 
   /// [value] escaped for XML element text.
@@ -213,23 +314,54 @@ final class MutationScope {
       throw FormatException('mutation-scope.xml is not valid XML: $error');
     }
 
+    // Scoped files live under <files> only: <exclude><file> is an exclusion,
+    // not a target, and reading every <file> in the document swept it.
     final files = <String>[
-      for (final element in document.findAllElements('file'))
-        if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
+      for (final container in document.findAllElements('files'))
+        for (final element in container.findElements('file'))
+          if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
     ];
     final includes = <String>[
       for (final element in document.findAllElements('include'))
         if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
     ];
-    final exclusions = <ScopeExclusion>[
-      for (final element in document.findAllElements('regex'))
-        ScopeExclusion(
-          pattern: element.getAttribute('pattern') ?? '',
-          dotAll: element.getAttribute('dotAll') == 'true',
-          reason: (element.getAttribute('reason') ?? '').trim(),
-          owner: (element.getAttribute('owner') ?? '').trim(),
-        ),
-    ]..removeWhere((ScopeExclusion e) => e.pattern.isEmpty);
+    // Exclusion proofs live under <exclude> only: <rules><regex> is a custom
+    // mutation rule, and reading every <regex> turned it into an exclusion
+    // that masked real survivors.
+    final exclusions = <ScopeExclusion>[];
+    for (final container in document.findAllElements('exclude')) {
+      for (final element in container.children.whereType<XmlElement>()) {
+        final name = element.name.local;
+        if (name == 'regex') {
+          final pattern = element.getAttribute('pattern') ?? '';
+          if (pattern.isEmpty) continue;
+          exclusions.add(
+            ScopeExclusion(
+              pattern: pattern,
+              dotAll: element.getAttribute('dotAll') == 'true',
+              reason: (element.getAttribute('reason') ?? '').trim(),
+              owner: (element.getAttribute('owner') ?? '').trim(),
+            ),
+          );
+        } else if (name == 'file') {
+          // `mutation_test` reads these entries as globs too, so a literal
+          // escape would turn `lib/generated/**` into a proof matching
+          // nothing.
+          final path = normalizePath(element.innerText.trim());
+          if (path.isNotEmpty) {
+            exclusions.add(ScopeExclusion(pattern: '^${_globBody(path)}\$'));
+          }
+        } else if (name == 'directory') {
+          final directory = normalizePath(element.innerText.trim())
+              .replaceFirst(RegExp(r'/+$'), '');
+          if (directory.isNotEmpty) {
+            exclusions.add(
+              ScopeExclusion(pattern: '^${_globBody(directory)}(?:/.*)?\$'),
+            );
+          }
+        }
+      }
+    }
     final packages = <WorkspacePackage>[
       for (final element in document.findAllElements('package'))
         if ((element.getAttribute('root') ?? '').trim().isNotEmpty)
@@ -334,9 +466,14 @@ final class MutationScope {
 
   /// Translates a manifest glob into a regexp: `**/` spans directories, `*`
   /// stays inside one, `?` is one character.
-  static RegExp globToRegExp(String glob) {
+  static RegExp globToRegExp(String glob) => RegExp('^${_globBody(glob)}\$');
+
+  /// The unanchored regex source for [glob], shared by `<include>` globs and
+  /// the `<exclude><file>`/`<directory>` entries `mutation_test` also reads as
+  /// globs.
+  static String _globBody(String glob) {
     final normalized = normalizePath(glob.trim());
-    final buffer = StringBuffer('^');
+    final buffer = StringBuffer();
     var i = 0;
     while (i < normalized.length) {
       if (normalized.startsWith('**/', i)) {
@@ -357,8 +494,7 @@ final class MutationScope {
         i += 1;
       }
     }
-    buffer.write(r'$');
-    return RegExp(buffer.toString());
+    return buffer.toString();
   }
 }
 
