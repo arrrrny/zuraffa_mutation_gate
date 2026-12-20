@@ -161,7 +161,7 @@ jobs:
           dart run bin/zmutation_gate.dart \
             --config "shard-${{ matrix.shard }}.xml" \
             --list-scope > shard-out/mutation-shard-files
-          dart run mutation_test -f all -o shard-out shard-${{ matrix.shard }}.xml
+          dart run zuraffa_mutation_test -f all -o shard-out shard-${{ matrix.shard }}.xml
       - name: 100% mutation gate (shard ${{ matrix.shard }}/${{ env.shard_count }})
         if: steps.emit.outputs.run == 'true'
         run: |

@@ -1,3 +1,37 @@
+## [0.18.0] - 2026-12-20
+
+### Added
+
+- **The gate runs `zuraffa_mutation_test` 2.0.0.** The dependency, generated
+  sweep argv, reusable workflow, self-verification workflow and examples now use
+  the published Zuraffa engine instead of upstream `mutation_test` 1.8.1.
+- **`measure` forwards global `--engine-arg` options to every shard.** Options
+  are validated before any worktree starts and retain their order through the
+  real engine process. Gate-owned dry-run and output options remain refused.
+- **The reusable workflow accepts `engine-args`.** Both diff and sharded sweeps
+  forward the options through a shell array. The sweep records the selected
+  format and grading reads `mutation-test-report.json` for JSON or
+  `mutation-test.xunit.xml` otherwise. Recommended fast PR defaults are
+  `--select-tests=imports --fail-fast-tests --cache .dart_tool/mutation_cache -f json`.
+- **Published JSON evidence works end to end.** The reader accepts the 2.0.0
+  top-level `mutants` schema and `ruleId`, JSON-only measurements bind their
+  head and file evidence, resume recognizes JSON reports, summaries grade them,
+  and shard aggregation accepts JSON without an xunit sibling. `undetected`
+  remains a survivor while `timeout` and `notCovered` remain blocked evidence.
+
+### Changed
+
+- **Accumulated reliability fixes from PRs #59–#65 are included in this
+  release.** Working-tree guards fail closed on unreadable status and failed
+  restores (#59); scope XML reads and rewrites stay in their containers and
+  preserve comments (#60); Flutter measurement, sliding shard scheduling,
+  cleanup on throws, malformed-report handling and command timeouts are covered
+  (#61); federated manifests retain exclusion proofs and timeouts, artifact
+  directories cannot collide, and malformed suite totals fail closed (#62);
+  explicit root resolution, engine argument forwarding and structured report
+  grading are included (#63); the module-size repair and API golden are current
+  (#64–#65).
+
 ## [0.17.0] - 2026-12-20
 
 ### Added

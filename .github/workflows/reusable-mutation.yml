@@ -16,9 +16,14 @@ name: reusable-mutation
 # Tier 3 (apps: zik_zak, zuraffa_browser): mode: diff, auto-scope: true,
 #   min-kill-rate: 90 (the ratchet floor), generated trees discovered away.
 #
-# The caller must have `mutation_test` and `zuraffa_mutation_gate` as dev
+# The caller must have `zuraffa_mutation_test` and `zuraffa_mutation_gate` as dev
 # dependencies, and its test command must be declared in the scope (or implied
 # by its pubspec for --auto-scope).
+#
+# Fast PR defaults:
+#   engine-args: --select-tests=imports --fail-fast-tests --cache .dart_tool/mutation_cache -f json
+# The grading steps select mutation-test-report.json for -f json/--format=json
+# and mutation-test.xunit.xml otherwise. Use -f all when both reports are wanted.
 #
 # A Flutter caller is provisioned Flutter instead of the standalone Dart SDK:
 # a package that depends on the Flutter SDK cannot resolve under Dart alone
@@ -70,6 +75,10 @@ on:
         description: 'Provision Flutter: auto (detect from the caller manifests), true or false'
         type: string
         default: auto
+      engine-args:
+        description: 'Extra zuraffa_mutation_test arguments, split on shell whitespace'
+        type: string
+        default: ''
 
 # Least privilege: the gate reads the checkout, sweeps it and uploads its own
 # report. It never writes to the repository.
@@ -241,18 +250,50 @@ jobs:
           fi
       - name: Sweep the changed scope
         if: steps.changed.outputs.run == 'true'
+        env:
+          ENGINE_ARGS: ${{ inputs.engine-args }}
         run: |
           set -euo pipefail
           rm -rf mutation-out
-          dart run mutation_test -f all -o mutation-out changed-scope.xml
+          read -r -a engine_args <<< "${ENGINE_ARGS//$'\n'/ }"
+          for argument in "${engine_args[@]}"; do
+            case "${argument%%=*}" in
+              -d|--dry|-o|--output|-o*)
+                echo "engine-args $argument is gate-owned: the gate decides the census/grade switch and the output directory it reads" >&2
+                exit 2
+                ;;
+            esac
+          done
+          format=
+          for argument in "${engine_args[@]}"; do
+            case "$argument" in
+              -f|--format) format=next ;;
+              -f=*) format="${argument#-f=}" ;;
+              --format=*) format="${argument#*=}" ;;
+              -f?*) format="${argument#-f}" ;;
+              *) if [ "$format" = next ]; then format="$argument"; fi ;;
+            esac
+          done
+          if [ "$format" = next ]; then
+            echo "engine format flag needs a value" >&2
+            exit 2
+          fi
+          args=(-f all)
+          if [ -n "$format" ]; then args=(); fi
+          dart run zuraffa_mutation_test "${args[@]}" -o mutation-out "${engine_args[@]}" changed-scope.xml
       - name: Grade the sweep
         if: always() && steps.changed.outputs.run == 'true'
         env:
           MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
         run: |
+          set -euo pipefail
+          REPORT=mutation-out/mutation-test.xunit.xml
+          if [ ! -f "$REPORT" ] && [ -f mutation-out/mutation-test-report.json ]; then
+            REPORT=mutation-out/mutation-test-report.json
+          fi
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config changed-scope.xml \
-            --report mutation-out/mutation-test.xunit.xml \
+            --report "$REPORT" \
             --require-report \
             --min-kill-rate "$MIN_KILL_RATE"
       - name: Restore the tree the sweep mutated
@@ -334,6 +375,7 @@ jobs:
         if: steps.emit.outputs.run == 'true'
         env:
           SHARD: ${{ matrix.shard }}
+          ENGINE_ARGS: ${{ inputs.engine-args }}
         run: |
           set -euo pipefail
           rm -rf shard-out
@@ -341,16 +383,46 @@ jobs:
           git rev-parse HEAD > shard-out/mutation-run.head
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config "shard-$SHARD.xml" --list-scope > shard-out/mutation-shard-files
-          dart run mutation_test -f all -o shard-out "shard-$SHARD.xml"
+          read -r -a engine_args <<< "${ENGINE_ARGS//$'\n'/ }"
+          for argument in "${engine_args[@]}"; do
+            case "${argument%%=*}" in
+              -d|--dry|-o|--output|-o*)
+                echo "engine-args $argument is gate-owned: the gate decides the census/grade switch and the output directory it reads" >&2
+                exit 2
+                ;;
+            esac
+          done
+          format=
+          for argument in "${engine_args[@]}"; do
+            case "$argument" in
+              -f|--format) format=next ;;
+              -f=*) format="${argument#-f=}" ;;
+              --format=*) format="${argument#*=}" ;;
+              -f?*) format="${argument#-f}" ;;
+              *) if [ "$format" = next ]; then format="$argument"; fi ;;
+            esac
+          done
+          if [ "$format" = next ]; then
+            echo "engine format flag needs a value" >&2
+            exit 2
+          fi
+          args=(-f all)
+          if [ -n "$format" ]; then args=(); fi
+          dart run zuraffa_mutation_test "${args[@]}" -o shard-out "${engine_args[@]}" "shard-$SHARD.xml"
       - name: Grade the shard
         if: always() && steps.emit.outputs.run == 'true'
         env:
           SHARD: ${{ matrix.shard }}
           MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
         run: |
+          set -euo pipefail
+          REPORT=shard-out/mutation-test.xunit.xml
+          if [ ! -f "$REPORT" ] && [ -f shard-out/mutation-test-report.json ]; then
+            REPORT=shard-out/mutation-test-report.json
+          fi
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config "shard-$SHARD.xml" \
-            --report shard-out/mutation-test.xunit.xml \
+            --report "$REPORT" \
             --require-report \
             --min-kill-rate "$MIN_KILL_RATE"
       - name: Restore the tree the sweep mutated

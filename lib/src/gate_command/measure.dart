@@ -25,6 +25,12 @@ extension _GateCommandMeasure on GateCommand {
     ArgResults global,
     String root,
   ) async {
+    final List<String> engineArgs;
+    try {
+      engineArgs = _engineArguments(global);
+    } on FormatException catch (error) {
+      return _usage(error.message);
+    }
     final scopeOption = global.option('config')!;
     final requested = command.multiOption('package');
     final packages = requested.isEmpty
@@ -64,6 +70,7 @@ extension _GateCommandMeasure on GateCommand {
         parallel: parallel,
         worktreeRoot: worktreeRoot,
         progressOnly: command.flag('progress'),
+        engineArgs: engineArgs,
       );
       if (code != 0) status = code;
     }
@@ -86,6 +93,7 @@ extension _GateCommandMeasure on GateCommand {
     required int parallel,
     required String worktreeRoot,
     required bool progressOnly,
+    required List<String> engineArgs,
   }) async {
     final name = _measureNamespace(packageDir, root);
     if (name == null) {
@@ -188,6 +196,7 @@ extension _GateCommandMeasure on GateCommand {
           partition,
           head,
           commandTimeout,
+          engineArgs,
         );
         if (code != 0) {
           failures += 1;
@@ -230,6 +239,7 @@ extension _GateCommandMeasure on GateCommand {
     ShardPlan partition,
     String head,
     int? commandTimeout,
+    List<String> engineArgs,
   ) async {
     final files = partition.shards[shard.index];
     if (files.isEmpty) {
@@ -251,6 +261,7 @@ extension _GateCommandMeasure on GateCommand {
     // grades by freshness, so stale evidence under a fresh head grades fresh.
     for (final path in <String>[
       shard.reportPath,
+      '${shard.artifacts}/mutation-test-report.json',
       shard.filesPath,
       shard.headPath,
     ]) {
@@ -275,7 +286,14 @@ extension _GateCommandMeasure on GateCommand {
       // copy is a tee on the zone's stdout: every write the engine makes lands
       // in both places, and the runner's signature stays what tests fake.
       code = await IOOverrides.runZoned(
-        () => sweepRunner(shard.configPath, shard.artifacts, shard.worktree),
+        () => engineArgs.isEmpty
+            ? sweepRunner(shard.configPath, shard.artifacts, shard.worktree)
+            : _sweep(
+                shard.configPath,
+                shard.artifacts,
+                shard.worktree,
+                engineArgs: engineArgs,
+              ),
         stdout: () => _TeeStdout(realStdout, shardLog),
       );
     } finally {
@@ -288,7 +306,7 @@ extension _GateCommandMeasure on GateCommand {
     // Only a report this run produced is bound to this run's head and file
     // list: the summary counts a shard without one as missing, and
     // --aggregate-shards refuses to grade an unbound report.
-    if (File(shard.reportPath).existsSync()) {
+    if (shard.finished((String path) => File(path).existsSync())) {
       final sorted = <String>[...files]..sort();
       File(shard.filesPath).writeAsStringSync('${sorted.join('\n')}\n');
       File(shard.headPath).writeAsStringSync('$head\n');
@@ -301,8 +319,7 @@ extension _GateCommandMeasure on GateCommand {
     var total = 0;
     var done = 0;
     for (final shard in plan.shards) {
-      final report = File(shard.reportPath);
-      if (report.existsSync()) {
+      if (shard.finished((String path) => File(path).existsSync())) {
         log(
           'mutation_gate: measure — shard ${shard.index}: report on disk — '
           'skipped (resume)',
@@ -344,14 +361,21 @@ extension _GateCommandMeasure on GateCommand {
     var missing = 0;
     final rows = <String>[];
     for (final shard in plan.shards) {
-      final report = File(shard.reportPath);
+      final report = File(
+        File('${shard.artifacts}/mutation-test-report.json').existsSync()
+            ? '${shard.artifacts}/mutation-test-report.json'
+            : shard.reportPath,
+      );
       if (!report.existsSync()) {
         missing += 1;
         continue;
       }
       final MutationGrade grade;
       try {
-        grade = MutationGrade.parse(report.readAsStringSync());
+        final source = report.readAsStringSync();
+        grade = report.path.endsWith('.json')
+            ? JsonMutationReport.parse(source, origin: report.path).grade
+            : MutationGrade.parse(source);
       } on FormatException catch (error) {
         stderr.writeln(
           'mutation_gate: measure — cannot grade ${report.path}: '

@@ -55,7 +55,8 @@ final class MeasureShard {
   String get headPath => '$artifacts/mutation-run.head';
 
   /// Whether a previous run already finished this shard.
-  bool finished(bool Function(String path) exists) => exists(reportPath);
+  bool finished(bool Function(String path) exists) =>
+      exists(reportPath) || exists('$artifacts/mutation-test-report.json');
 }
 
 /// One package's measurement: the shard set plus the width it runs at.

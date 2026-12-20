@@ -55,15 +55,32 @@ extension _GateCommandAggregate1 on GateCommand {
     final strictMissing = <String>[];
     for (final path in entries) {
       final name = path.split(Platform.pathSeparator).last;
-      final report = _findReport(path);
+      final jsonReport = _findJsonReport(path);
+      final report = jsonReport ?? _findReport(path);
       if (report == null) {
-        stderr.writeln('mutation_gate: FAIL — $name carries no xunit report');
+        stderr.writeln(
+          'mutation_gate: FAIL — $name carries no xunit or JSON report',
+        );
         return 1;
       }
       final source = report.readAsStringSync();
       final EvidenceGrade grade;
+      final MutationGrade? structured;
+      Set<String>? jsonFiles;
       try {
-        grade = EvidenceGrade.parse(source);
+        if (jsonReport != null) {
+          final parsed = JsonMutationReport.parse(source, origin: report.path);
+          structured = parsed.grade;
+          jsonFiles = parsed.files;
+          grade = EvidenceGrade(
+            tests: structured.mutants.length,
+            failures: structured.survivors.length - parsed.blockedCount,
+            errors: parsed.blockedCount,
+          );
+        } else {
+          structured = null;
+          grade = EvidenceGrade.parse(source);
+        }
       } on FormatException catch (error) {
         stderr.writeln('mutation_gate: FAIL — $name: ${error.message}');
         return 1;
@@ -81,7 +98,7 @@ extension _GateCommandAggregate1 on GateCommand {
       ];
       final head = File('$path/mutation-run.head');
       if (options.flag('strict')) {
-        final rows = _tryRows(source);
+        final rows = structured ?? _tryRows(source);
         if (rows == null || rows.mutants.length != grade.tests) {
           stderr.writeln(
             'mutation_gate: FAIL — $name reports ${grade.tests} mutant(s) but '
@@ -90,7 +107,14 @@ extension _GateCommandAggregate1 on GateCommand {
           );
           return 1;
         }
-        strictMissing.addAll(rows.withScope(shardFiles).zeroMutantFiles);
+        strictMissing.addAll(<String>[
+          // The JSON document names every swept file, a zero-mutant one
+          // included: a file it lists is covered even when it produced no
+          // mutant row. That is the same definition the single-report path
+          // uses (`_gradeStructured` subtracts `report.files` from the scope).
+          for (final file in rows.withScope(shardFiles).zeroMutantFiles)
+            if (jsonFiles == null || !jsonFiles.contains(file)) file,
+        ]);
       }
       shards.add(
         ShardEvidence(

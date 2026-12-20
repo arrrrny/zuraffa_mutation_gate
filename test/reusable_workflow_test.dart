@@ -79,6 +79,315 @@ void main() {
     );
   });
 
+  group('engine arguments', () {
+    List<Map<Object?, Object?>> stepsOf(String job) {
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+      final steps =
+          (jobs[job] as Map<Object?, Object?>)['steps'] as List<Object?>;
+      return steps.cast<Map<Object?, Object?>>();
+    }
+
+    test('declares an optional engine-args input', () {
+      final input = inputs['engine-args'] as Map<Object?, Object?>?;
+      expect(input, isNotNull);
+      expect(input!['type'], 'string');
+      expect(input['default'], '');
+    });
+
+    test('both sweep paths use the Zuraffa engine and forward the input', () {
+      for (final job in <String>['diff', 'shards']) {
+        final sweep = stepsOf(job)
+            .singleWhere((step) => '${step['name']}'.startsWith('Sweep the'));
+        final script = sweep['run'] as String;
+        expect(script, contains('dart run zuraffa_mutation_test'));
+        expect(script, contains('ENGINE_ARGS'));
+        expect(
+          script,
+          contains(r'''read -r -a engine_args <<< "${ENGINE_ARGS//$'\n'/ }"'''),
+          reason: 'a multi-line engine-args value must not be truncated',
+        );
+        expect(script, contains(r'"${engine_args[@]}"'));
+        expect(script, isNot(contains('dart run mutation_test')));
+        expect(
+          '${sweep['env']}',
+          contains(r'${{ inputs.engine-args }}'),
+          reason: '$job must pass the workflow input to its sweep script',
+        );
+      }
+    });
+
+    test('both grading paths select the report format actually emitted', () {
+      for (final job in <String>['diff', 'shards']) {
+        final grade = stepsOf(job)
+            .singleWhere((step) => '${step['name']}'.startsWith('Grade the'));
+        final script = grade['run'] as String;
+        expect(script, contains('REPORT'));
+        expect(script, contains(r'--report "$REPORT"'));
+        expect(script, contains('mutation-test-report.json'));
+        expect(script, contains('mutation-test.xunit.xml'));
+        expect(script, contains(r'if [ ! -f "$REPORT" ]'));
+        expect(
+          script,
+          isNot(contains('engine-format')),
+          reason:
+              '$job must discover the report on disk: a marker written after '
+              'the sweep is absent exactly when the sweep failed',
+        );
+        expect(
+          '${grade['env']}',
+          isNot(contains(r'${{ inputs.engine-args }}')),
+          reason: '$job must read the format recorded by its sweep',
+        );
+      }
+    });
+
+    test(
+      'the sweep and grade scripts preserve argv and select reports',
+      () async {
+        for (final job in <String>['diff', 'shards']) {
+          final sweep = stepsOf(job)
+              .singleWhere((step) => '${step['name']}'.startsWith('Sweep the'));
+          final grade = stepsOf(job)
+              .singleWhere((step) => '${step['name']}'.startsWith('Grade the'));
+          for (final example
+              in <({String input, String report, String? forwarded})>[
+                (input: '', report: 'mutation-test.xunit.xml', forwarded: null),
+                (
+                  input: '-f json',
+                  report: 'mutation-test-report.json',
+                  forwarded: null,
+                ),
+                (
+                  input: '-fjson',
+                  report: 'mutation-test-report.json',
+                  forwarded: null,
+                ),
+                (
+                  input: '-f=json',
+                  report: 'mutation-test-report.json',
+                  forwarded: null,
+                ),
+                (
+                  input: '--format json',
+                  report: 'mutation-test-report.json',
+                  forwarded: null,
+                ),
+                (
+                  input: '--format=json',
+                  report: 'mutation-test-report.json',
+                  forwarded: null,
+                ),
+                (
+                  input: '-f xunit',
+                  report: 'mutation-test.xunit.xml',
+                  forwarded: null,
+                ),
+                (
+                  input: '-f all',
+                  report: 'mutation-test.xunit.xml',
+                  forwarded: null,
+                ),
+                (
+                  input: '--fail-fast-tests; printf INJECTED >&2',
+                  report: 'mutation-test.xunit.xml',
+                  forwarded: null,
+                ),
+                (
+                  input: '--select-tests=imports\n--fail-fast-tests',
+                  report: 'mutation-test.xunit.xml',
+                  forwarded: '--select-tests=imports --fail-fast-tests',
+                ),
+              ]) {
+            final dir = Directory.systemTemp.createTempSync('workflow_engine_');
+            addTearDown(() => dir.deleteSync(recursive: true));
+            Process.runSync('git', <String>[
+              'init',
+              '-q',
+            ], workingDirectory: dir.path);
+            File('${dir.path}/fixture').writeAsStringSync('fixture\n');
+            Process.runSync('git', <String>[
+              'add',
+              'fixture',
+            ], workingDirectory: dir.path);
+            Process.runSync('git', <String>[
+              '-c',
+              'user.email=t@t',
+              '-c',
+              'user.name=t',
+              'commit',
+              '-qm',
+              'fixture',
+            ], workingDirectory: dir.path);
+            final bin = Directory('${dir.path}/bin')..createSync();
+            final argv = File('${dir.path}/argv');
+            File('${bin.path}/dart').writeAsStringSync(r'''#!/bin/bash
+printf '%s\n' "$*" >> "$ARGV_LOG"
+if [[ "$*" == *"zuraffa_mutation_gate:zmutation_gate"* ]]; then
+  exit 0
+fi
+out=""
+previous=""
+format=all
+for argument in "$@"; do
+  if [ "$previous" = "-o" ]; then out="$argument"; fi
+  case "$argument" in
+    -f=*) format="${argument#-f=}" ;;
+    --format=*) format="${argument#*=}" ;;
+    -f?*) format="${argument#-f}" ;;
+  esac
+  if [ "$previous" = "-f" ] || [ "$previous" = "--format" ]; then format="$argument"; fi
+  previous="$argument"
+done
+mkdir -p "$out"
+if [ "$format" = all ] || [ "$format" = xunit ]; then
+  printf '%s' '<testsuites><testsuite tests="1" failures="0" errors="0"/>' > "$out/mutation-test.xunit.xml"
+fi
+if [ "$format" = all ] || [ "$format" = json ]; then
+  printf '%s' '{"files":[],"mutants":[]}' > "$out/mutation-test-report.json"
+fi
+''');
+            Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+            final environment = <String, String>{
+              ...Platform.environment,
+              'PATH': '${bin.path}:${Platform.environment['PATH']}',
+              'ARGV_LOG': argv.path,
+              'ENGINE_ARGS': example.input,
+              'MIN_KILL_RATE': '100',
+              'SHARD': '0',
+            };
+            final swept = await Process.run(
+              'bash',
+              <String>['-c', sweep['run'] as String],
+              workingDirectory: dir.path,
+              environment: environment,
+            );
+            expect(
+              swept.exitCode,
+              0,
+              reason: '$job ${example.input}: ${swept.stdout}${swept.stderr}',
+            );
+            final out = job == 'diff' ? 'mutation-out' : 'shard-out';
+            final graded = await Process.run(
+              'bash',
+              <String>['-c', grade['run'] as String],
+              workingDirectory: dir.path,
+              environment: environment,
+            );
+            expect(
+              graded.exitCode,
+              0,
+              reason: '$job ${example.input}: ${graded.stdout}${graded.stderr}',
+            );
+            final calls = argv.readAsLinesSync();
+            final sweepCall = calls.firstWhere(
+              (line) => line.contains('zuraffa_mutation_test'),
+            );
+            expect(calls.last, contains('--report $out/${example.report}'));
+            expect(swept.stderr, isNot(contains('INJECTED')));
+            if (example.input.contains(';')) {
+              expect(sweepCall, contains('--fail-fast-tests; printf INJECTED'));
+            }
+            if (example.input.isEmpty) {
+              expect(sweepCall, contains('-f all'));
+              expect(sweepCall, isNot(contains('  ')));
+            }
+            if (example.input == '-f all') {
+              expect(
+                '-f all'.allMatches(sweepCall),
+                hasLength(1),
+                reason:
+                    'an explicit format must not be duplicated by the default',
+              );
+            }
+            if (example.forwarded != null) {
+              expect(sweepCall, contains(example.forwarded!));
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'the sweep refuses format-less, gate-owned and positional engine args',
+      () async {
+        for (final job in <String>['diff', 'shards']) {
+          final sweep = stepsOf(job)
+              .singleWhere((step) => '${step['name']}'.startsWith('Sweep the'));
+          final dir = Directory.systemTemp.createTempSync('workflow_format_');
+          addTearDown(() => dir.deleteSync(recursive: true));
+          Process.runSync('git', <String>[
+            'init',
+            '-q',
+          ], workingDirectory: dir.path);
+          File('${dir.path}/fixture').writeAsStringSync('fixture\n');
+          Process.runSync('git', <String>[
+            'add',
+            'fixture',
+          ], workingDirectory: dir.path);
+          Process.runSync('git', <String>[
+            '-c',
+            'user.email=t@t',
+            '-c',
+            'user.name=t',
+            'commit',
+            '-qm',
+            'fixture',
+          ], workingDirectory: dir.path);
+          final bin = Directory('${dir.path}/bin')..createSync();
+          File('${bin.path}/dart').writeAsStringSync(r'''#!/bin/bash
+if [[ "$*" == *"zuraffa_mutation_gate:zmutation_gate"* ]]; then
+  exit 0
+fi
+out=""
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "-o" ]; then out="$argument"; fi
+  previous="$argument"
+done
+mkdir -p "$out"
+''');
+          Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+          for (final (input, message) in <(String, String)>[
+            ('--format', 'engine format flag needs a value'),
+            ('-o elsewhere', 'gate-owned'),
+            ('--output=elsewhere', 'gate-owned'),
+            ('-oelsewhere', 'gate-owned'),
+            ('-d', 'gate-owned'),
+            ('--dry', 'gate-owned'),
+          ]) {
+            final result = await Process.run(
+              'bash',
+              <String>['-c', sweep['run'] as String],
+              workingDirectory: dir.path,
+              environment: <String, String>{
+                ...Platform.environment,
+                'PATH': '${bin.path}:${Platform.environment['PATH']}',
+                'ENGINE_ARGS': input,
+                'SHARD': '0',
+              },
+            );
+            expect(result.exitCode, 2, reason: '$job $input: ${result.stderr}');
+            expect(result.stderr, contains(message), reason: '$job $input');
+            if (message == 'gate-owned') {
+              expect(
+                result.stderr,
+                contains(input.split(' ').first),
+                reason: '$job must name the offending argument',
+              );
+            }
+          }
+        }
+      },
+    );
+
+    test('documents the recommended fast PR defaults', () {
+      expect(source, contains('--select-tests=imports'));
+      expect(source, contains('--fail-fast-tests'));
+      expect(source, contains('--cache .dart_tool/mutation_cache'));
+      expect(source, contains('-f json'));
+    });
+  });
+
   group('SDK provisioning', () {
     const sweepingJobs = <String>['diff', 'shards', 'aggregate'];
 

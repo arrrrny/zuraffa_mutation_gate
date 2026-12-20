@@ -171,6 +171,138 @@ void main() {
     return '${worktreeRoot.path}/$name-measure/mutation-shard-$shard';
   }
 
+  test('measure forwards engine args to every shard sweep', () async {
+    _write(
+      package,
+      'pubspec.yaml',
+      'name: pkg\n'
+          "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
+          'dev_dependencies:\n'
+          '  zuraffa_mutation_test: 2.0.0\n',
+    );
+    final resolved = await Process.run(Platform.resolvedExecutable, <String>[
+      'pub',
+      'get',
+      '--offline',
+    ], workingDirectory: package.path);
+    expect(
+      resolved.exitCode,
+      0,
+      reason: '${resolved.stdout}${resolved.stderr}',
+    );
+    _git(package, <String>['add', '-A']);
+    _git(package, <String>['commit', '-qm', 'engine dependency']);
+
+    const marker = '--zuraffa-gate-forwarding-probe';
+    final err = StringBuffer();
+    var injectedRunnerCalls = 0;
+    final code = await IOOverrides.runZoned(() async {
+      final (code, _) = await _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        runner: (String config, String out, String worktree) async {
+          injectedRunnerCalls += 1;
+          return 0;
+        },
+        globalExtra: <String>['--engine-arg=$marker'],
+      );
+      return code;
+    }, stderr: () => _CapturedStdout(err));
+
+    expect(code, 2);
+    expect(injectedRunnerCalls, 0);
+    final diagnostic = 'Could not find an option named "$marker"';
+    expect(
+      diagnostic.allMatches(err.toString()),
+      hasLength(2),
+      reason: 'each shard must receive the forwarded option: $err',
+    );
+    // A real engine sweep takes 7-25s and more on a loaded shared host: the
+    // 30s default would read host load as a code failure.
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('measure binds a JSON report when JSON format is forwarded', () async {
+    _write(
+      package,
+      'pubspec.yaml',
+      'name: pkg\n'
+          "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
+          'dev_dependencies:\n'
+          '  test: ^1.31.1\n'
+          '  zuraffa_mutation_test: 2.0.0\n',
+    );
+    _write(
+      package,
+      'lib/a.dart',
+      'int f(bool x) {\n  if (x) {\n    return 1;\n  }\n  return 0;\n}\n',
+    );
+    _write(package, 'lib/b.dart', '// barrel\n');
+    _write(
+      package,
+      'test/a_test.dart',
+      "import 'package:test/test.dart';\n"
+          "import 'package:pkg/a.dart';\n"
+          "void main() => test('f', () { expect(f(true), 1); expect(f(false), 0); });\n",
+    );
+    _write(
+      package,
+      'mutation-scope.xml',
+      '<mutations version="1.2"><files><file>lib/a.dart</file></files>'
+          '<commands><command group="test">dart test</command></commands></mutations>',
+    );
+    final pub = await Process.run(Platform.resolvedExecutable, <String>[
+      'pub',
+      'get',
+      '--offline',
+    ], workingDirectory: package.path);
+    expect(pub.exitCode, 0, reason: '${pub.stdout}${pub.stderr}');
+    _git(package, <String>['add', '-A']);
+    _git(package, <String>['commit', '-qm', 'real engine fixture']);
+
+    final (code, lines) = await _measure(
+      package,
+      worktreeRoot: worktreeRoot.path,
+      runner: _sweep(),
+      shards: 1,
+      globalExtra: <String>['--engine-arg=--format=json'],
+    );
+
+    expect(code, 0, reason: lines.join('\n'));
+    expect(
+      File('${artifact(0)}/mutation-test-report.json').existsSync(),
+      isTrue,
+    );
+    expect(File('${artifact(0)}/mutation-run.head').existsSync(), isTrue);
+    expect(File('${artifact(0)}/mutation-shard-files').existsSync(), isTrue);
+    expect(lines.join('\n'), contains('1 mutant(s), 1 killed, 0 undetected'));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('measure refuses gate-owned engine args before sweeping', () async {
+    var swept = false;
+    final err = StringBuffer();
+    final code = await IOOverrides.runZoned(() async {
+      final (code, _) = await _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        runner: (String config, String out, String worktree) async {
+          swept = true;
+          return 0;
+        },
+        globalExtra: <String>['--engine-arg=--output=elsewhere'],
+      );
+      return code;
+    }, stderr: () => _CapturedStdout(err));
+
+    expect(code, 2);
+    expect(err.toString(), contains('gate-owned'));
+    expect(swept, isFalse);
+    expect(
+      Directory('${worktreeRoot.path}/${package.path.split('/').last}-0')
+          .existsSync(),
+      isFalse,
+    );
+  });
+
   test(
     'sweeps every shard and binds each report to the measured head',
     () async {

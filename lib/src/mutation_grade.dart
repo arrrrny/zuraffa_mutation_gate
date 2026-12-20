@@ -240,7 +240,14 @@ final class JsonMutationReport {
   /// Every file the document names, whether it produced a mutant or not.
   final Set<String> files;
 
-  const JsonMutationReport({required this.grade, required this.files});
+  /// Mutants whose timeout or missing coverage blocks a verdict.
+  final int blockedCount;
+
+  const JsonMutationReport({
+    required this.grade,
+    required this.files,
+    this.blockedCount = 0,
+  });
 
   /// Parses [source]; [origin] names the document in every error raised.
   factory JsonMutationReport.parse(
@@ -260,8 +267,9 @@ final class JsonMutationReport {
     if (entries is! List<Object?>) {
       throw FormatException('$origin carries no "files" list');
     }
-    final mutants = <MutantResult>[];
+    final embedded = <MutantResult>[];
     final files = <String>{};
+    var embeddedBlocked = 0;
     for (final entry in entries) {
       if (entry is! Map<String, Object?>) {
         throw FormatException('$origin: every "files" entry must be an object');
@@ -285,8 +293,42 @@ final class JsonMutationReport {
             '$origin: every mutation of "$file" must be an object',
           );
         }
-        mutants.add(_mutant(file, mutation, origin));
+        final mutant = _mutant(file, mutation, origin);
+        embedded.add(mutant);
+        if (_isBlocked(mutation)) embeddedBlocked += 1;
       }
+    }
+    // One shape is the report: a document that carries the published
+    // top-level list AND per-file mutations (a transitional engine, or a
+    // hand-merged report) would otherwise count every mutant twice.
+    final mutants = <MutantResult>[];
+    var blockedCount = 0;
+    final publishedMutants = document['mutants'];
+    if (publishedMutants != null) {
+      if (publishedMutants is! List<Object?>) {
+        throw FormatException('$origin: "mutants" is not a list');
+      }
+      for (final mutation in publishedMutants) {
+        if (mutation is! Map<String, Object?>) {
+          throw FormatException('$origin: every mutant must be an object');
+        }
+        final path = mutation['file'];
+        if (path is! String || path.trim().isEmpty) {
+          throw FormatException('$origin: a mutant carries no "file"');
+        }
+        final file = MutationScope.normalizePath(path.trim());
+        files.add(file);
+        mutants.add(
+          _mutant(file, <String, Object?>{
+            ...mutation,
+            'mutator': mutation['ruleId'] ?? mutation['mutator'],
+          }, origin),
+        );
+        if (_isBlocked(mutation)) blockedCount += 1;
+      }
+    } else {
+      mutants.addAll(embedded);
+      blockedCount = embeddedBlocked;
     }
     mutants.sort((MutantResult a, MutantResult b) {
       final byFile = a.file.compareTo(b.file);
@@ -296,7 +338,15 @@ final class JsonMutationReport {
     return JsonMutationReport(
       grade: MutationGrade(mutants: mutants),
       files: files,
+      blockedCount: blockedCount,
     );
+  }
+
+  static bool _isBlocked(Map<String, Object?> entry) {
+    final status = entry['status'];
+    if (status is! String) return false;
+    final normalized = status.replaceAll(RegExp(r'[-_]'), '').toLowerCase();
+    return normalized == 'timeout' || normalized == 'notcovered';
   }
 
   /// One mutation [entry] of [file], with its verdict read from `status`.

@@ -4,7 +4,7 @@ part of '../gate_command.dart';
 ///
 ///     zmutation_gate tree-guard                     # exit 3 when dirty
 ///     zmutation_gate tree-guard --restore           # put tracked files back
-///     zmutation_gate tree-guard --path lib --exec -- dart run mutation_test …
+///     zmutation_gate tree-guard --path lib --exec -- dart run zuraffa_mutation_test …
 ///
 /// `mutation_test` rewrites the source under test in place, so a sweep that
 /// crashes or is interrupted can leave a mutated file behind, and a pre-existing
