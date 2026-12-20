@@ -212,6 +212,7 @@ extension _GateCommandExclusions on GateCommand {
       manifestFile.path,
       allowDirty: true,
       packageDir: root,
+      root: root,
     );
     log('promoted  $path — it is swept now, and the registry lost a row');
     if (census != 0) {

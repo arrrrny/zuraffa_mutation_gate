@@ -14,6 +14,7 @@ extension _GateCommandSurvey1 on GateCommand {
     String configPath,
     List<String> scopeFiles, {
     required bool json,
+    required String root,
   }) async {
     final files = requested.isEmpty ? scopeFiles : requested;
     if (files.isEmpty) {
@@ -24,21 +25,25 @@ extension _GateCommandSurvey1 on GateCommand {
     }
     final resolved = requestedCommands.isNotEmpty
         ? requestedCommands
-        : _scopeCommands(configPath);
+        : _scopeCommands(configPath, root);
     if (resolved.isEmpty) {
       return _usage(
         '--survey needs a test command: pass --command, or a --config whose '
         '<commands> block names one',
       );
     }
+    final outDir = _rooted(root, sweepDir);
     final survey = MutationSurvey(files: files, commands: resolved);
-    final config = File('$sweepDir/survey-scope.xml');
+    final config = File('$outDir/survey-scope.xml');
     config.parent.createSync(recursive: true);
     config.writeAsStringSync(survey.manifest);
 
-    final exit = await _guarded(() => sweepRunner(config.path, sweepDir, '.'));
+    final exit = await _guarded(
+      () => sweepRunner(config.path, outDir, root),
+      root: root,
+    );
     if (exit == null) return 2;
-    final report = _findReport(sweepDir);
+    final report = _findReport(outDir);
     if (report == null) {
       stderr.writeln(
         'mutation_gate: the survey sweep exited $exit and wrote no report '
@@ -114,8 +119,8 @@ extension _GateCommandSurvey1 on GateCommand {
 /// may legally carry `<`, `&` (as entities) or a CDATA section, and a
 /// regex over the raw source truncates or misreads it. A manifest that does
 /// not parse declares no command, and the caller reports the missing one.
-List<String> _scopeCommands(String configPath) {
-  final file = File(configPath);
+List<String> _scopeCommands(String configPath, String root) {
+  final file = File(_rooted(root, configPath));
   if (!file.existsSync()) return const <String>[];
   final XmlDocument document;
   try {

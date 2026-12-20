@@ -48,13 +48,17 @@ extension _GateCommandShardPlan2 on GateCommand {
   /// A base that cannot be merged (no common ancestor, a shallow clone) falls
   /// back to the ref as given — the caller named it, and refusing to diff would
   /// trade a false positive for a silent pass.
-  Future<List<String>?> _changedFiles(String base, String head) async {
+  Future<List<String>?> _changedFiles(
+    String base,
+    String head,
+    String root,
+  ) async {
     try {
       final merged = await Process.run('git', <String>[
         'merge-base',
         base,
         head,
-      ]).timeout(_gitTimeout);
+      ], workingDirectory: root).timeout(_gitTimeout);
       final from =
           merged.exitCode == 0 && (merged.stdout as String).trim().isNotEmpty
           ? (merged.stdout as String).trim()
@@ -63,7 +67,7 @@ extension _GateCommandShardPlan2 on GateCommand {
         'diff',
         '--name-only',
         '$from..$head',
-      ]).timeout(_gitTimeout);
+      ], workingDirectory: root).timeout(_gitTimeout);
       if (result.exitCode != 0) {
         final reason = (result.stderr as String).trim();
         if (reason.isNotEmpty) {
@@ -105,13 +109,14 @@ extension _GateCommandShardPlan2 on GateCommand {
     String manifestPath,
     List<String> scopeFiles, {
     List<String> libPaths = const <String>[],
+    required String root,
   }) async {
     final String baseManifest;
     try {
       final result = await Process.run('git', <String>[
         'show',
         '$ref:$manifestPath',
-      ]).timeout(_gitTimeout);
+      ], workingDirectory: root).timeout(_gitTimeout);
       if (result.exitCode != 0) return const <String>[];
       baseManifest = result.stdout as String;
     } on ProcessException {
@@ -171,11 +176,13 @@ String _resolveUnder(String directory, String file) {
 }
 
 extension _GateCommandShardPlan3 on GateCommand {
-  MutationWeights _weights(String? path) {
-    if (path == null || !File(path).existsSync()) {
+  MutationWeights _weights(String? path, String root) {
+    if (path == null) return const MutationWeights(<String, int>{});
+    final file = File(_rooted(root, path));
+    if (!file.existsSync()) {
       return const MutationWeights(<String, int>{});
     }
-    return MutationWeights.parse(File(path).readAsStringSync());
+    return MutationWeights.parse(file.readAsStringSync());
   }
 
   /// The `--shard-budget` value, or null when it is absent.
@@ -236,13 +243,14 @@ extension _GateCommandShardPlan4 on GateCommand {
     String configPath,
     MutationScope scope,
     List<String> scopeFiles,
+    String root,
   ) async {
     final base = options.option('base');
     if (base == null) {
       return _usage('--emit-changed-config needs --base (and --head)');
     }
     final head = options.option('head')!;
-    final touched = await _diffSlice(options, configPath, scopeFiles);
+    final touched = await _diffSlice(options, configPath, scopeFiles, root);
     if (touched == null) {
       return 2;
     }
@@ -253,7 +261,8 @@ extension _GateCommandShardPlan4 on GateCommand {
       );
       return 0;
     }
-    final out = File(changedOut)..parent.createSync(recursive: true);
+    final out = File(_rooted(root, changedOut))
+      ..parent.createSync(recursive: true);
     out.writeAsStringSync(scope.emitSubset(touched));
     log(
       'mutation_gate: ${touched.length}/${scopeFiles.length} scoped file(s) '
@@ -317,6 +326,7 @@ extension _GateCommandShardPlan4 on GateCommand {
     List<String> scopeFiles,
     MutationWeights weights,
     int? commandTimeout,
+    String root,
   ) {
     final parts = emitSpec.split(RegExp(r'\s+'));
     final parsed = _tryShardSpec(parts.first);
@@ -338,7 +348,7 @@ extension _GateCommandShardPlan4 on GateCommand {
     );
     final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
     if (outPath != null) {
-      File(outPath).writeAsStringSync(manifest);
+      File(_rooted(root, outPath)).writeAsStringSync(manifest);
       log(
         'mutation_gate: shard $index/$count config written to $outPath '
         '(${emitPlan.units[index].length} entries)',
@@ -354,15 +364,15 @@ extension _GateCommandShardPlan5 on GateCommand {
   /// Every Dart source under `lib/`, normalized — the candidate set the
   /// manifest narrows down. A repo that scopes other trees can override this
   /// by passing an explicit `<file>` list that names them.
-  List<String> _candidateFiles() {
-    final root = Directory('lib');
-    if (!root.existsSync()) {
+  List<String> _candidateFiles(String root) {
+    final lib = Directory(_rooted(root, 'lib'));
+    if (!lib.existsSync()) {
       return const <String>[];
     }
     return <String>[
-      for (final entity in root.listSync(recursive: true))
+      for (final entity in lib.listSync(recursive: true))
         if (entity is File && entity.path.endsWith('.dart'))
-          MutationScope.normalizePath(entity.path),
+          _relativePath(root, entity.path),
     ];
   }
 
@@ -377,10 +387,11 @@ extension _GateCommandShardPlan5 on GateCommand {
     ArgResults options,
     String configPath,
     List<String> scopeFiles,
+    String root,
   ) async {
     final base = options.option('base')!;
     final head = options.option('head')!;
-    final changed = await _changedFiles(base, head);
+    final changed = await _changedFiles(base, head, root);
     if (changed == null) {
       stderr.writeln(
         'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
@@ -400,7 +411,13 @@ extension _GateCommandShardPlan5 on GateCommand {
         if (changedSet.contains(entry.key) &&
             _underLibPaths(entry.key, libPaths))
           entry.value,
-      ...await _addedEntries(base, configPath, scopeFiles, libPaths: libPaths),
+      ...await _addedEntries(
+        base,
+        configPath,
+        scopeFiles,
+        libPaths: libPaths,
+        root: root,
+      ),
     }.toList()..sort();
   }
 
@@ -416,12 +433,13 @@ extension _GateCommandShardPlan5 on GateCommand {
     ArgResults options,
     String configPath,
     List<String> scopeFiles,
+    String root,
   ) async {
     if (!options.flag('changed-only')) return (null, scopeFiles);
     if (options.option('base') == null) {
       return (_usage('--changed-only needs --base (and --head)'), scopeFiles);
     }
-    final slice = await _diffSlice(options, configPath, scopeFiles);
+    final slice = await _diffSlice(options, configPath, scopeFiles, root);
     if (slice == null) return (2, scopeFiles);
     if (slice.isEmpty && !options.flag('require-report')) {
       _logSkip(options, 'diff touches no scoped files');

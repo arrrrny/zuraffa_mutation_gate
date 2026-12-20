@@ -11,13 +11,14 @@ extension _GateCommandAggregate1 on GateCommand {
   /// not a skip, and a sweep of empty reports passes only under
   /// `--allow-zero-mutants` once the shard file lists cover the scope.
   Future<int> _aggregateShards(
-    String root,
+    String shardDir,
     ArgResults options,
     List<String> scopeFiles,
+    String checkoutRoot,
   ) async {
-    final directory = Directory(root);
+    final directory = Directory(_rooted(checkoutRoot, shardDir));
     if (!directory.existsSync()) {
-      return _usage('no shard report directory at $root');
+      return _usage('no shard report directory at $shardDir');
     }
 
     final expected = options.option('shards');
@@ -35,7 +36,7 @@ extension _GateCommandAggregate1 on GateCommand {
     // commit no shard can match: it must not mark every shard stale.
     final headOption = options.option('expect-head');
     final expectedHead = headOption == null || headOption.trim().isEmpty
-        ? await _headSha()
+        ? await _headSha(checkoutRoot)
         : headOption.trim();
     if (expectedHead == null) {
       return _usage(
@@ -212,13 +213,13 @@ extension _GateCommandAggregate1 on GateCommand {
     return 0;
   }
 
-  /// The current HEAD sha, or null when git cannot answer.
-  Future<String?> _headSha() async {
+  /// The current HEAD sha of [root], or null when git cannot answer.
+  Future<String?> _headSha(String root) async {
     try {
       final result = await Process.run('git', <String>[
         'rev-parse',
         'HEAD',
-      ]).timeout(_gitTimeout);
+      ], workingDirectory: root).timeout(_gitTimeout);
       if (result.exitCode != 0) {
         return null;
       }
@@ -228,5 +229,125 @@ extension _GateCommandAggregate1 on GateCommand {
     } on TimeoutException {
       return null;
     }
+  }
+}
+
+int _exitCode(
+  MutationGrade grade, {
+  required bool strict,
+  int minKillRate = 100,
+}) {
+  if (GateCommand.gradeKillRate(grade) < minKillRate) {
+    return 1;
+  }
+  if (strict && grade.zeroMutantFiles.isNotEmpty) {
+    return 1;
+  }
+  return 0;
+}
+
+/// The structured report a sweep writes beside its xunit sibling, when the
+/// engine emits one.
+File? _findJsonReport(String outDir) {
+  final report = File('$outDir/mutation-test-report.json');
+  return report.existsSync() ? report : null;
+}
+
+extension _GateCommandStructured1 on GateCommand {
+  /// Grades a `mutation-test-report.json` document.
+  ///
+  /// The structured report is the first-class source: it names every swept
+  /// file (including one that produced no mutant) and every mutant's verdict,
+  /// so neither the suite totals nor the HTML completeness scrape are needed.
+  int _gradeStructured(
+    ArgResults options,
+    JsonMutationReport report,
+    List<String> scopeFiles,
+    int minKillRate,
+    String root,
+  ) {
+    final missing = <String>[
+      for (final file in scopeFiles)
+        if (!report.files.contains(file)) file,
+    ]..sort();
+    final graded = MutationGrade(
+      mutants: report.grade.mutants,
+      zeroMutantFiles: missing,
+    );
+    if (options.flag('allow-zero-mutants') && graded.mutants.isEmpty) {
+      if (graded.zeroMutantFiles.isEmpty) {
+        log(
+          'mutation_gate: pass — the scope owns only zero-mutant files, with '
+          'completeness evidence for each',
+        );
+        return 0;
+      }
+      stderr.writeln(
+        'mutation_gate: FAIL — the report records 0 mutants and the evidence '
+        'does not account for:',
+      );
+      for (final file in graded.zeroMutantFiles) {
+        stderr.writeln('    $file');
+      }
+      return 1;
+    }
+    if (options.flag('require-cover') && graded.zeroMutantFiles.isNotEmpty) {
+      stderr.writeln(
+        'mutation_gate: FAIL — the report does not include every scoped '
+        'source file:',
+      );
+      for (final file in graded.zeroMutantFiles) {
+        stderr.writeln('    $file');
+      }
+      return 1;
+    }
+    if (options.flag('json')) {
+      log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+    } else {
+      for (final line in graded.describe(strict: options.flag('strict'))) {
+        log(line);
+      }
+    }
+    if (!graded.passed) {
+      final artifact =
+          File(
+              _rooted(
+                root,
+                '${options.option('out')!}/mutation-survivors.json',
+              ),
+            )
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(
+              const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+                'total': graded.mutants.length,
+                'notKilled': graded.survivors.length,
+                'survivors': <Map<String, Object?>>[
+                  for (final survivor in graded.survivors)
+                    _mutantJson(survivor),
+                ],
+              }),
+            );
+      if (!options.flag('json')) {
+        for (final survivor in graded.survivors.take(20)) {
+          log('survived  $survivor');
+        }
+        if (graded.survivors.length > 20) {
+          log(
+            '... ${graded.survivors.length - 20} more survivor(s) in '
+            '${artifact.path}',
+          );
+        }
+      }
+    }
+    // An empty structured report is not a green one: no mutant ran, so the
+    // scope has no evidence (the same refusal the totals path makes).
+    if (graded.mutants.isEmpty) {
+      return 1;
+    }
+    return _exitCode(
+      graded,
+      strict: options.flag('strict'),
+      minKillRate: minKillRate,
+    );
   }
 }

@@ -104,6 +104,7 @@ extension _GateCommandRatchet on GateCommand {
         censusScope.path,
         allowDirty: true,
         packageDir: root,
+        root: root,
       );
       if (census != 0 || !File(censusWeights).existsSync()) {
         stderr.writeln(
@@ -160,6 +161,7 @@ extension _GateCommandRatchet on GateCommand {
         _rooted(root, _ratchetManifest),
         allowDirty: true,
         packageDir: root,
+        root: root,
       );
       if (reweigh != 0) {
         _ratchetRestore(

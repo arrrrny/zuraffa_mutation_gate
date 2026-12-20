@@ -68,6 +68,7 @@ extension _GateCommandInit on GateCommand {
           _rooted(root, configPath),
           allowDirty: true,
           packageDir: root,
+          root: root,
         );
         if (code != 0) return code;
       } finally {

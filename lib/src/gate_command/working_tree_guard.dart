@@ -20,9 +20,10 @@ extension _GateCommandWorkingTreeGuard1 on GateCommand {
   Future<int?> _guarded(
     Future<int> Function() body, {
     bool allowDirty = false,
+    String? root,
   }) async {
     if (allowDirty) return body();
-    final guard = await _WorkingTreeGuard.begin();
+    final guard = await _WorkingTreeGuard.begin(directory: root);
     if (guard == null) return body();
     if (!guard.known) {
       // An unreadable `git status` is not an empty one: proceeding would sweep

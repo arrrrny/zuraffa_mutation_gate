@@ -200,6 +200,13 @@ ArgParser _buildParser() => ArgParser()
         'writes. The package owns the sweep, so a repo does not need its own '
         'runner.',
   )
+  ..addMultiOption(
+    'engine-arg',
+    help:
+        'One extra mutation_test argument, forwarded verbatim and in order '
+        '(e.g. --engine-arg=--concurrency=4). Repeatable. A forwarded '
+        '-f/--format replaces the default -f all; -d and -o stay gate-owned.',
+  )
   ..addOption(
     'emit-changed-config',
     help:
@@ -501,3 +508,33 @@ ArgParser _buildParser() => ArgParser()
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+
+/// The `--engine-arg` tokens, validated, in the order given.
+///
+/// The gate owns the census/grade switch (`-d`), the output directory (`-o`)
+/// and the positional config; a forwarded token that would override one of
+/// them is refused instead of silently changing what the report means. Every
+/// other `mutation_test` flag (`--concurrency`, `--fail-fast-tests`,
+/// `--select-tests`, `--cache`, `--schemata`, `-f json`, …) is forwarded.
+List<String> _engineArguments(ArgResults options) {
+  final forwarded = options.multiOption('engine-arg');
+  for (final arg in forwarded) {
+    if (arg.isEmpty || !arg.startsWith('-')) {
+      throw FormatException(
+        '--engine-arg needs a flag, not "$arg": the config is passed by the gate',
+      );
+    }
+    final name = arg.split('=').first;
+    if (name == '-d' ||
+        name == '--dry' ||
+        name == '-o' ||
+        name == '--output' ||
+        (name.startsWith('-o') && !name.startsWith('--'))) {
+      throw FormatException(
+        '--engine-arg $arg is gate-owned: the gate decides the census/grade '
+        'switch and the output directory it reads',
+      );
+    }
+  }
+  return forwarded;
+}

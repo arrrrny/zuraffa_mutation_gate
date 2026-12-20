@@ -103,20 +103,6 @@ extension _GateCommandRun3 on GateCommand {
   }
 }
 
-int _exitCode(
-  MutationGrade grade, {
-  required bool strict,
-  int minKillRate = 100,
-}) {
-  if (GateCommand.gradeKillRate(grade) < minKillRate) {
-    return 1;
-  }
-  if (strict && grade.zeroMutantFiles.isNotEmpty) {
-    return 1;
-  }
-  return 0;
-}
-
 extension _GateCommandRun4 on GateCommand {
   Future<int> _sweepAndGrade(
     ArgResults options,
@@ -127,7 +113,16 @@ extension _GateCommandRun4 on GateCommand {
     String? shardSpec,
     int minKillRate,
     int? commandTimeout,
+    String root,
+    List<String> engineArgs,
   ) async {
+    // One runner for this invocation: forwarded engine arguments are a
+    // process-level concern, so they go through the gate's own sweep. With
+    // none forwarded, the injected runner keeps the sweep it was given.
+    Future<int> sweep(String config, String out, String package) =>
+        engineArgs.isEmpty
+        ? sweepRunner(config, out, package)
+        : _sweep(config, out, package, engineArgs: engineArgs);
     // Diff scoping: a change confined to files outside the gated library trees
     // (docs, specs, tests) needs no mutation evidence, nor does one inside a
     // tree but under an `--exclude` glob (the proof layer a declaration says is
@@ -146,7 +141,7 @@ extension _GateCommandRun4 on GateCommand {
     // answer "nothing changed" for a manifest edit. Skip it there.
     if (base != null && !options.flag('changed-only')) {
       final head = options.option('head')!;
-      final changed = await _changedFiles(base, head);
+      final changed = await _changedFiles(base, head, root);
       if (changed == null) {
         stderr.writeln(
           'mutation_gate: FAIL — git diff $base..$head failed (invalid base '
@@ -193,9 +188,10 @@ extension _GateCommandRun4 on GateCommand {
       // The sweep mutates the manifest it is handed, so the slice has to BE
       // the manifest: sweeping the full scope and grading a slice would pay
       // the scope's wall time for the diff's answer.
-      final subset = File('${options.option('out')!}/changed-scope.xml')
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync(scope.emitSubset(scopeFiles));
+      final subset =
+          File(_rooted(root, '${options.option('out')!}/changed-scope.xml'))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(scope.emitSubset(scopeFiles));
       effectiveConfig = subset.path;
       if (!options.flag('json')) {
         log(
@@ -208,11 +204,11 @@ extension _GateCommandRun4 on GateCommand {
       // The caller supplied a manifest; honour the bound on a copy rather
       // than editing a file this run does not own.
       final outDir = options.option('out') ?? 'mutation-out';
-      final patched = File('$outDir/command-timeout-scope.xml')
+      final patched = File(_rooted(root, '$outDir/command-timeout-scope.xml'))
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(
           ShardPlan.withCommandTimeout(
-            File(effectiveConfig).readAsStringSync(),
+            File(_rooted(root, effectiveConfig)).readAsStringSync(),
             commandTimeout,
           ),
         );
@@ -233,7 +229,7 @@ extension _GateCommandRun4 on GateCommand {
         log('mutation_gate: shard $shardSpec owns no files — 0/0 evidence');
         return 0;
       }
-      final shardDir = Directory(options.option('out')!)
+      final shardDir = Directory(_rooted(root, options.option('out')!))
         ..createSync(recursive: true);
       final shardConfig = File('${shardDir.path}/shard-scope.xml')
         ..writeAsStringSync(
@@ -263,7 +259,10 @@ extension _GateCommandRun4 on GateCommand {
               json: options.flag('json'),
               failFast: options.flag('fail-fast'),
               commandTimeout: commandTimeout,
+              checkoutRoot: root,
+              runner: sweep,
             ),
+            root: root,
           ) ??
           2;
     }
@@ -276,8 +275,9 @@ extension _GateCommandRun4 on GateCommand {
     }
 
     String? source;
+    JsonMutationReport? structured;
     if (reportPath != null) {
-      final report = File(reportPath);
+      final report = File(_rooted(root, reportPath));
       if (!report.existsSync()) {
         stderr.writeln(
           'mutation_gate: FAIL — no mutation report at $reportPath '
@@ -285,49 +285,49 @@ extension _GateCommandRun4 on GateCommand {
         );
         return 1;
       }
-      source = report.readAsStringSync();
+      final text = report.readAsStringSync();
+      // A JSON document is the structured report whatever the file is called;
+      // anything else is the xunit report the gate has always graded.
+      if (text.trimLeft().startsWith('{')) {
+        structured = JsonMutationReport.parse(text, origin: report.path);
+      } else {
+        source = text;
+      }
     } else {
-      final outDir = options.option('out')!;
+      final outDir = _rooted(root, options.option('out')!);
       final exitCode = await _guarded(
-        () => sweepRunner(effectiveConfig, outDir, '.'),
+        () => sweep(effectiveConfig, outDir, root),
+        root: root,
       );
       if (exitCode == null) return 2;
-      final report = _findReport(outDir);
-      if (report == null) {
-        stderr.writeln(
-          'mutation_gate: the sweep exited $exitCode and wrote no xunit report '
-          'under $outDir',
+      final jsonReport = _findJsonReport(outDir);
+      if (jsonReport != null) {
+        structured = JsonMutationReport.parse(
+          jsonReport.readAsStringSync(),
+          origin: jsonReport.path,
         );
-        return 2;
+      } else {
+        final report = _findReport(outDir);
+        if (report == null) {
+          stderr.writeln(
+            'mutation_gate: the sweep exited $exitCode and wrote no xunit report '
+            'under $outDir',
+          );
+          return 2;
+        }
+        source = report.readAsStringSync();
       }
-      source = report.readAsStringSync();
     }
 
-    // A mutation_test report carries suite TOTALS (`tests` / `failures` /
-    // `errors`) and is graded on them: they are the same numbers the report's
-    // own summary prints, summed across every mutator rule. A fixture report
-    // without totals is graded row by row instead, which is what the emission
-    // tests in this package use.
-    EvidenceGrade? evidence;
-    try {
-      evidence = EvidenceGrade.parse(source);
-    } on FormatException catch (error) {
-      // A report that declares suite totals but cannot be read is malformed
-      // evidence, never a row-graded pass: its rows are valid-looking by
-      // construction, and grading them green is how a corrupted report slips
-      // through. Only a report with no totals at all falls back to rows (the
-      // emission fixtures).
-      if (_declaresSuiteTotals(source)) {
-        stderr.writeln('mutation_gate: FAIL — ${error.message}');
-        return 2;
-      }
-      evidence = null;
-    }
-
+    // The structured report is the first-class source when the engine wrote
+    // one: it carries every mutant's verdict and every swept file, so the
+    // suite totals and the HTML completeness scrape are not consulted. The
+    // HEAD pin runs before either source is graded: a stale report must not
+    // grade a fresh commit whichever shape it is written in.
     final marker = options.option('head-marker');
     if (marker != null) {
-      final markerFile = File(marker);
-      final expected = await _headSha();
+      final markerFile = File(_rooted(root, marker));
+      final expected = await _headSha(root);
       if (!markerFile.existsSync()) {
         stderr.writeln(
           'mutation_gate: FAIL — mutation run marker is missing at $marker',
@@ -344,9 +344,51 @@ extension _GateCommandRun4 on GateCommand {
       }
     }
 
+    if (structured != null) {
+      return _gradeStructured(
+        options,
+        structured,
+        shardFiles,
+        minKillRate,
+        root,
+      );
+    }
+
+    // The structured branch returned above, so an xunit document is the only
+    // source left.
+    final xunit = source;
+    if (xunit == null) {
+      stderr.writeln('mutation_gate: FAIL — no mutation report was read');
+      return 2;
+    }
+
+    // A mutation_test report carries suite TOTALS (`tests` / `failures` /
+    // `errors`) and is graded on them: they are the same numbers the report's
+    // own summary prints, summed across every mutator rule. A fixture report
+    // without totals is graded row by row instead, which is what the emission
+    // tests in this package use.
+    EvidenceGrade? evidence;
+    try {
+      evidence = EvidenceGrade.parse(xunit);
+    } on FormatException catch (error) {
+      // A report that declares suite totals but cannot be read is malformed
+      // evidence, never a row-graded pass: its rows are valid-looking by
+      // construction, and grading them green is how a corrupted report slips
+      // through. Only a report with no totals at all falls back to rows (the
+      // emission fixtures).
+      if (_declaresSuiteTotals(xunit)) {
+        stderr.writeln('mutation_gate: FAIL — ${error.message}');
+        return 2;
+      }
+      evidence = null;
+    }
+
     if (evidence != null) {
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
-        final evidencePath = options.option('zero-mutant-evidence');
+        final rawEvidence = options.option('zero-mutant-evidence');
+        final evidencePath = rawEvidence == null
+            ? null
+            : _rooted(root, rawEvidence);
         final uncovered = _zeroMutantUncovered(evidencePath, shardFiles);
         if (uncovered.isEmpty) {
           log(
@@ -365,11 +407,15 @@ extension _GateCommandRun4 on GateCommand {
         return 1;
       }
       if (options.flag('require-cover')) {
+        final rawEvidence = options.option('zero-mutant-evidence');
         final missing = _uncoveredFiles(
-          source,
+          xunit,
           shardFiles,
-          options.option('zero-mutant-evidence') ??
-              _siblingHtmlReport(reportPath),
+          rawEvidence != null
+              ? _rooted(root, rawEvidence)
+              : _siblingHtmlReport(
+                  reportPath == null ? null : _rooted(root, reportPath),
+                ),
         );
         if (missing.isNotEmpty) {
           stderr.writeln(
@@ -390,12 +436,17 @@ extension _GateCommandRun4 on GateCommand {
         }
       }
       if (!evidence.passed) {
-        final rows = _tryRows(source);
+        final rows = _tryRows(xunit);
         if (rows != null) {
           // The whole list, not the stdout excerpt: a survivor that scrolls
           // off the terminal is still one a fixes round must see.
           final artifact =
-              File('${options.option('out')!}/mutation-survivors.json')
+              File(
+                  _rooted(
+                    root,
+                    '${options.option('out')!}/mutation-survivors.json',
+                  ),
+                )
                 ..parent.createSync(recursive: true)
                 ..writeAsStringSync(
                   const JsonEncoder.withIndent('  ').convert(<String, Object?>{
@@ -434,7 +485,7 @@ extension _GateCommandRun4 on GateCommand {
       return 0;
     }
 
-    final grade = _tryRows(source);
+    final grade = _tryRows(xunit);
     if (grade == null) {
       stderr.writeln(
         'mutation_gate: $reportPath is not a mutation_test report (no suite '
@@ -495,14 +546,16 @@ extension _GateCommandRun5 on GateCommand {
     ArgResults options,
     MutationScope scope,
     List<String> scopeFiles,
+    String root,
   ) {
     final sources = <String, String>{
       for (final path in scopeFiles)
-        if (File(path).existsSync()) path: File(path).readAsStringSync(),
+        if (File(_rooted(root, path)).existsSync())
+          path: File(_rooted(root, path)).readAsStringSync(),
     };
     final inert = scope.inertExclusions(
       sources,
-      candidateFiles: _candidateFiles(),
+      candidateFiles: _candidateFiles(root),
     );
     if (options.flag('json')) {
       _logJson(<String, Object?>{

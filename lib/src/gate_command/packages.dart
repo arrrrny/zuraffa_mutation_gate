@@ -5,11 +5,15 @@ extension _GateCommandPackages0 on GateCommand {
   ///
   /// Explicit `<package>` blocks win per root: a manifest that pins a package's
   /// command is a decision, and discovery only fills the roots it did not.
-  MutationScope _withWorkspace(MutationScope scope, bool discover) {
+  MutationScope _withWorkspace(
+    MutationScope scope,
+    bool discover,
+    String root,
+  ) {
     if (!discover) {
       return scope;
     }
-    final discovered = Workspace.discover().packages;
+    final discovered = Workspace.discover(root: root).packages;
     return scope.withPackages(<WorkspacePackage>[
       ...scope.packages,
       for (final package in discovered)
@@ -38,10 +42,14 @@ extension _GateCommandPackages1 on GateCommand {
     required bool json,
     required bool failFast,
     int? commandTimeout,
+    required String checkoutRoot,
+    required SweepRunner runner,
   }) async {
     final fallback = WorkspacePackage(
       root: '.',
-      testCommand: _scopeCommands(configPath).firstOrNull ?? 'dart test -j 2',
+      testCommand:
+          _scopeCommands(configPath, checkoutRoot).firstOrNull ??
+          'dart test -j 2',
     );
     final owners = <String, WorkspacePackage>{};
     final groups = <String, List<String>>{};
@@ -81,7 +89,7 @@ extension _GateCommandPackages1 on GateCommand {
     for (final root in roots) {
       final package = owners[root]!;
       final packageFiles = groups[root]!;
-      final dir = '$outDir/${_packageArtifactDir(root)}';
+      final dir = _rooted(checkoutRoot, '$outDir/${_packageArtifactDir(root)}');
       final config = File('$dir/scope.xml')
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(
@@ -92,7 +100,11 @@ extension _GateCommandPackages1 on GateCommand {
             commandTimeout: commandTimeout,
           ),
         );
-      final exit = await sweepRunner(config.path, dir, root);
+      final exit = await runner(
+        config.path,
+        dir,
+        root == '.' ? checkoutRoot : _rooted(checkoutRoot, root),
+      );
       final report = _findReport(dir);
       if (report == null) {
         stderr.writeln(

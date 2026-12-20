@@ -108,14 +108,14 @@ extension _GateCommandMeasure on GateCommand {
       final where = error.path == null ? '' : ' (${error.path})';
       return _usage('${error.message}$where');
     }
-    final scopeFiles = _resolvedScopeFiles(scope, scopeFile.path);
+    final scopeFiles = _resolvedScopeFiles(scope, scopeFile.path, root);
     if (scopeFiles == null) return 2;
     if (scopeFiles.isEmpty) {
       return _usage('${scopeFile.path} names no scoped file');
     }
     final weights = global.option('weights') == null
         ? const MutationWeights(<String, int>{})
-        : _weights(global.option('weights'));
+        : _weights(global.option('weights'), root);
     final artifactRoot = '$worktreeRoot/$name-measure';
     final plan = MeasurePlan.create(
       packageDir: packageDir,

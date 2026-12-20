@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:xml/xml.dart';
+
+import 'mutation_scope.dart';
 
 /// One mutant from a `mutation_test` xunit report.
 final class MutantResult {
@@ -204,4 +208,135 @@ final class MutationGrade {
         },
     ],
   };
+}
+
+/// One structured sweep report, `mutation-test-report.json`.
+///
+/// `mutation_test` 1.8.1 writes xunit XML plus an HTML completeness report;
+/// later engines add a JSON document beside them. When it is present it is the
+/// first-class source: it names every swept file (a file that produced no
+/// mutant included) and every mutant's verdict, so the gate needs neither the
+/// suite totals nor an HTML scrape.
+///
+/// The accepted shape is the engine's own result model, one entry per file:
+///
+/// ```json
+/// {"files": [
+///   {"path": "lib/a.dart", "mutations": [
+///     {"line": 3, "mutator": "builtin.op.leq", "status": "killed"},
+///     {"line": 9, "mutator": "builtin.if", "status": "survived",
+///      "detail": "all tests passed"}
+///   ]}
+/// ]}
+/// ```
+///
+/// `status` is one of `killed`/`detected`, `survived`/`undetected`, `timeout`,
+/// `notCovered` or `excluded`/`skipped`. An unknown status is a configuration
+/// error, never a silent kill.
+final class JsonMutationReport {
+  /// The per-mutant rows, in the same model the xunit report grades into.
+  final MutationGrade grade;
+
+  /// Every file the document names, whether it produced a mutant or not.
+  final Set<String> files;
+
+  const JsonMutationReport({required this.grade, required this.files});
+
+  /// Parses [source]; [origin] names the document in every error raised.
+  factory JsonMutationReport.parse(
+    String source, {
+    String origin = 'mutation-test-report.json',
+  }) {
+    final Object? document;
+    try {
+      document = jsonDecode(source);
+    } on FormatException catch (error) {
+      throw FormatException('$origin is not valid JSON: ${error.message}');
+    }
+    if (document is! Map<String, Object?>) {
+      throw FormatException('$origin is not a JSON object');
+    }
+    final entries = document['files'];
+    if (entries is! List<Object?>) {
+      throw FormatException('$origin carries no "files" list');
+    }
+    final mutants = <MutantResult>[];
+    final files = <String>{};
+    for (final entry in entries) {
+      if (entry is! Map<String, Object?>) {
+        throw FormatException('$origin: every "files" entry must be an object');
+      }
+      final path = entry['path'];
+      if (path is! String || path.trim().isEmpty) {
+        throw FormatException('$origin: a file entry carries no "path"');
+      }
+      final file = MutationScope.normalizePath(path.trim());
+      files.add(file);
+      final mutations = entry['mutations'];
+      if (mutations == null) continue;
+      if (mutations is! List<Object?>) {
+        throw FormatException(
+          '$origin: the mutations of "$file" are not a list',
+        );
+      }
+      for (final mutation in mutations) {
+        if (mutation is! Map<String, Object?>) {
+          throw FormatException(
+            '$origin: every mutation of "$file" must be an object',
+          );
+        }
+        mutants.add(_mutant(file, mutation, origin));
+      }
+    }
+    mutants.sort((MutantResult a, MutantResult b) {
+      final byFile = a.file.compareTo(b.file);
+      if (byFile != 0) return byFile;
+      return (a.line ?? 0).compareTo(b.line ?? 0);
+    });
+    return JsonMutationReport(
+      grade: MutationGrade(mutants: mutants),
+      files: files,
+    );
+  }
+
+  /// One mutation [entry] of [file], with its verdict read from `status`.
+  static MutantResult _mutant(
+    String file,
+    Map<String, Object?> entry,
+    String origin,
+  ) {
+    final rawStatus = entry['status'];
+    if (rawStatus is! String) {
+      throw FormatException('$origin: a mutant of "$file" carries no status');
+    }
+    final status = rawStatus.replaceAll(RegExp(r'[-_]'), '').toLowerCase();
+    final bool killed;
+    final bool excluded;
+    switch (status) {
+      case 'killed' || 'detected':
+        killed = true;
+        excluded = false;
+      case 'survived' || 'undetected' || 'timeout' || 'notcovered':
+        killed = false;
+        excluded = false;
+      case 'excluded' || 'skipped':
+        killed = false;
+        excluded = true;
+      default:
+        throw FormatException(
+          '$origin: unknown mutant status "$rawStatus" in "$file"',
+        );
+    }
+    final line = entry['line'];
+    final mutator = entry['mutator'];
+    final detail = entry['detail'];
+    return MutantResult(
+      file: file,
+      mutator: mutator is String && mutator.isNotEmpty ? mutator : 'mutation',
+      line: line is int ? line : null,
+      killed: killed,
+      excluded: excluded,
+      detail: detail is String ? detail : '',
+    );
+  }
 }

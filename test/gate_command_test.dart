@@ -3018,6 +3018,49 @@ Future<void> main() async {
         expect(matching, 0);
       },
     );
+
+    test('--head-marker pins a JSON report to HEAD too', () async {
+      wsGit(<String>['init', '-q']);
+      wsCommit('one');
+      final marker = File('${project.path}/marker')
+        ..writeAsStringSync('deadbeef\n');
+      final report = File('${project.path}/structured.json')
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'files': <Object?>[
+              <String, Object?>{
+                'path': 'lib/a.dart',
+                'mutations': <Object?>[
+                  <String, Object?>{
+                    'line': 1,
+                    'mutator': 'm',
+                    'status': 'killed',
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+
+      final (mismatch, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--head-marker', marker.path],
+      );
+      expect(mismatch, 1);
+      expect(err, contains('the report does not match HEAD'));
+
+      final head =
+          (Process.runSync('git', <String>[
+                    'rev-parse',
+                    'HEAD',
+                  ], workingDirectory: project.path).stdout
+                  as String)
+              .trim();
+      marker.writeAsStringSync('$head\n');
+      final matching = await GateCommand(log: (_) {})
+          .run(<String>['--report', report.path, '--head-marker', marker.path]);
+      expect(matching, 0);
+    });
   });
 
   group('diff scoping', () {

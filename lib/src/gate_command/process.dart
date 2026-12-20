@@ -16,9 +16,10 @@ Future<int> _sweep(
   String outputDir,
   String packageDir, {
   bool dry = false,
+  List<String> engineArgs = const <String>[],
 }) => _runChildProcess(
   Platform.resolvedExecutable,
-  _sweepArguments(configPath, outputDir, dry: dry),
+  _sweepArguments(configPath, outputDir, dry: dry, engineArgs: engineArgs),
   workingDirectory: packageDir,
   timeout: _sweepTimeout(),
 );
@@ -198,17 +199,35 @@ List<int> _descendants(int pid) {
 /// Named and separate so the one thing that makes a census a census — the
 /// flag, not a substituted command — is asserted by a test rather than only
 /// reached through a real process.
+///
+/// [engineArgs] are forwarded verbatim, in the order the caller gave them, just
+/// before the config. The gate's own `-f all` is dropped when the caller
+/// forwards a format: two format flags would make the report's shape depend on
+/// which one `mutation_test` happens to honour last.
 List<String> _sweepArguments(
   String configPath,
   String outputDir, {
   bool dry = false,
+  List<String> engineArgs = const <String>[],
 }) => <String>[
   'run',
   'mutation_test',
   if (dry) '-d',
-  '-f',
-  'all',
+  if (!engineArgs.any(_isFormatArgument)) ...<String>['-f', 'all'],
   '-o',
   outputDir,
+  ...engineArgs,
   configPath,
 ];
+
+/// Whether [arg] sets `mutation_test`'s report format.
+///
+/// A short option takes its value joined (`-fjson`) or as the next token, and
+/// a long one takes it joined (`--format=json`) or after a space; all four
+/// spellings are the same decision, so all four are recognized. `--fail-fast-
+/// tests` and friends are not formats: only `-f` and `--format` match.
+bool _isFormatArgument(String arg) =>
+    arg == '-f' ||
+    (arg.startsWith('-f') && !arg.startsWith('--')) ||
+    arg == '--format' ||
+    arg.startsWith('--format=');
