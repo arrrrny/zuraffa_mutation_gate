@@ -602,4 +602,129 @@ void main() {
       expect(err, contains('not valid XML'));
     });
   });
+  group('the canonical certification caller', () {
+    test(
+      'init writes the post-merge + daily caller beside the PR one',
+      () async {
+        write('lib/src/a.dart', 'int a() => 1;\n');
+
+        final (code, _, _) = await run(<String>['init']);
+
+        expect(code, 0);
+        final caller = read('.github/workflows/mutation-certification.yml');
+        expect(
+          caller,
+          contains(
+            'uses: arrrrny/zuraffa_mutation_gate/.github/workflows/'
+            'reusable-certification.yml@master',
+          ),
+        );
+        expect(
+          caller,
+          contains(
+            'group: mutation-certification-'
+            r'${{ github.repository }}-${{ github.ref }}',
+          ),
+          reason: 'consecutive merges share one ref-scoped group',
+        );
+        expect(caller, contains('cancel-in-progress: true'));
+        expect(
+          caller,
+          contains(
+            r"""mode: ${{ github.event_name == 'push' && 'post-merge' || 'daily' }}""",
+          ),
+        );
+        expect(caller, contains('statuses: write'));
+        expect(caller, contains('schedule:'));
+        expect(caller, contains('workflow_dispatch:'));
+      },
+    );
+
+    test('--no-workflow writes neither caller', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+      expect(code, 0);
+      expect(
+        File('${project.path}/.github/workflows/mutation.yml').existsSync(),
+        isFalse,
+      );
+      expect(
+        File('${project.path}/.github/workflows/mutation-certification.yml')
+            .existsSync(),
+        isFalse,
+      );
+    });
+
+    test(
+      'an existing certification caller refuses init without --force',
+      () async {
+        write('lib/src/a.dart', 'int a() => 1;\n');
+        write('.github/workflows/mutation-certification.yml', 'name: mine\n');
+
+        final (code, _, err) = await run(<String>['init']);
+
+        expect(code, 2);
+        expect(err, contains('mutation-certification.yml already exists'));
+        expect(
+          File('${project.path}/mutation-scope.xml').existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test('sync --workflow writes a missing caller and repairs drift', () async {
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2"><files>'
+            '<file>lib/src/a.dart</file></files>'
+            '<commands><command group="test">dart test -j 2</command>'
+            '</commands></mutations>\n',
+      );
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (first, _, _) = await run(<String>['sync', '--workflow']);
+      expect(first, 0);
+      final canonical = read('.github/workflows/mutation-certification.yml');
+      expect(canonical, contains('cancel-in-progress: true'));
+
+      write(
+        '.github/workflows/mutation-certification.yml',
+        'name: hand edited\n',
+      );
+      final (second, _, _) = await run(<String>['sync', '--workflow']);
+      expect(second, 0);
+      expect(read('.github/workflows/mutation-certification.yml'), canonical);
+      expect(
+        read('.github/workflows/mutation.yml'),
+        contains('reusable-mutation.yml@master'),
+      );
+    });
+
+    test('sync --workflow --dry-run writes nothing', () async {
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2"><files>'
+            '<file>lib/src/a.dart</file></files>'
+            '<commands><command group="test">dart test -j 2</command>'
+            '</commands></mutations>\n',
+      );
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, lines, _) = await run(<String>[
+        'sync',
+        '--workflow',
+        '--dry-run',
+      ]);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('would write'));
+      expect(
+        File('${project.path}/.github/workflows/mutation-certification.yml')
+            .existsSync(),
+        isFalse,
+      );
+    });
+  });
 }

@@ -11,6 +11,44 @@ part of '../gate_command.dart';
 /// constructor can still name these, while the package exports only the two
 /// statics on `GateCommand` itself.
 
+/// Whether this process runs as hosted CI.
+///
+/// The same signal the mutation engine reads. A local shell never sets it, so
+/// a full local run has to be asked for by the person running it.
+bool get _hostedCi => Platform.environment['GITHUB_ACTIONS'] == 'true';
+
+/// The one refusal text for a local full-scope run without consent.
+///
+/// It names both ways out, because "refused" without an action is a dead end:
+/// prove a changed slice with `--changed-since`, or deliberately take the full
+/// run with `--allow-local-full`.
+const String _localFullRefusal =
+    'Local mutation is changed-scope by default. Pass --changed-since <ref> '
+    'for a Git-proven changed slice, or --allow-local-full to explicitly '
+    'permit this full local run. Hosted CI needs neither option.';
+
+/// The changed-slice/consent pair one sweep invocation is judged by.
+///
+/// A changed slice (`--changed-only`, `--changed-since`) is already bounded.
+/// A real full-scope sweep -- the whole scope, a shard of it, a measurement --
+/// needs an explicit per-invocation opt-in locally. A test's injected runner
+/// mutates nothing, so it is exempt; hosted CI sets GITHUB_ACTIONS and needs
+/// nothing.
+(bool, bool) _localScope(
+  ArgResults options, {
+  required List<String> engineArgs,
+  required bool injectedSweep,
+}) {
+  final changedSlice =
+      options.flag('changed-only') || options.option('changed-since') != null;
+  final needsLocalConsent =
+      !changedSlice &&
+      !_hostedCi &&
+      !options.flag('allow-local-full') &&
+      (engineArgs.isNotEmpty || !injectedSweep);
+  return (changedSlice, needsLocalConsent);
+}
+
 Future<int> _sweep(
   String configPath,
   String outputDir,

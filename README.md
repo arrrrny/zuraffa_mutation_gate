@@ -59,6 +59,29 @@ while a master/nightly sweep keeps the full scope by omitting the flag.
 nothing scoped, the run keeps the full scope and demands the evidence, exactly
 as the plain `--base` path does.
 
+### Local scope: changed by default, full only on request
+
+Local automation is changed-scope by default. A full-scope local sweep (the
+whole scope, a `--shard` of it, `measure`, or a whole-scope `--survey`) is
+refused **before** any source is mutated or test starts, with a message naming
+both ways out:
+
+```bash
+# the changed slice, proven from git
+dart run zuraffa_mutation_gate:zmutation_gate --changed-since origin/master --run
+
+# or take the full local run deliberately, once
+dart run zuraffa_mutation_gate:zmutation_gate --allow-local-full --run
+```
+
+`--changed-since <ref>` is the gate's spelling of the engine's: the files
+changed from the merge base of `<ref>` and HEAD through the working tree,
+swept as the changed slice. `--changed-only --base <ref>` is the same slice
+through the older spelling. The consent is per invocation: it is never read
+from a config file, an environment variable or a persisted default. Hosted CI
+(`GITHUB_ACTIONS=true`) needs neither flag, and a report-only grade, the dry
+census and the planning/emitting commands stay usable locally.
+
 `--fail-fast` stops a federated `--run` at the first failing package. Without
 it every package still runs and the whole report is printed, and the worst
 package exit code wins (`2` over `1`).
@@ -263,10 +286,13 @@ zmutation_gate sync [--workspace] [--dry-run]
 ```
 
 `init` writes the canonical `mutation-scope.xml` (the auto scope above),
-`.github/workflows/mutation.yml` (a ten-line caller of the reusable workflow)
-and, with `--weights`, the mutant-mass table measured by a census. It refuses
-to overwrite without `--force`, and `--force` is idempotent: the same tree
-writes the same bytes.
+`.github/workflows/mutation.yml` (a ten-line PR caller of the reusable
+workflow), `.github/workflows/mutation-certification.yml` (the post-merge +
+daily caller, with its shared concurrency group) and, with `--weights`, the
+mutant-mass table measured by a census. It refuses to overwrite without
+`--force`, and `--force` is idempotent: the same tree writes the same bytes.
+`sync --workflow` reconciles both callers with the canonical bytes (and
+`--dry-run` prints what it would write).
 
 `sync` updates the manifest in place: it adds newly created hand-written files,
 prunes entries whose file is gone (a ghost sweeps nothing and reports green over
@@ -291,7 +317,7 @@ jobs:
 
 Inputs: `mode` (`diff` | `sharded`), `auto-scope`, `auto-workspace`, `shards`,
 `min-kill-rate`, `aggregate-shards`, `base-ref`, `scope`, `weights`, `flutter`,
-`engine-args`. The optional `engine-args` string is split into engine arguments
+`engine-args`, `certify`. The optional `engine-args` string is split into engine arguments
 for both diff and sharded sweeps. Recommended fast PR defaults:
 `--select-tests=imports --fail-fast-tests --cache .dart_tool/mutation_cache -f json`.
 The grading steps read the format recorded by the sweep and select
@@ -305,7 +331,42 @@ resolves them all from the root. A pure-Dart caller keeps the Dart SDK.
 sweeps and grades each shard, then (with `aggregate-shards`) grades the
 downloaded artifacts together via `--aggregate-shards --shards <n>
 --expect-head <sha>`. Every sweeping job restores the tree it mutated with
-`tree-guard --restore`.
+`tree-guard --restore`. With `certify: true` (and a caller granting
+`statuses: write`) a passing aggregate posts a `mutation/certification` commit
+status on the exact HEAD it graded: `scope=full shards=<n>/<n> kill=100
+head=<sha> complete=true`. A failed, partial or canceled run posts nothing.
+
+### Hosted certification: one reusable workflow, three modes
+
+`.github/workflows/reusable-certification.yml` is the fleet's certification
+entrypoint:
+
+- `mode: changed` — the fast PR slice (the `diff` sweep).
+- `mode: post-merge` — full unit/coverage certification of the latest HEAD,
+  then the full-scope sharded sweep unless that exact HEAD was certified in
+  the last 24 hours.
+- `mode: daily` — the backstop sweep under the same 24-hour rule.
+
+The skip decision is `zmutation_gate certify`, and it is deliberately narrow:
+it skips **only** when a successful, complete, full-scope aggregate grade
+exists for the **exact current HEAD** and is less than `max-age-hours` (24)
+old. Missing evidence, a canceled or failed run, a changed-slice report, a
+partial shard set, a stale head marker and an expired grade all run the
+sweep:
+
+```bash
+# the decision on its own, against a statuses document
+gh api "repos/$REPO/commits/$HEAD/statuses?per_page=100" > statuses.json
+dart run zuraffa_mutation_gate:zmutation_gate certify \
+  --head "$HEAD" --statuses statuses.json --max-age-hours 24
+# -> run=true|false, reason=...
+```
+
+Evidence is selected per kind, never "the newest run": a newer changed-slice
+run cannot shadow an earlier merge's full grade, and cannot stand in for a
+missing one. The canonical caller keeps one ref-scoped concurrency group with
+`cancel-in-progress: true`, so consecutive merges cancel the superseded run --
+and a canceled run is never success evidence.
 
 ### The tree guard: the one authority for a clean sweep
 

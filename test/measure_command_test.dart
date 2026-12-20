@@ -204,7 +204,9 @@ void main() {
           injectedRunnerCalls += 1;
           return 0;
         },
-        globalExtra: <String>['--engine-arg=$marker'],
+        // A real full measurement locally: the explicit consent the
+        // changed-scope default requires (this test drives the real engine).
+        globalExtra: <String>['--allow-local-full', '--engine-arg=$marker'],
       );
       return code;
     }, stderr: () => _CapturedStdout(err));
@@ -264,7 +266,7 @@ void main() {
       worktreeRoot: worktreeRoot.path,
       runner: _sweep(),
       shards: 1,
-      globalExtra: <String>['--engine-arg=--format=json'],
+      globalExtra: <String>['--allow-local-full', '--engine-arg=--format=json'],
     );
 
     expect(code, 0, reason: lines.join('\n'));

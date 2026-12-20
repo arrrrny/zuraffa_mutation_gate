@@ -31,6 +31,16 @@ extension _GateCommandMeasure on GateCommand {
     } on FormatException catch (error) {
       return _usage(error.message);
     }
+    // A measurement sweeps the whole scope of every package, shard by shard:
+    // it is the local shard-fan-out entrypoint, so it needs the same explicit
+    // consent a full local sweep does. --progress only reports on an existing
+    // measurement and sweeps nothing.
+    if (!command.flag('progress') &&
+        !_hostedCi &&
+        !global.flag('allow-local-full') &&
+        (engineArgs.isNotEmpty || !_injectedSweep)) {
+      return _usage(_localFullRefusal);
+    }
     final scopeOption = global.option('config')!;
     final requested = command.multiOption('package');
     final packages = requested.isEmpty

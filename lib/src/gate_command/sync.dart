@@ -11,6 +11,13 @@ extension _GateCommandSync on GateCommand {
   /// else in the document -- comments, commands, package blocks -- is carried
   /// through byte for byte, and a manifest already in sync is not rewritten.
   Future<int> _sync(ArgResults command, ArgResults global, String root) async {
+    if (command.flag('workflow')) {
+      _syncCallerWorkflows(
+        root: root,
+        workspace: command.flag('workspace'),
+        dryRun: command.flag('dry-run'),
+      );
+    }
     final configPath = global.option('config')!;
     final manifestFile = File(_rooted(root, configPath));
     if (!manifestFile.existsSync()) {
@@ -94,6 +101,40 @@ extension _GateCommandSync on GateCommand {
       );
     }
     return 0;
+  }
+}
+
+/// Reconciles the canonical caller workflows with what the tree carries.
+///
+/// The PR caller and the post-merge/daily certification caller are shipped
+/// artifacts too: a hand-edited or missing one silently drops a whole lane
+/// (a repo with no certification caller never certifies its merges), so the
+/// canonical bytes are the contract and this rewrites anything else.
+extension _GateCommandSyncWorkflows on GateCommand {
+  void _syncCallerWorkflows({
+    required String root,
+    required bool workspace,
+    required bool dryRun,
+  }) {
+    final expected = <String, String>{
+      '.github/workflows/mutation.yml': _callerWorkflow(workspace: workspace),
+      '.github/workflows/mutation-certification.yml':
+          _certificationCallerWorkflow(),
+    };
+    for (final MapEntry<String, String> entry in expected.entries) {
+      final file = File(_rooted(root, entry.key));
+      if (file.existsSync() && file.readAsStringSync() == entry.value) {
+        log('mutation_gate: sync: ${entry.key} is canonical');
+        continue;
+      }
+      if (dryRun) {
+        log('mutation_gate: sync: would write ${entry.key}');
+        continue;
+      }
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(entry.value);
+      log('mutation_gate: sync: wrote ${entry.key}');
+    }
   }
 }
 
