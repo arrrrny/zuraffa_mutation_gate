@@ -160,8 +160,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: inputs.sdk != 'flutter'
         with:
           sdk: stable
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        if: inputs.sdk == 'flutter'
+        with:
+          channel: stable
       - run: dart pub get
       - id: decide
         name: Is a full-scope grade for this exact HEAD already fresh?
@@ -191,15 +196,19 @@ jobs:
           rm -f "$statuses" "$decision"
 
   mutation:
-    needs: [guard, decide]
+    needs: [guard, decide, unit]
     # A decide job that was skipped (changed mode) has no output, so the
-    # changed branch is judged first. A failed decide still certifies: the
-    # sweep is the safe default, never the skip.
+    # changed branch is judged first. A failed decide has no outputs either, so
+    # the condition tests the negative: only an explicit run=false skips the
+    # sweep, and the sweep stays the safe default. The unit suite gates it too:
+    # a post-merge certification never certifies a HEAD whose unit suite is
+    # red, because the next daily run would skip on that status.
     if: |
       always() && (
         needs.guard.outputs.mode == 'changed' ||
         (needs.guard.outputs.mode != 'changed' &&
-          needs.decide.outputs.run == 'true')
+          (needs.unit.result == 'success' || needs.unit.result == 'skipped') &&
+          needs.decide.outputs.run != 'false')
       )
     permissions:
       contents: read

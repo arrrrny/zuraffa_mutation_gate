@@ -75,9 +75,9 @@ dart run zuraffa_mutation_gate:zmutation_gate --allow-local-full --run
 ```
 
 `--changed-since <ref>` is the gate's spelling of the engine's: the files
-changed from the merge base of `<ref>` and HEAD through the working tree,
-swept as the changed slice. `--changed-only --base <ref>` is the same slice
-through the older spelling. The consent is per invocation: it is never read
+changed between the merge base of `<ref>` and HEAD and HEAD itself
+(`git diff merge-base(<ref>, HEAD)..HEAD`), swept as the changed slice.
+`--changed-only --base <ref>` is the same slice through the older spelling. The consent is per invocation: it is never read
 from a config file, an environment variable or a persisted default. Hosted CI
 (`GITHUB_ACTIONS=true`) needs neither flag, and a report-only grade, the dry
 census and the planning/emitting commands stay usable locally.

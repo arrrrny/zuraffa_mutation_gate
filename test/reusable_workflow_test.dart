@@ -48,11 +48,19 @@ void main() {
 
   test('permissions are explicit and minimal', () {
     final permissions = workflow['permissions'] as Map<Object?, Object?>;
-    // The only write is the certification status, and the input gates it.
-    expect(permissions, <Object?, Object?>{
-      'contents': 'read',
-      'statuses': 'write',
-    });
+    // The only write is the certification status, and it is scoped to the
+    // job that records it -- never to the shard jobs that execute mutated
+    // code and the caller's tests.
+    expect(permissions, <Object?, Object?>{'contents': 'read'});
+    final jobs = workflow['jobs'] as Map<Object?, Object?>;
+    final writers = <String>[
+      for (final MapEntry<Object?, Object?> job in jobs.entries)
+        if ('${(job.value as Map<Object?, Object?>)['permissions']}'.contains(
+          'statuses: write',
+        ))
+          '${job.key}',
+    ];
+    expect(writers, <String>['aggregate']);
   });
 
   test('every action is pinned to a commit', () {
@@ -727,11 +735,39 @@ mkdir -p "$out"
         expect('${passed['shards']}', contains('inputs.shards'));
         expect(
           '${mutation['if']}',
-          allOf(contains('needs.decide.outputs.run'), contains('always()')),
-          reason: 'a failed decision still sweeps: the run is the safe default',
+          allOf(
+            contains('needs.decide.outputs.run'),
+            contains("!= 'false'"),
+            contains('always()'),
+          ),
+          reason:
+              'a failed decision has no outputs, so only an explicit false '
+              'may skip the sweep: the run is the safe default',
         );
+        expect(
+          '${mutation['needs']}',
+          contains('unit'),
+          reason: 'a red unit suite must not certify the HEAD',
+        );
+        expect('${mutation['if']}', contains('needs.unit.result'));
       },
     );
+
+    test('decide provisions the SDK the caller certified with', () {
+      final uses = stepsOf('decide')
+          .where((Map<Object?, Object?> step) => step['uses'] != null)
+          .toList();
+      final dart = uses.singleWhere(
+        (Map<Object?, Object?> step) =>
+            '${step['uses']}'.startsWith('dart-lang/setup-dart@'),
+      );
+      final flutter = uses.singleWhere(
+        (Map<Object?, Object?> step) =>
+            '${step['uses']}'.startsWith('subosito/flutter-action@'),
+      );
+      expect(dart['if'], "inputs.sdk != 'flutter'");
+      expect(flutter['if'], "inputs.sdk == 'flutter'");
+    });
 
     test('post-merge runs the full unit suite and the optional coverage', () {
       final unit = certificationJobs['unit'] as Map<Object?, Object?>;

@@ -249,6 +249,19 @@ extension _GateCommandRun4 on GateCommand {
       effectiveConfig = shardConfig.path;
     }
 
+    // --require-report demands a report while --run sweeps instead of grading
+    // one, so this is answered BEFORE the federated branch below, which
+    // sweeps: a changed slice that fell back to the full scope (an empty diff
+    // with --require-report) would otherwise sweep every package locally
+    // without consent.
+    if (reportPath == null && options.flag('require-report')) {
+      stderr.writeln(
+        'mutation_gate: FAIL — no mutation report was supplied '
+        '(--require-report)',
+      );
+      return 1;
+    }
+
     // Federated routing: every mutant runs its OWN package's test command in
     // that package's directory. Grading the root suite for a sub-package mutant
     // reports a survivor that is only an import the root suite never had.
@@ -276,13 +289,6 @@ extension _GateCommandRun4 on GateCommand {
             root: root,
           ) ??
           2;
-    }
-    if (reportPath == null && options.flag('require-report')) {
-      stderr.writeln(
-        'mutation_gate: FAIL — no mutation report was supplied '
-        '(--require-report)',
-      );
-      return 1;
     }
 
     String? source;

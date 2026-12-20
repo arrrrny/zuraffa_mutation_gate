@@ -41,7 +41,7 @@ The shared 100% mutation gate for the Zuraffa v8 repos.
 ## Layout
 
 ```
-mutation-scope.xml              the package's own scope (rule 6)
+mutation-scope.xml              the package's own scope (rule 7)
 .github/workflows/reusable-mutation.yml
                                 the fleet's sweep: diff and sharded modes
 .github/workflows/reusable-certification.yml
