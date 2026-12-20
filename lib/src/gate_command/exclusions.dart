@@ -285,3 +285,52 @@ String _withFiles(String manifest, Iterable<String> files) {
   }
   return manifest.replaceFirst('</mutations>', '$block\n</mutations>');
 }
+
+extension _GateCommandInertExclusions on GateCommand {
+  /// Lists the exclusion proofs no scoped source matches any more.
+  ///
+  /// An exclusion is a proof of equivalence, so one that masks nothing is
+  /// stale: the mutant it was proved against is no longer excluded, or the
+  /// source moved and the proof needs re-deriving. `--strict` turns that into
+  /// a failure, the shape `--survey` already uses.
+  int _inertExclusions(
+    ArgResults options,
+    MutationScope scope,
+    List<String> scopeFiles,
+    String root,
+  ) {
+    final sources = <String, String>{
+      for (final path in scopeFiles)
+        if (File(_rooted(root, path)).existsSync())
+          path: File(_rooted(root, path)).readAsStringSync(),
+    };
+    final inert = scope.inertExclusions(
+      sources,
+      candidateFiles: _candidateFiles(root),
+    );
+    if (options.flag('json')) {
+      _logJson(<String, Object?>{
+        'checked': sources.length,
+        'proofs': scope.exclusions.length,
+        'inert': <Map<String, Object?>>[
+          for (final exclusion in inert)
+            <String, Object?>{
+              'pattern': exclusion.pattern,
+              'dotAll': exclusion.dotAll,
+              'reason': exclusion.reason,
+              'owner': exclusion.owner,
+            },
+        ],
+      });
+    } else {
+      for (final exclusion in inert) {
+        log('inert  $exclusion');
+      }
+      log(
+        'mutation_gate: ${inert.length} inert of ${scope.exclusions.length} '
+        'exclusion proof(s), ${sources.length} source(s) checked',
+      );
+    }
+    return options.flag('strict') && inert.isNotEmpty ? 1 : 0;
+  }
+}
