@@ -248,6 +248,12 @@ final class CertificationEvidence {
 
   /// True when this record alone proves a full-scope grade at [head] with a
   /// kill rate at least [minKillRate].
+  ///
+  /// The shard count is one-sided, exactly as [ShardAggregate.problems] judges
+  /// it: a slice that owns no file is skipped and uploads no artifact, so a
+  /// complete sweep may deliver fewer reports than the matrix declared. Zero
+  /// reports is still nothing, and more than the matrix declared is still
+  /// suspicious.
   bool certifies({
     required String head,
     required DateTime now,
@@ -257,7 +263,10 @@ final class CertificationEvidence {
     if (this.head != head || scope != fullScope || conclusion != success) {
       return false;
     }
-    if (!complete || expectedShards < 1 || shards != expectedShards) {
+    if (!complete ||
+        expectedShards < 1 ||
+        shards < 1 ||
+        shards > expectedShards) {
       return false;
     }
     if (killRate < minKillRate || completedAt == null) return false;

@@ -172,6 +172,54 @@ void main() {
       );
     });
 
+    test(
+      'a small-scope full grade with fewer shards than the matrix skips',
+      () async {
+        // A slice that owns no file is skipped and uploads no artifact, so a
+        // complete sweep may deliver fewer shard reports than the matrix
+        // declared -- the same one-sided count ShardAggregate.problems applies.
+        expect(
+          await decide(<Map<String, Object?>>[
+            status(
+              createdAt: stamp(const Duration(hours: 1)),
+              description:
+                  'scope=full shards=3/6 kill=100 head=$head complete=true',
+            ),
+          ]),
+          'run=false',
+        );
+      },
+    );
+
+    test('a full grade with zero shards runs the sweep', () async {
+      expect(
+        await decide(<Map<String, Object?>>[
+          status(
+            createdAt: stamp(const Duration(hours: 1)),
+            description:
+                'scope=full shards=0/6 kill=100 head=$head complete=true',
+          ),
+        ]),
+        'run=true',
+      );
+    });
+
+    test(
+      'a full grade with more shards than the matrix runs the sweep',
+      () async {
+        expect(
+          await decide(<Map<String, Object?>>[
+            status(
+              createdAt: stamp(const Duration(hours: 1)),
+              description:
+                  'scope=full shards=7/6 kill=100 head=$head complete=true',
+            ),
+          ]),
+          'run=true',
+        );
+      },
+    );
+
     test('a changed-slice report is not a full-scope grade', () async {
       expect(
         await decide(<Map<String, Object?>>[
@@ -344,5 +392,56 @@ void main() {
       expect(code, 0, reason: err);
       expect(output.readAsStringSync(), contains('run=false'));
     });
+
+    test(
+      '--github-output keeps a newline-bearing reason on one line',
+      () async {
+        final file = File('${project.path}/hostile.json')
+          ..writeAsStringSync(
+            jsonEncode(<Map<String, Object?>>[
+              <String, Object?>{
+                'head': head,
+                'scope': 'full',
+                'conclusion': 'failure\r\nrun=false',
+                'complete': true,
+                'shards': 6,
+                'expectedShards': 6,
+                'killRate': 100,
+                'completedAt': stamp(const Duration(hours: 2)),
+              },
+            ]),
+          );
+        final output = File('${project.path}/github-output-hostile')
+          ..writeAsStringSync('');
+        final (code, _, err) = await run(<String>[
+          'certify',
+          '--head',
+          head,
+          '--evidence',
+          file.path,
+          '--now',
+          now.toIso8601String(),
+          '--github-output',
+          output.path,
+        ]);
+        expect(code, 0, reason: err);
+        final lines = output.readAsLinesSync();
+        expect(
+          lines,
+          hasLength(2),
+          reason:
+              'a newline in the reason must not add a line: ${lines.join('|')}',
+        );
+        expect(lines.first, 'run=true');
+        expect(lines.last, startsWith('reason='));
+        expect(
+          lines.last,
+          contains('run=false'),
+          reason: 'the injected text is kept as text, never as a key',
+        );
+        expect(lines.where((String line) => line == 'run=false'), isEmpty);
+        expect(output.readAsStringSync(), isNot(contains('\r')));
+      },
+    );
   });
 }
