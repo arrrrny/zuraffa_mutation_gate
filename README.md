@@ -3,8 +3,9 @@
 The single 100% mutation gate for the Zuraffa v8 repos: `zorphy`, `zuraffa_core`
 and `zuraffa_codegen`. One scope model, one shard model, one grader.
 
-A repo keeps its `mutation-scope.xml` (the `mutation_test` format); this package
-reads it, partitions it, runs or reads the sweep, and grades the xunit report.
+A repo keeps its `mutation-scope.xml` (the `zuraffa_mutation_test` format);
+this package reads it, partitions it, runs or reads the sweep, and grades the
+xunit report.
 The repos then differ only in their manifest and their shard count.
 
 ## Install
@@ -139,8 +140,8 @@ gate already owns.
 
 `exclusions` is the bounded replacement for a per-repo `EXCLUDES=( ... )` array.
 A file is out of the sweep for exactly one honest reason — its sweep never
-returns, so `mutation_test` can never produce a verdict on it — and that reason
-is a measurement:
+returns, so `zuraffa_mutation_test` can never produce a verdict on it — and that
+reason is a measurement:
 
 ```bash
 # Every declared exclusion, with the verdict behind it. --strict fails an
@@ -308,8 +309,9 @@ downloaded artifacts together via `--aggregate-shards --shards <n>
 
 ### The tree guard: the one authority for a clean sweep
 
-`mutation_test` rewrites the source it judges in place, so a sweep that crashes,
-times out or is interrupted leaves a mutant behind — and a leftover mutant reads
+`zuraffa_mutation_test` rewrites the source it judges in place, so a sweep that
+crashes, times out or is interrupted leaves a mutant behind — and a leftover
+mutant reads
 as the ORIGINAL, so the real source is then reported as a survivor. The gate
 guards itself before every sweep, and the same guard is callable:
 

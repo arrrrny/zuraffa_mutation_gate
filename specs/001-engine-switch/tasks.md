@@ -53,10 +53,10 @@
 
 ## Phase 6: Final verification and pool handoff
 
-- [ ] T015 [A5] Run formatting, fatal-info analysis, API golden, focused tests, and the final full suite; record exact outputs
-- [ ] T016 [A5] Run `dart pub publish --dry-run` and inspect the final diff for scope and generated files
+- [x] T015 [A5] Run formatting, fatal-info analysis, API golden, focused tests, and the final full suite; record exact outputs
+- [x] T016 [A5] Run `dart pub publish --dry-run` and inspect the final diff for scope and generated files
 - [x] T017 [A5] Run the TDD audit and remediate any findings, or record an explicit evidence-based waiver
-- [ ] T018 Push the green branch, open a PR with command evidence and `Closes #66` as the last line, then settle the implementation pool task with the PR URL
+- [x] T018 Push the green branch, open a PR with command evidence and `Closes #66` as the last line, then settle the implementation pool task with the PR URL
 - [ ] T019 [A4] After pool merge, run the pristine production release and verify the new version resolves from pub.dev
 
 ## Dependencies & Execution Order

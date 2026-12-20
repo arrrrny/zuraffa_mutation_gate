@@ -267,9 +267,9 @@ final class JsonMutationReport {
     if (entries is! List<Object?>) {
       throw FormatException('$origin carries no "files" list');
     }
-    final mutants = <MutantResult>[];
+    final embedded = <MutantResult>[];
     final files = <String>{};
-    var blockedCount = 0;
+    var embeddedBlocked = 0;
     for (final entry in entries) {
       if (entry is! Map<String, Object?>) {
         throw FormatException('$origin: every "files" entry must be an object');
@@ -294,10 +294,15 @@ final class JsonMutationReport {
           );
         }
         final mutant = _mutant(file, mutation, origin);
-        mutants.add(mutant);
-        if (_isBlocked(mutation)) blockedCount += 1;
+        embedded.add(mutant);
+        if (_isBlocked(mutation)) embeddedBlocked += 1;
       }
     }
+    // One shape is the report: a document that carries the published
+    // top-level list AND per-file mutations (a transitional engine, or a
+    // hand-merged report) would otherwise count every mutant twice.
+    final mutants = <MutantResult>[];
+    var blockedCount = 0;
     final publishedMutants = document['mutants'];
     if (publishedMutants != null) {
       if (publishedMutants is! List<Object?>) {
@@ -321,6 +326,9 @@ final class JsonMutationReport {
         );
         if (_isBlocked(mutation)) blockedCount += 1;
       }
+    } else {
+      mutants.addAll(embedded);
+      blockedCount = embeddedBlocked;
     }
     mutants.sort((MutantResult a, MutantResult b) {
       final byFile = a.file.compareTo(b.file);

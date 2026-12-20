@@ -217,7 +217,9 @@ void main() {
       hasLength(2),
       reason: 'each shard must receive the forwarded option: $err',
     );
-  });
+    // A real engine sweep takes 7-25s and more on a loaded shared host: the
+    // 30s default would read host load as a code failure.
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('measure binds a JSON report when JSON format is forwarded', () async {
     _write(
@@ -273,7 +275,7 @@ void main() {
     expect(File('${artifact(0)}/mutation-run.head').existsSync(), isTrue);
     expect(File('${artifact(0)}/mutation-shard-files').existsSync(), isTrue);
     expect(lines.join('\n'), contains('1 mutant(s), 1 killed, 0 undetected'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('measure refuses gate-owned engine args before sweeping', () async {
     var swept = false;

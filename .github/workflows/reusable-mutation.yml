@@ -255,8 +255,16 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf mutation-out
-          read -r -a engine_args <<< "$ENGINE_ARGS"
-          format=all
+          read -r -a engine_args <<< "${ENGINE_ARGS//$'\n'/ }"
+          for argument in "${engine_args[@]}"; do
+            case "${argument%%=*}" in
+              -d|--dry|-o|--output|-o*)
+                echo "engine-args $argument is gate-owned: the gate decides the census/grade switch and the output directory it reads" >&2
+                exit 2
+                ;;
+            esac
+          done
+          format=
           for argument in "${engine_args[@]}"; do
             case "$argument" in
               -f|--format) format=next ;;
@@ -271,9 +279,8 @@ jobs:
             exit 2
           fi
           args=(-f all)
-          if [ "$format" != all ]; then args=(); fi
+          if [ -n "$format" ]; then args=(); fi
           dart run zuraffa_mutation_test "${args[@]}" -o mutation-out "${engine_args[@]}" changed-scope.xml
-          printf '%s\n' "$format" > mutation-out/engine-format
       - name: Grade the sweep
         if: always() && steps.changed.outputs.run == 'true'
         env:
@@ -281,7 +288,7 @@ jobs:
         run: |
           set -euo pipefail
           REPORT=mutation-out/mutation-test.xunit.xml
-          if [ "$(cat mutation-out/engine-format)" = json ]; then
+          if [ ! -f "$REPORT" ] && [ -f mutation-out/mutation-test-report.json ]; then
             REPORT=mutation-out/mutation-test-report.json
           fi
           dart run zuraffa_mutation_gate:zmutation_gate \
@@ -376,8 +383,16 @@ jobs:
           git rev-parse HEAD > shard-out/mutation-run.head
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config "shard-$SHARD.xml" --list-scope > shard-out/mutation-shard-files
-          read -r -a engine_args <<< "$ENGINE_ARGS"
-          format=all
+          read -r -a engine_args <<< "${ENGINE_ARGS//$'\n'/ }"
+          for argument in "${engine_args[@]}"; do
+            case "${argument%%=*}" in
+              -d|--dry|-o|--output|-o*)
+                echo "engine-args $argument is gate-owned: the gate decides the census/grade switch and the output directory it reads" >&2
+                exit 2
+                ;;
+            esac
+          done
+          format=
           for argument in "${engine_args[@]}"; do
             case "$argument" in
               -f|--format) format=next ;;
@@ -392,9 +407,8 @@ jobs:
             exit 2
           fi
           args=(-f all)
-          if [ "$format" != all ]; then args=(); fi
+          if [ -n "$format" ]; then args=(); fi
           dart run zuraffa_mutation_test "${args[@]}" -o shard-out "${engine_args[@]}" "shard-$SHARD.xml"
-          printf '%s\n' "$format" > shard-out/engine-format
       - name: Grade the shard
         if: always() && steps.emit.outputs.run == 'true'
         env:
@@ -403,7 +417,7 @@ jobs:
         run: |
           set -euo pipefail
           REPORT=shard-out/mutation-test.xunit.xml
-          if [ "$(cat shard-out/engine-format)" = json ]; then
+          if [ ! -f "$REPORT" ] && [ -f shard-out/mutation-test-report.json ]; then
             REPORT=shard-out/mutation-test-report.json
           fi
           dart run zuraffa_mutation_gate:zmutation_gate \

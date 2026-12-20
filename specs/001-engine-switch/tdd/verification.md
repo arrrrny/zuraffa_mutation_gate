@@ -6,8 +6,9 @@ verified_at: ea28272
 behaviors: 23
 proven: 18
 likely: 0
-test_after: 0
-no_test: 0
+test_after: 2 # zfa tdd verify: SAME_COMMIT (measure_plan.dart), EXISTING_TEST (mutation_grade.dart)
+no_test: 4 # zfa tdd verify: aggregate.dart, measure.dart, process.dart, tree_guard.dart
+waiver: "test-after waiver dated 2026-12-20, recorded in the PR body (zfa tdd verify 0/6 test-first)"
 high_smells: 0
 criteria_total: 5
 criteria_covered: 4

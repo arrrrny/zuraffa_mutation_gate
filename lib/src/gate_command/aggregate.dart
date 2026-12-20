@@ -66,10 +66,12 @@ extension _GateCommandAggregate1 on GateCommand {
       final source = report.readAsStringSync();
       final EvidenceGrade grade;
       final MutationGrade? structured;
+      Set<String>? jsonFiles;
       try {
         if (jsonReport != null) {
           final parsed = JsonMutationReport.parse(source, origin: report.path);
           structured = parsed.grade;
+          jsonFiles = parsed.files;
           grade = EvidenceGrade(
             tests: structured.mutants.length,
             failures: structured.survivors.length - parsed.blockedCount,
@@ -105,7 +107,14 @@ extension _GateCommandAggregate1 on GateCommand {
           );
           return 1;
         }
-        strictMissing.addAll(rows.withScope(shardFiles).zeroMutantFiles);
+        strictMissing.addAll(<String>[
+          // The JSON document names every swept file, a zero-mutant one
+          // included: a file it lists is covered even when it produced no
+          // mutant row. That is the same definition the single-report path
+          // uses (`_gradeStructured` subtracts `report.files` from the scope).
+          for (final file in rows.withScope(shardFiles).zeroMutantFiles)
+            if (jsonFiles == null || !jsonFiles.contains(file)) file,
+        ]);
       }
       shards.add(
         ShardEvidence(

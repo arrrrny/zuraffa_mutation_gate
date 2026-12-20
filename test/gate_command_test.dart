@@ -1414,6 +1414,84 @@ Mutation: if (a || b) return 1;
       },
     );
 
+    test('--strict trusts the JSON files list over the mutant rows', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      final dir = Directory('${reports.path}/mutation-shard-0')
+        ..createSync(recursive: true);
+      File('${dir.path}/mutation-test-report.json').writeAsStringSync('''
+{
+  "schemaVersion": 1,
+  "files": [
+    {"path": "lib/a.dart", "total": 1},
+    {"path": "lib/src/b.dart", "total": 0}
+  ],
+  "mutants": [
+    {"file": "lib/a.dart", "line": 1, "ruleId": "builtin.if", "status": "detected"}
+  ]
+}
+''');
+      File('${dir.path}/mutation-shard-files')
+          .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+      File('${dir.path}/mutation-run.head').writeAsStringSync('abc123\n');
+
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--aggregate-shards',
+        reports.path,
+        '--shards',
+        '1',
+        '--expect-head',
+        'abc123',
+        '--strict',
+      ]);
+
+      expect(code, 0, reason: lines.join('\n'));
+    });
+
+    test(
+      'a document carrying both JSON shapes counts each mutant once',
+      () async {
+        final reports = Directory('${project.path}/shards')
+          ..createSync(recursive: true);
+        final dir = Directory('${reports.path}/mutation-shard-0')
+          ..createSync(recursive: true);
+        File('${dir.path}/mutation-test-report.json').writeAsStringSync('''
+{
+  "schemaVersion": 1,
+  "files": [
+    {"path": "lib/a.dart", "mutations": [
+      {"line": 1, "mutator": "builtin.if", "status": "detected"}
+    ]},
+    {"path": "lib/src/b.dart", "total": 0}
+  ],
+  "mutants": [
+    {"file": "lib/a.dart", "line": 1, "ruleId": "builtin.if", "status": "detected"}
+  ]
+}
+''');
+        File('${dir.path}/mutation-shard-files')
+            .writeAsStringSync('lib/a.dart\nlib/src/b.dart\n');
+        File('${dir.path}/mutation-run.head').writeAsStringSync('abc123\n');
+
+        final lines = <String>[];
+        final code = await GateCommand(log: lines.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '1',
+          '--expect-head',
+          'abc123',
+        ]);
+
+        expect(code, 0, reason: lines.join('\n'));
+        expect(
+          lines.join('\n'),
+          contains('mutation-shard-0 — 1 mutants, 0 undetected, 0 blocked'),
+        );
+      },
+    );
+
     test('passes when every shard is fresh, complete and clean', () async {
       final reports = Directory('${project.path}/shards')
         ..createSync(recursive: true);
