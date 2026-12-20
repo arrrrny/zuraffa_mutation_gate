@@ -506,7 +506,8 @@ extension _GateCommandCertify on GateCommand {
     final output = command.option('github-output');
     if (output != null && output.trim().isNotEmpty) {
       File(_rooted(root, output.trim())).writeAsStringSync(
-        'run=${decision.shouldRun}\nreason=${decision.reason}\n',
+        'run=${decision.shouldRun}\n'
+        'reason=${_outputValue(decision.reason)}\n',
         mode: FileMode.append,
       );
     }
@@ -583,3 +584,12 @@ List<CertificationEvidence> _readStatuses(String path) {
         CertificationEvidence.fromStatus(row),
   ];
 }
+
+/// One `GITHUB_OUTPUT` value on one line.
+///
+/// The file is `key=value` lines, so a reason carrying a newline would end its
+/// line early and the rest would be read as a key of its own -- a run reason
+/// that could inject `run=false` and skip the sweep. Every CR/LF run collapses
+/// to one space; the text itself is kept.
+String _outputValue(String value) =>
+    value.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();

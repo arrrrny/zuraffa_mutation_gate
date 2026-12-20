@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -716,6 +717,69 @@ mkdir -p "$out"
         reason: 'an unreadable or failed decision certifies, never skips',
       );
       expect(script, contains(r'--github-output "$decision"'));
+    });
+
+    test('the statuses are paginated into one flat array', () async {
+      final step = stepsOf('decide')
+          .singleWhere((Map<Object?, Object?> step) => step['id'] == 'decide');
+      final script = step['run'] as String;
+      final dir = Directory.systemTemp.createTempSync('certification_pages_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final bin = Directory('${dir.path}/bin')..createSync();
+      final seen = '${dir.path}/statuses-seen.json';
+      final output = File('${dir.path}/github-output')..writeAsStringSync('');
+      // `gh api --paginate` prints one JSON document per page; `--slurp`
+      // wraps them in an outer array. Two pages, so the gate must receive
+      // one flat array of two rows, never the nested pages.
+      File('${bin.path}/gh').writeAsStringSync(r'''#!/bin/bash
+case "$*" in
+  *--paginate*--slurp*)
+    printf '%s' '[[{"sha":"aaa"}],[{"sha":"bbb"}]]' ;;
+  *--paginate*)
+    printf '%s' '[{"sha":"aaa"}][{"sha":"bbb"}]' ;;
+  *)
+    echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+''');
+      // The gate stub records the statuses document and the decision it wrote.
+      File('${bin.path}/dart').writeAsStringSync('''
+#!/bin/bash
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    --statuses) cp "\$2" "$seen"; shift 2 ;;
+    --github-output) printf 'run=false\\nreason=fresh\\n' > "\$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+''');
+      Process.runSync('chmod', <String>[
+        '+x',
+        '${bin.path}/gh',
+        '${bin.path}/dart',
+      ]);
+      final result = await Process.run(
+        'bash',
+        <String>['-c', script],
+        workingDirectory: dir.path,
+        environment: <String, String>{
+          ...Platform.environment,
+          'PATH': '${bin.path}:${Platform.environment['PATH']}',
+          'GITHUB_REPOSITORY': 'arrrrny/zuraffa_mutation_gate',
+          'GITHUB_SHA': 'abcdef',
+          'GITHUB_OUTPUT': output.path,
+          'MAX_AGE_HOURS': '24',
+        },
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+      expect(
+        File(seen).existsSync(),
+        isTrue,
+        reason: 'the step never handed the gate a statuses document',
+      );
+      final document =
+          jsonDecode(File(seen).readAsStringSync()) as List<Object?>;
+      expect(document, hasLength(2), reason: 'both pages, one flat array');
+      expect(output.readAsStringSync(), contains('run=false'));
     });
 
     test(

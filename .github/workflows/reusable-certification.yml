@@ -177,7 +177,13 @@ jobs:
           set -uo pipefail
           statuses="$(mktemp)"
           decision="$(mktemp)"
-          if ! gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" > "$statuses"; then
+          # A commit can carry more than one page of statuses, and the
+          # certification marker may be on any page: `--paginate` walks them
+          # all, `--slurp` collects the page arrays, and jq flattens them into
+          # the one flat array the gate reads. `add // []` keeps an empty
+          # commit an empty array instead of null.
+          if ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" \
+              | jq 'add // []' > "$statuses"; then
             echo "could not read the commit statuses; certifying" >&2
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "reason=no evidence readable" >> "$GITHUB_OUTPUT"
