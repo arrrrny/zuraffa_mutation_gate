@@ -21,6 +21,23 @@ ArgParser _buildParser() => ArgParser()
     help: 'Diff base ref. Gates only when the diff touches the scope.',
   )
   ..addOption('head', defaultsTo: 'HEAD', help: 'Diff head ref.')
+  ..addOption(
+    'changed-since',
+    help:
+        'Git ref proving the changed slice a local sweep runs: the files '
+        'changed from its merge base through HEAD. Local automation is '
+        'changed-scope by default; this is the ref that proves the slice, the '
+        'gate counterpart of the engine\'s --changed-since.',
+  )
+  ..addFlag(
+    'allow-local-full',
+    negatable: false,
+    help:
+        'Explicitly permit a full-scope local mutation run. Without it a local '
+        'sweep of the whole scope (or a shard of it) is refused before any '
+        'source is mutated or test starts; hosted CI needs no opt-in. Never '
+        'read from config or environment: one invocation, one consent.',
+  )
   ..addFlag(
     'changed-only',
     negatable: false,
@@ -364,6 +381,7 @@ ArgParser _buildParser() => ArgParser()
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
+  ..addCommand('certify', _certifyParser())
   ..addCommand(
     'ratchet',
     ArgParser()
@@ -453,6 +471,14 @@ ArgParser _buildParser() => ArgParser()
         'workspace',
         negatable: false,
         help: 'Discover the federated packages under packages/ too.',
+      )
+      ..addFlag(
+        'workflow',
+        negatable: false,
+        help:
+            'Also reconcile the canonical caller workflows '
+            '(.github/workflows/mutation.yml and '
+            'mutation-certification.yml).',
       )
       ..addFlag(
         'dry-run',

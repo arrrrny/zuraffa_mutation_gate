@@ -48,7 +48,19 @@ void main() {
 
   test('permissions are explicit and minimal', () {
     final permissions = workflow['permissions'] as Map<Object?, Object?>;
+    // The only write is the certification status, and it is scoped to the
+    // job that records it -- never to the shard jobs that execute mutated
+    // code and the caller's tests.
     expect(permissions, <Object?, Object?>{'contents': 'read'});
+    final jobs = workflow['jobs'] as Map<Object?, Object?>;
+    final writers = <String>[
+      for (final MapEntry<Object?, Object?> job in jobs.entries)
+        if ('${(job.value as Map<Object?, Object?>)['permissions']}'.contains(
+          'statuses: write',
+        ))
+          '${job.key}',
+    ];
+    expect(writers, <String>['aggregate']);
   });
 
   test('every action is pinned to a commit', () {
@@ -64,6 +76,13 @@ void main() {
         reason: '$action is not pinned to a 40-hex commit',
       );
     }
+  });
+
+  test('the certification is an explicit, opt-in input', () {
+    final input = inputs['certify'] as Map<Object?, Object?>?;
+    expect(input, isNotNull);
+    expect(input!['type'], 'boolean');
+    expect(input['default'], isFalse);
   });
 
   test('the sharded path aggregates its artifacts', () {
@@ -584,6 +603,194 @@ mkdir -p "$out"
             'every sweeping job reads this output: a null keeps the Dart '
             'step running and the Flutter step off for a Flutter caller',
       );
+    });
+  });
+  group('hosted certification evidence', () {
+    List<Map<Object?, Object?>> stepsOf(String job) {
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+      final steps =
+          (jobs[job] as Map<Object?, Object?>)['steps'] as List<Object?>;
+      return steps.cast<Map<Object?, Object?>>();
+    }
+
+    test('the status is posted after the aggregate, never before it', () {
+      final names = stepsOf('aggregate')
+          .map((Map<Object?, Object?> step) => '${step['name']}')
+          .toList();
+      final gradeAt = names.indexWhere(
+        (String name) => name.startsWith('Grade every shard'),
+      );
+      final evidenceAt = names.indexWhere(
+        (String name) => name.startsWith('Record the full-scope'),
+      );
+      expect(gradeAt, greaterThanOrEqualTo(0));
+      expect(
+        evidenceAt,
+        greaterThan(gradeAt),
+        reason: 'the status IS the verdict: it cannot be written before it',
+      );
+      final step = stepsOf('aggregate')[evidenceAt];
+      expect(
+        '${step['if']}',
+        allOf(contains('success()'), contains('inputs.certify')),
+        reason: 'a failed or unrequested aggregate certifies nothing',
+      );
+      final script = step['run'] as String;
+      expect(script, contains('mutation/certification'));
+      expect(script, contains('scope=full'));
+      expect(script, contains('complete=true'));
+      expect(script, contains(r'head=$head'));
+      expect(script, contains('gh api -X POST'));
+    });
+  });
+
+  group('reusable-certification.yml', () {
+    late String certificationSource;
+    late Map<Object?, Object?> certification;
+    late Map<Object?, Object?> certificationInputs;
+    late Map<Object?, Object?> certificationJobs;
+
+    setUpAll(() async {
+      final root = await _packageRoot();
+      certificationSource = File(
+        '$root/.github/workflows/reusable-certification.yml',
+      ).readAsStringSync();
+      certification = loadYaml(certificationSource) as Map<Object?, Object?>;
+      final call =
+          (certification['on'] ?? certification[true]) as Map<Object?, Object?>;
+      certificationInputs =
+          (call['workflow_call'] as Map<Object?, Object?>)['inputs']
+              as Map<Object?, Object?>;
+      certificationJobs = certification['jobs'] as Map<Object?, Object?>;
+    });
+
+    List<Map<Object?, Object?>> stepsOf(String job) =>
+        ((certificationJobs[job] as Map<Object?, Object?>)['steps']
+                as List<Object?>)
+            .cast<Map<Object?, Object?>>();
+
+    test('is a workflow_call over the three certification modes', () {
+      expect(
+        certificationInputs.keys,
+        containsAll(<String>[
+          'mode',
+          'shards',
+          'max-age-hours',
+          'unit-command',
+          'coverage-command',
+        ]),
+      );
+      expect(
+        (certificationInputs['mode'] as Map<Object?, Object?>)['default'],
+        'changed',
+      );
+      expect(
+        (certificationInputs['max-age-hours']
+            as Map<Object?, Object?>)['default'],
+        24,
+      );
+      final guard = stepsOf('guard').single;
+      final script = guard['run'] as String;
+      for (final mode in <String>['changed', 'post-merge', 'daily']) {
+        expect(script, contains(mode));
+      }
+    });
+
+    test('the decision reads the exact HEAD and defaults to running', () {
+      final decide = (certificationJobs['decide'] as Map<Object?, Object?>);
+      expect('${decide['if']}', contains("'changed'"));
+      final step = stepsOf('decide')
+          .singleWhere((Map<Object?, Object?> step) => step['id'] == 'decide');
+      final script = step['run'] as String;
+      expect(
+        script,
+        contains(r'commits/$GITHUB_SHA/statuses'),
+        reason: 'statuses of the exact HEAD, never the branch tip by name',
+      );
+      expect(script, contains(r'--head "$GITHUB_SHA"'));
+      expect(script, contains(r'--max-age-hours "$MAX_AGE_HOURS"'));
+      expect(script, contains('certify'));
+      expect(
+        script,
+        contains('run=true'),
+        reason: 'an unreadable or failed decision certifies, never skips',
+      );
+      expect(script, contains(r'--github-output "$decision"'));
+    });
+
+    test(
+      'the full sweep is the certification, and changed mode is a slice',
+      () {
+        final mutation = certificationJobs['mutation'] as Map<Object?, Object?>;
+        expect(mutation['uses'], './.github/workflows/reusable-mutation.yml');
+        final passed = mutation['with'] as Map<Object?, Object?>;
+        expect(
+          '${passed['certify']}',
+          contains("mode != 'changed'"),
+          reason:
+              'only a full sweep certifies; a changed slice is not evidence',
+        );
+        expect('${passed['mode']}', contains("'diff'"));
+        expect('${passed['mode']}', contains("'sharded'"));
+        expect('${passed['shards']}', contains('inputs.shards'));
+        expect(
+          '${mutation['if']}',
+          allOf(
+            contains('needs.decide.outputs.run'),
+            contains("!= 'false'"),
+            contains('always()'),
+          ),
+          reason:
+              'a failed decision has no outputs, so only an explicit false '
+              'may skip the sweep: the run is the safe default',
+        );
+        expect(
+          '${mutation['needs']}',
+          contains('unit'),
+          reason: 'a red unit suite must not certify the HEAD',
+        );
+        expect('${mutation['if']}', contains('needs.unit.result'));
+      },
+    );
+
+    test('decide provisions the SDK the caller certified with', () {
+      final uses = stepsOf('decide')
+          .where((Map<Object?, Object?> step) => step['uses'] != null)
+          .toList();
+      final dart = uses.singleWhere(
+        (Map<Object?, Object?> step) =>
+            '${step['uses']}'.startsWith('dart-lang/setup-dart@'),
+      );
+      final flutter = uses.singleWhere(
+        (Map<Object?, Object?> step) =>
+            '${step['uses']}'.startsWith('subosito/flutter-action@'),
+      );
+      expect(dart['if'], "inputs.sdk != 'flutter'");
+      expect(flutter['if'], "inputs.sdk == 'flutter'");
+    });
+
+    test('post-merge runs the full unit suite and the optional coverage', () {
+      final unit = certificationJobs['unit'] as Map<Object?, Object?>;
+      expect('${unit['if']}', contains("'post-merge'"));
+      final scripts = stepsOf('unit')
+          .map((Map<Object?, Object?> step) => '${step['run']}')
+          .join('\n');
+      expect(scripts, contains(r'bash -c "$UNIT_COMMAND"'));
+      expect(scripts, contains(r'bash -c "$COVERAGE_COMMAND"'));
+    });
+
+    test('every action is pinned to a commit', () {
+      final uses = RegExp(
+        r'^\s*(?:-\s+)?uses:\s*(\S+)',
+        multiLine: true,
+      ).allMatches(certificationSource).map((RegExpMatch m) => m.group(1)!);
+      var count = 0;
+      for (final action in uses) {
+        if (action.startsWith('./')) continue;
+        count += 1;
+        expect(action, matches(RegExp(r'@[0-9a-f]{40}$')));
+      }
+      expect(count, greaterThan(0));
     });
   });
 }

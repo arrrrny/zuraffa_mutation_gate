@@ -146,3 +146,318 @@ final class ShardAggregate {
     return problems;
   }
 }
+
+/// The commit-status context a hosted full-scope certification posts.
+///
+/// One context for both scopes: the `scope=` field of the description is what
+/// separates a full aggregate grade from a changed-slice one, so a newer diff
+/// run can never shadow an earlier full grade by having its own context.
+const String certificationContext = 'mutation/certification';
+
+/// One hosted certification record.
+///
+/// It is what a full-scope aggregate leaves behind: the commit the shards were
+/// swept at, the scope they covered, the run's conclusion, whether the report
+/// was complete, how many shards of how many declared, and the kill rate. The
+/// daily decision reads these and nothing else -- a run's mere existence is
+/// not a grade.
+final class CertificationEvidence {
+  /// The scope value of a whole-manifest sweep.
+  static const String fullScope = 'full';
+
+  /// The conclusion of a passing run.
+  static const String success = 'success';
+
+  /// The commit the shards actually swept (`mutation-run.head`), never the
+  /// commit the workflow merely ran on.
+  final String head;
+
+  /// `full` for a whole-scope aggregate grade, `changed` for a diff slice.
+  final String scope;
+
+  /// `success` only when the run's own verdict was a pass.
+  final String conclusion;
+
+  /// Whether the aggregate saw every declared shard and a complete report.
+  final bool complete;
+
+  /// Shard reports the aggregate actually graded.
+  final int shards;
+
+  /// Shards the matrix declared.
+  final int expectedShards;
+
+  /// Percentage of mutants killed, 0..100.
+  final int killRate;
+
+  /// When the run finished, or null when the record carries no time.
+  final DateTime? completedAt;
+
+  const CertificationEvidence({
+    required this.head,
+    required this.scope,
+    required this.conclusion,
+    required this.complete,
+    required this.shards,
+    required this.expectedShards,
+    required this.killRate,
+    required this.completedAt,
+  });
+
+  /// Reads one structured evidence row.
+  ///
+  /// Every unreadable or absent field takes the value that cannot certify --
+  /// an unknown scope, a non-success conclusion, an incomplete report, zero
+  /// shards, no time -- so a malformed row is a reason to run, never a skip.
+  factory CertificationEvidence.fromJson(Map<String, Object?> json) {
+    final rawShards = json['shards'];
+    final pair = rawShards is String ? _shardPair(rawShards) : null;
+    return CertificationEvidence(
+      head: _text(json['head']),
+      scope: _text(json['scope']),
+      conclusion: _text(json['conclusion'] ?? json['state']),
+      complete: json['complete'] == true,
+      shards: rawShards is int ? rawShards : pair?.$1 ?? 0,
+      expectedShards: _integer(json['expectedShards']) ?? pair?.$2 ?? 0,
+      killRate: _integer(json['killRate'] ?? json['kill']) ?? 0,
+      completedAt: _time(json['completedAt'] ?? json['created_at']),
+    );
+  }
+
+  /// Reads one GitHub commit-status row.
+  ///
+  /// The description is the machine-readable record
+  /// (`scope=full shards=6/6 kill=100 head=<sha> complete=true`), because a
+  /// status has one state and the decision needs to tell a full aggregate
+  /// grade from a changed slice, a partial report and a stale marker.
+  factory CertificationEvidence.fromStatus(Map<String, Object?> status) {
+    final fields = _descriptionFields(_text(status['description']));
+    final (shards, expected) = _shardPair(fields['shards'] ?? '');
+    final state = _text(status['state']);
+    return CertificationEvidence(
+      head: fields['head'] ?? '',
+      scope: fields['scope'] ?? '',
+      conclusion: state == success ? success : state,
+      complete: fields['complete'] == 'true',
+      shards: shards,
+      expectedShards: expected,
+      killRate: int.tryParse(fields['kill'] ?? '') ?? 0,
+      completedAt: _time(status['created_at']),
+    );
+  }
+
+  /// True when this record alone proves a full-scope grade at [head] with a
+  /// kill rate at least [minKillRate].
+  bool certifies({
+    required String head,
+    required DateTime now,
+    required Duration maxAge,
+    required int minKillRate,
+  }) {
+    if (this.head != head || scope != fullScope || conclusion != success) {
+      return false;
+    }
+    if (!complete || expectedShards < 1 || shards != expectedShards) {
+      return false;
+    }
+    if (killRate < minKillRate || completedAt == null) return false;
+    final age = now.difference(completedAt!);
+    return !age.isNegative && age < maxAge;
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'head': head,
+    'scope': scope,
+    'conclusion': conclusion,
+    'complete': complete,
+    'shards': shards,
+    'expectedShards': expectedShards,
+    'killRate': killRate,
+    if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+  };
+}
+
+/// The answer the daily caller branches on, with the reason it reached it.
+final class CertificationDecision {
+  /// True when a full sweep must run.
+  final bool shouldRun;
+
+  /// Why, in one line: which record proved freshness, or what is missing.
+  final String reason;
+
+  /// The record that justified a skip, or null when the sweep runs.
+  final CertificationEvidence? certifying;
+
+  const CertificationDecision({
+    required this.shouldRun,
+    required this.reason,
+    this.certifying,
+  });
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'run': shouldRun,
+    'reason': reason,
+    if (certifying != null) 'evidence': certifying!.toJson(),
+  };
+}
+
+/// Whether the daily sweep may skip: only a successful, complete, full-scope
+/// aggregate grade for the exact [head], less than [maxAge] old.
+///
+/// The selection is per evidence kind, not "the newest run": a newer
+/// changed-slice report is simply not a candidate, so it cannot erase an
+/// earlier merge's full grade -- and when no full grade exists it cannot stand
+/// in for one either. Canceled and failed runs never count, a partial shard set
+/// never counts, and a record swept at another commit never counts.
+CertificationDecision decideCertification({
+  required String head,
+  required DateTime now,
+  required Iterable<CertificationEvidence> evidence,
+  Duration maxAge = const Duration(hours: 24),
+  int minKillRate = 100,
+}) {
+  final records = evidence.toList();
+  final forHead = <CertificationEvidence>[
+    for (final record in records)
+      if (record.head == head) record,
+  ];
+  final fresh =
+      <CertificationEvidence>[
+        for (final record in forHead)
+          if (record.certifies(
+            head: head,
+            now: now,
+            maxAge: maxAge,
+            minKillRate: minKillRate,
+          ))
+            record,
+      ]..sort(
+        (CertificationEvidence a, CertificationEvidence b) =>
+            b.completedAt!.compareTo(a.completedAt!),
+      );
+  if (fresh.isNotEmpty) {
+    final best = fresh.first;
+    final age = now.difference(best.completedAt!).inMinutes;
+    return CertificationDecision(
+      shouldRun: false,
+      reason:
+          'fresh full-scope grade for $head completed ${age}m ago '
+          '(kill rate ${best.killRate}%)',
+      certifying: best,
+    );
+  }
+
+  if (records.isEmpty) {
+    return const CertificationDecision(
+      shouldRun: true,
+      reason: 'no certification evidence was provided',
+    );
+  }
+  if (forHead.isEmpty) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason:
+          'no certification evidence for $head (${records.length} record(s) '
+          'name other commits)',
+    );
+  }
+  final full =
+      <CertificationEvidence>[
+        for (final record in forHead)
+          if (record.scope == CertificationEvidence.fullScope) record,
+      ]..sort(
+        (CertificationEvidence a, CertificationEvidence b) =>
+            (b.completedAt ?? DateTime.utc(0)).compareTo(
+              a.completedAt ?? DateTime.utc(0),
+            ),
+      );
+  if (full.isEmpty) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason:
+          'only changed-slice reports exist for $head; a full-scope '
+          'aggregate grade is required',
+    );
+  }
+  final latest = full.first;
+  final at = latest.completedAt;
+  if (latest.conclusion != CertificationEvidence.success) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason:
+          'the latest full-scope grade for $head did not succeed '
+          '(${latest.conclusion.isEmpty ? 'unknown' : latest.conclusion})',
+    );
+  }
+  if (!latest.complete ||
+      latest.expectedShards < 1 ||
+      latest.shards != latest.expectedShards) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason:
+          'the full-scope grade for $head is partial '
+          '(${latest.shards}/${latest.expectedShards} shards, '
+          'complete=${latest.complete})',
+    );
+  }
+  if (latest.killRate < minKillRate) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason:
+          'the full-scope grade for $head has a ${latest.killRate}% kill '
+          'rate, below $minKillRate%',
+    );
+  }
+  if (at == null) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason: 'the full-scope grade for $head carries no completion time',
+    );
+  }
+  final age = now.difference(at);
+  if (age.isNegative) {
+    return CertificationDecision(
+      shouldRun: true,
+      reason:
+          'the full-scope grade for $head is dated after the evaluation time',
+    );
+  }
+  return CertificationDecision(
+    shouldRun: true,
+    reason:
+        'the latest full-scope grade for $head is ${age.inHours}h old, at or '
+        'beyond the ${maxAge.inHours}h bound',
+  );
+}
+
+String _text(Object? value) => value is String ? value.trim() : '';
+
+int? _integer(Object? value) => switch (value) {
+  int number => number,
+  String text => int.tryParse(text.trim()),
+  _ => null,
+};
+
+DateTime? _time(Object? value) {
+  if (value is! String) return null;
+  final parsed = DateTime.tryParse(value.trim());
+  return parsed?.toUtc();
+}
+
+/// `6/6` -> (6, 6); anything else -> (0, 0).
+(int, int) _shardPair(String raw) {
+  final match = RegExp(r'^\s*(\d+)\s*/\s*(\d+)\s*$').firstMatch(raw);
+  if (match == null) return (0, 0);
+  return (int.parse(match.group(1)!), int.parse(match.group(2)!));
+}
+
+/// The `key=value` tokens of a status description.
+Map<String, String> _descriptionFields(String description) {
+  final fields = <String, String>{};
+  for (final token in description.split(RegExp(r'\s+'))) {
+    final at = token.indexOf('=');
+    if (at <= 0 || at == token.length - 1) continue;
+    fields[token.substring(0, at)] = token.substring(at + 1);
+  }
+  return fields;
+}

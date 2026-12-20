@@ -123,6 +123,14 @@ final class GateCommand {
   /// How a probe sweeps one file, bounded by the probe's own timeout.
   final ProbeRunner probeRunner;
 
+  /// Whether the sweep was injected by a test instead of being the real
+  /// local process.
+  ///
+  /// The local-scope guard exists to stop a real local full sweep before it
+  /// mutates anything; a test's fake runner mutates nothing, so it is exempt.
+  /// A production `GateCommand` never sets these.
+  final bool _injectedSweep;
+
   GateCommand({
     SweepRunner? sweepRunner,
     SweepRunner? drySweepRunner,
@@ -137,7 +145,8 @@ final class GateCommand {
        log = log ?? stdout.writeln,
        issueBackend = issueBackend ?? const GhSurvivorIssueBackend(),
        invocationDirectory = invocationDirectory ?? _currentDirectory,
-       probeRunner = probeRunner ?? _probeSweep;
+       probeRunner = probeRunner ?? _probeSweep,
+       _injectedSweep = sweepRunner != null;
 
   static Directory _currentDirectory() => Directory.current;
 
@@ -261,6 +270,7 @@ final class GateCommand {
       'measure' => _measure(command, options, root),
       'issues' => _fileIssues(command, root),
       'exclusions' => _exclusions(command, root),
+      'certify' => _certify(command, root),
       _ => _usage('unknown command ${command.name}'),
     };
   }
@@ -269,6 +279,12 @@ final class GateCommand {
   /// resolved against.
   Future<int> _execute(ArgResults options, String root) async {
     final engineArgs = _engineArguments(options);
+    if (options.option('changed-since') != null &&
+        options.option('base') != null) {
+      return _usage(
+        '--changed-since and --base select the same diff; pass one',
+      );
+    }
     final autoScope = options.flag('auto-scope');
     var configPath = options.option('config')!;
     String? autoManifest;
@@ -376,6 +392,12 @@ final class GateCommand {
       return _usage('--allow-dirty applies to --measure-weights only');
     }
     if (options.flag('survey')) {
+      if (options.multiOption('file').isEmpty &&
+          !_hostedCi &&
+          !options.flag('allow-local-full') &&
+          !_injectedSweep) {
+        return _usage(_localFullRefusal);
+      }
       return _survey(
         options.multiOption('file'),
         options.multiOption('command'),

@@ -34,6 +34,11 @@ bool _underLibPaths(String path, List<String> libPaths) =>
 /// The bound on one git call: a wedged git must not hang the gate.
 const Duration _gitTimeout = Duration(seconds: 60);
 
+/// The ref the diff is taken against: `--changed-since` proves a changed slice
+/// exactly as `--base` does, and is the local default's spelling.
+String? _diffBase(ArgResults options) =>
+    options.option('changed-since') ?? options.option('base');
+
 extension _GateCommandShardPlan2 on GateCommand {
   /// `git diff --name-only merge-base(base, head)..head`, or null when git
   /// refuses the range.
@@ -245,7 +250,7 @@ extension _GateCommandShardPlan4 on GateCommand {
     List<String> scopeFiles,
     String root,
   ) async {
-    final base = options.option('base');
+    final base = _diffBase(options);
     if (base == null) {
       return _usage('--emit-changed-config needs --base (and --head)');
     }
@@ -389,7 +394,7 @@ extension _GateCommandShardPlan5 on GateCommand {
     List<String> scopeFiles,
     String root,
   ) async {
-    final base = options.option('base')!;
+    final base = _diffBase(options)!;
     final head = options.option('head')!;
     final changed = await _changedFiles(base, head, root);
     if (changed == null) {
@@ -435,8 +440,11 @@ extension _GateCommandShardPlan5 on GateCommand {
     List<String> scopeFiles,
     String root,
   ) async {
-    if (!options.flag('changed-only')) return (null, scopeFiles);
-    if (options.option('base') == null) {
+    final changedSince = options.option('changed-since');
+    if (!options.flag('changed-only') && changedSince == null) {
+      return (null, scopeFiles);
+    }
+    if (_diffBase(options) == null) {
       return (_usage('--changed-only needs --base (and --head)'), scopeFiles);
     }
     final slice = await _diffSlice(options, configPath, scopeFiles, root);

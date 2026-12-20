@@ -18,6 +18,34 @@ String _callerWorkflow({required bool workspace}) =>
     '      auto-scope: true\n'
     '${workspace ? '      auto-workspace: true\n' : ''}';
 
+/// The post-merge + daily caller `init` scaffolds beside the PR one.
+///
+/// One workflow certifies the cumulative default-branch HEAD after every merge
+/// and runs daily as the backstop; the shared concurrency group cancels a
+/// superseded run on the same ref (a canceled run is never success evidence),
+/// and the reusable workflow decides from the exact HEAD's statuses whether a
+/// full sweep is still owed.
+String _certificationCallerWorkflow() => r'''name: mutation certification
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+concurrency:
+  group: mutation-certification-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  certify:
+    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-certification.yml@master
+    with:
+      mode: ${{ github.event_name == 'push' && 'post-merge' || 'daily' }}
+      auto-scope: true
+''';
+
 extension _GateCommandInit on GateCommand {
   /// `zmutation_gate init`: scaffold the zero-config scope.
   ///
@@ -35,11 +63,17 @@ extension _GateCommandInit on GateCommand {
       return _usage('$configPath already exists; pass --force to overwrite it');
     }
     final workflow = File(_rooted(root, '.github/workflows/mutation.yml'));
-    if (command.flag('workflow') && workflow.existsSync() && !force) {
-      return _usage(
-        '.github/workflows/mutation.yml already exists; pass --force to '
-        'overwrite it',
-      );
+    final certification = File(
+      _rooted(root, '.github/workflows/mutation-certification.yml'),
+    );
+    if (command.flag('workflow')) {
+      for (final target in <File>[workflow, certification]) {
+        if (target.existsSync() && !force) {
+          return _usage(
+            '${target.path} already exists; pass --force to overwrite it',
+          );
+        }
+      }
     }
     final files = _autoScopeFiles(root: root, workspace: workspace);
     if (files.isEmpty) {
@@ -80,6 +114,12 @@ extension _GateCommandInit on GateCommand {
       workflow.parent.createSync(recursive: true);
       workflow.writeAsStringSync(_callerWorkflow(workspace: workspace));
       log('mutation_gate: init wrote .github/workflows/mutation.yml');
+      certification.parent.createSync(recursive: true);
+      certification.writeAsStringSync(_certificationCallerWorkflow());
+      log(
+        'mutation_gate: init wrote '
+        '.github/workflows/mutation-certification.yml',
+      );
     }
     return 0;
   }

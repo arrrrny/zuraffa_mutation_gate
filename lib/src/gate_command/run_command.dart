@@ -116,6 +116,16 @@ extension _GateCommandRun4 on GateCommand {
     String root,
     List<String> engineArgs,
   ) async {
+    // Local automation is changed-scope by default (see _localScope): the
+    // refusal is checked immediately before a sweep starts, never before an
+    // early verdict, so a diff that touches nothing gated, a usage error or a
+    // missing report is answered as it always was.
+    final (changedSlice, needsLocalConsent) = _localScope(
+      options,
+      engineArgs: engineArgs,
+      injectedSweep: _injectedSweep,
+    );
+    final reportPath = options.option('report');
     // One runner for this invocation: forwarded engine arguments are a
     // process-level concern, so they go through the gate's own sweep. With
     // none forwarded, the injected runner keeps the sweep it was given.
@@ -173,7 +183,6 @@ extension _GateCommandRun4 on GateCommand {
     var shardFiles = scopeFiles;
     var effectiveConfig = configPath;
     final runConfig = options.option('run');
-    final reportPath = options.option('report');
     if (runConfig != null) {
       if (reportPath != null) {
         return _usage(
@@ -182,9 +191,7 @@ extension _GateCommandRun4 on GateCommand {
       }
       effectiveConfig = runConfig;
     }
-    if (options.flag('changed-only') &&
-        reportPath == null &&
-        shardSpec == null) {
+    if (changedSlice && reportPath == null && shardSpec == null) {
       // The sweep mutates the manifest it is handed, so the slice has to BE
       // the manifest: sweeping the full scope and grading a slice would pay
       // the scope's wall time for the diff's answer.
@@ -242,6 +249,19 @@ extension _GateCommandRun4 on GateCommand {
       effectiveConfig = shardConfig.path;
     }
 
+    // --require-report demands a report while --run sweeps instead of grading
+    // one, so this is answered BEFORE the federated branch below, which
+    // sweeps: a changed slice that fell back to the full scope (an empty diff
+    // with --require-report) would otherwise sweep every package locally
+    // without consent.
+    if (reportPath == null && options.flag('require-report')) {
+      stderr.writeln(
+        'mutation_gate: FAIL — no mutation report was supplied '
+        '(--require-report)',
+      );
+      return 1;
+    }
+
     // Federated routing: every mutant runs its OWN package's test command in
     // that package's directory. Grading the root suite for a sub-package mutant
     // reports a survivor that is only an import the root suite never had.
@@ -249,6 +269,10 @@ extension _GateCommandRun4 on GateCommand {
         runConfig != null &&
         reportPath == null &&
         shardSpec == null) {
+      if (needsLocalConsent) {
+        stderr.writeln('mutation_gate: $_localFullRefusal');
+        return 2;
+      }
       return await _guarded(
             () => _runPackages(
               scope: scope,
@@ -265,13 +289,6 @@ extension _GateCommandRun4 on GateCommand {
             root: root,
           ) ??
           2;
-    }
-    if (reportPath == null && options.flag('require-report')) {
-      stderr.writeln(
-        'mutation_gate: FAIL — no mutation report was supplied '
-        '(--require-report)',
-      );
-      return 1;
     }
 
     String? source;
@@ -294,6 +311,10 @@ extension _GateCommandRun4 on GateCommand {
         source = text;
       }
     } else {
+      if (needsLocalConsent) {
+        stderr.writeln('mutation_gate: $_localFullRefusal');
+        return 2;
+      }
       final outDir = _rooted(root, options.option('out')!);
       final exitCode = await _guarded(
         () => sweep(effectiveConfig, outDir, root),

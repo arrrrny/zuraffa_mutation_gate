@@ -18,7 +18,15 @@ The shared 100% mutation gate for the Zuraffa v8 repos.
    anything.
 5. `dart analyze --fatal-infos` clean, `dart format --set-exit-if-changed`
    clean, `dart test` green on every commit.
-6. **This package is mutation-gated by itself.** `mutation-scope.xml` names
+6. **Full-scope mutation is hosted-only; local is changed-scope unless asked.**
+   A local full sweep (whole scope, a shard of it, `measure`, a whole-scope
+   survey) is refused before mutating unless the invocation passes
+   `--allow-local-full`; `--changed-since <ref>` proves a changed slice instead.
+   The consent is per invocation, never config or environment. Hosted CI
+   (`GITHUB_ACTIONS=true`) is exempt. The daily certification skips only on a
+   successful, complete, full-scope aggregate grade for the exact HEAD under
+   24 hours old -- never on "the newest run".
+7. **This package is mutation-gated by itself.** `mutation-scope.xml` names
    every hand-written source under `lib/src/`, `.github/workflows/verify.yml`
    sweeps it in six mass-weighted shards, and the gate grades the xunit
    report it produced. A survivor here is not a defect in a downstream
@@ -33,7 +41,12 @@ The shared 100% mutation gate for the Zuraffa v8 repos.
 ## Layout
 
 ```
-mutation-scope.xml              the package's own scope (rule 6)
+mutation-scope.xml              the package's own scope (rule 7)
+.github/workflows/reusable-mutation.yml
+                                the fleet's sweep: diff and sharded modes
+.github/workflows/reusable-certification.yml
+                                the fleet's certification: changed / post-merge
+                                / daily, 24h evidence-gated full sweep
 mutation-weights.txt            committed mutant mass, the partition table
 PUBLISH.md                      the release contract: gate, publish, tag
 scripts/release.sh              the one release entrypoint (PUBLISH.md)
