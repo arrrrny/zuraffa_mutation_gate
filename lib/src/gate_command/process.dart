@@ -55,12 +55,44 @@ Future<int> _sweep(
   String packageDir, {
   bool dry = false,
   List<String> engineArgs = const <String>[],
-}) => _runChildProcess(
-  Platform.resolvedExecutable,
-  _sweepArguments(configPath, outputDir, dry: dry, engineArgs: engineArgs),
-  workingDirectory: packageDir,
-  timeout: _sweepTimeout(),
-);
+}) {
+  final arguments = _sweepArguments(
+    configPath,
+    outputDir,
+    dry: dry,
+    engineArgs: engineArgs,
+  );
+  final setsid = _setsid;
+  return _runChildProcess(
+    // A dedicated process group is what makes teardown reliable: `kill(-pid)`
+    // then reaches every descendant at once, including one re-parented to
+    // init after its parent died, which no `pgrep -P` walk can find. setsid
+    // execs the target when it is not already a group leader (a fresh child
+    // never is), so the pid and the exit code stay the sweep's own.
+    setsid ?? Platform.resolvedExecutable,
+    setsid == null
+        ? arguments
+        : <String>['--wait', Platform.resolvedExecutable, ...arguments],
+    workingDirectory: packageDir,
+    timeout: _sweepTimeout(),
+  );
+}
+
+/// `setsid` when this host has one, resolved once.
+///
+/// It is util-linux-only, so macOS falls back to the snapshot teardown in
+/// [_signalTree].
+final String? _setsid = _findSetsid();
+
+String? _findSetsid() {
+  if (Platform.isWindows) return null;
+  try {
+    final probe = Process.runSync('setsid', const <String>['--version']);
+    return probe.exitCode == 0 ? 'setsid' : null;
+  } on ProcessException {
+    return null;
+  }
+}
 
 /// The hard bound on one sweep, from `MUTATION_SWEEP_TIMEOUT_SECONDS`.
 ///
@@ -116,13 +148,19 @@ Future<int> _runChildProcess(
 
   var timedOut = false;
   Timer? killTimer;
+  Set<int> signalled = <int>{};
   final timeoutTimer = timeout == null
       ? null
       : Timer(timeout, () {
           timedOut = true;
-          _signalTree(process.pid, ProcessSignal.sigterm);
+          signalled = _signalTree(process.pid, ProcessSignal.sigterm);
           // A child that ignores SIGTERM must not outlive the bound.
           killTimer = Timer(const Duration(seconds: 5), () {
+            // The remembered set survives re-parenting, so a descendant that
+            // ignored SIGTERM is still named after its parent died.
+            for (final child in signalled) {
+              Process.killPid(child, ProcessSignal.sigkill);
+            }
             _signalTree(process.pid, ProcessSignal.sigkill);
           });
         });
@@ -138,7 +176,7 @@ Future<int> _runChildProcess(
         signals.add(
           signal.watch().listen((ProcessSignal delivered) {
             received ??= delivered;
-            _signalTree(process.pid, delivered);
+            signalled.addAll(_signalTree(process.pid, delivered));
           }),
         );
       } on SignalException {
@@ -156,6 +194,12 @@ Future<int> _runChildProcess(
     killTimer?.cancel();
     for (final subscription in signals) {
       await subscription.cancel();
+    }
+    // A run that was cut short may still have descendants: SIGKILL them
+    // before draining, or a survivor holding the pipe costs the drain bound
+    // and outlives the gate anyway.
+    if (timedOut || received != null) {
+      await _reapTree(process.pid, signalled);
     }
     // Concurrently: two pipes held by the same descendant cost one bound,
     // not two.
@@ -193,19 +237,43 @@ Future<void> _drain(Future<void> done) async {
 }
 
 /// Sends [signal] to [pid], its process group when it owns one, and every
-/// descendant.
+/// descendant, and answers the descendants it signalled.
 ///
-/// The group is tried first (`kill(-pid)`), which reaches the whole tree at
-/// once when the host started the sweep as a group leader; when it does not
-/// own a group that call answers ESRCH and the walk covers the tree instead.
-/// `mutation_test` spawns `dart test` workers as children, so killing only
-/// the direct child is what orphans them.
-void _signalTree(int pid, ProcessSignal signal) {
+/// The tree is snapshotted BEFORE any signal: once the parent dies its
+/// children are re-parented to init and `pgrep -P <parent>` can no longer find
+/// them, so a walk that starts after the first kill misses exactly the workers
+/// this teardown exists for. The group is tried first (`kill(-pid)`), which
+/// reaches the whole tree at once when the sweep was started under `setsid`;
+/// the snapshot covers the hosts where it was not. The set is returned so a
+/// later SIGKILL pass can name a descendant that ignored the first signal.
+Set<int> _signalTree(int pid, ProcessSignal signal) {
+  final tree = _descendants(pid).toSet();
   Process.killPid(-pid, signal);
-  for (final child in _descendants(pid)) {
+  for (final child in tree) {
     Process.killPid(child, signal);
   }
   Process.killPid(pid, signal);
+  return tree;
+}
+
+/// SIGKILLs what is left of a sweep that was cut short.
+///
+/// A descendant that ignored SIGTERM can outlive both its parent and the
+/// signal pass, and once re-parented it is invisible to `pgrep -P`. The
+/// process group and [remembered] both survive re-parenting; a fresh walk
+/// picks up anything that appeared since. Bounded because a SIGKILL cannot be
+/// ignored: the process table settles.
+Future<void> _reapTree(int pid, Set<int> remembered) async {
+  Process.killPid(-pid, ProcessSignal.sigkill);
+  for (var attempt = 0; attempt < 20; attempt++) {
+    for (final child in remembered) {
+      Process.killPid(child, ProcessSignal.sigkill);
+    }
+    final left = _descendants(pid);
+    if (left.isEmpty) return;
+    remembered.addAll(left);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
 }
 
 /// Every descendant of [pid], deepest first, via `pgrep -P`.

@@ -289,6 +289,7 @@ extension _GateCommandMeasure on GateCommand {
     );
     final shardLog = File('${shard.artifacts}/shard.log').openWrite();
     final realStdout = stdout;
+    final tee = _TeeStdout(realStdout, shardLog);
     final int code;
     try {
       // `--progress` reads this log while a shard sweeps, so the sweep's own
@@ -304,9 +305,13 @@ extension _GateCommandMeasure on GateCommand {
                 shard.worktree,
                 engineArgs: engineArgs,
               ),
-        stdout: () => _TeeStdout(realStdout, shardLog),
+        stdout: () => tee,
       );
     } finally {
+      // The console copy is line-buffered: a last partial line must not die
+      // with the shard. Closing the tee closes its log sink, so the explicit
+      // close below is the idempotent second call that owns the resource.
+      await tee.close();
       await shardLog.close();
       // A killed sweep leaves a mutant written into the tree, and the next
       // run's baseline fails on "unmodified" code. Clean it whatever the exit
@@ -392,6 +397,16 @@ extension _GateCommandMeasure on GateCommand {
           '${error.message}',
         );
         return (2, null);
+      } on FileSystemException catch (error) {
+        // AGENTS.md rule 3: a report that exists but cannot be read is a
+        // configuration error (exit 2), never an uncaught exception that
+        // reads as a gate failure.
+        final where = error.path == null ? '' : ' (${error.path})';
+        stderr.writeln(
+          'mutation_gate: measure — cannot grade ${report.path}: '
+          '${error.message}$where',
+        );
+        return (2, null);
       }
       // Excluded mutants are proofs of equivalence, not misses: the gate
       // removes them from the denominator (gradeKillRate), so this summary has
@@ -428,8 +443,12 @@ extension _GateCommandMeasure on GateCommand {
   /// outside it keeps its absolute path. Returns null when nothing is left to
   /// name the measurement with.
   String? _measureNamespace(String packageDir, String root) {
-    final dir = packageDir.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
-    final prefix = root.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
+    final dir = packageDir
+        .replaceAll(r'\', '/')
+        .replaceAll(_measureTrailingSlashes, '');
+    final prefix = root
+        .replaceAll(r'\', '/')
+        .replaceAll(_measureTrailingSlashes, '');
     var relative = dir;
     if (dir == prefix) {
       relative = '';
@@ -437,42 +456,148 @@ extension _GateCommandMeasure on GateCommand {
       relative = dir.substring(prefix.length + 1);
     }
     final slug = relative
-        .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-')
-        .replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
+        .replaceAll(_measureUnsafeChars, '-')
+        .replaceAll(_measureEdgeDots, '');
     if (slug.isNotEmpty) return slug;
     final basename = dir.split('/').last;
     return basename.isEmpty ? null : basename;
   }
 }
 
+/// [_GateCommandMeasure._measureNamespace]'s patterns, compiled once instead
+/// of on every call.
+final RegExp _measureTrailingSlashes = RegExp(r'/+$');
+final RegExp _measureUnsafeChars = RegExp(r'[^A-Za-z0-9._-]+');
+final RegExp _measureEdgeDots = RegExp(r'^[-.]+|[-.]+$');
+
 /// A [Stdout] that forwards writes to the real one and copies them into the
 /// shard log `--progress` reads.
 ///
-/// The sweep streams through `stdout.write`, so the two streaming writes are
-/// what carry the engine's progress; any other member is unsupported in the
-/// tee's zone instead of silently writing nowhere.
+/// The sweep streams through this, so the whole interface has to answer: the
+/// write members reach both sinks, the terminal members are the real
+/// stdout's, and only the console copy is line-buffered -- parallel shards
+/// share the one real stdout, and an unbuffered tee lets two of them splice a
+/// line mid-word. The log is per shard and is written through immediately
+/// (`--progress` tails it), and [flush] empties the console buffer.
 final class _TeeStdout implements Stdout {
   _TeeStdout(this._out, this._log);
 
   final Stdout _out;
   final IOSink _log;
 
-  @override
-  void write(Object? object) {
-    _out.write(object);
+  /// Console text written since the last line terminator.
+  final StringBuffer _pending = StringBuffer();
+
+  void _text(Object? object) {
     _log.write(object);
+    _pending.write(object);
+    _flushLines();
+  }
+
+  /// Writes every complete line in [_pending] to the console in one piece and
+  /// keeps the unterminated tail.
+  void _flushLines() {
+    final text = _pending.toString();
+    var start = 0;
+    for (var i = 0; i < text.length; i++) {
+      final unit = text.codeUnitAt(i);
+      if (unit != 0x0A && unit != 0x0D) continue;
+      var end = i + 1;
+      if (unit == 0x0D && end < text.length && text.codeUnitAt(end) == 0x0A) {
+        end += 1;
+      }
+      _out.write(text.substring(start, end));
+      start = end;
+      i = end - 1;
+    }
+    if (start == 0) return;
+    final rest = text.substring(start);
+    _pending
+      ..clear()
+      ..write(rest);
+  }
+
+  void _flushPending() {
+    if (_pending.isEmpty) return;
+    _out.write(_pending.toString());
+    _pending.clear();
   }
 
   @override
-  void writeln([Object? object = '']) {
-    _out.writeln(object);
-    _log.writeln(object);
+  void write(Object? object) => _text(object);
+
+  @override
+  void writeln([Object? object = '']) => _text('$object${_out.lineTerminator}');
+
+  @override
+  void writeAll(Iterable<dynamic> objects, [String separator = '']) =>
+      _text(objects.map((Object? object) => '$object').join(separator));
+
+  @override
+  void writeCharCode(int charCode) => _text(String.fromCharCode(charCode));
+
+  @override
+  void add(List<int> data) {
+    _flushPending();
+    _out.add(data);
+    _log.add(data);
+  }
+
+  /// An error on the sink is not shard output: the log carries bytes only, so
+  /// forwarding it there would poison the log's [done].
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _out.addError(error, stackTrace);
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    await for (final chunk in stream) {
+      add(chunk);
+    }
   }
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
-    'the shard-log tee carries writes only: ${invocation.memberName}',
-  );
+  Future<void> flush() {
+    _flushPending();
+    return Future.wait(<Future<void>>[_out.flush(), _log.flush()]);
+  }
+
+  @override
+  Future<void> close() {
+    _flushPending();
+    return Future.wait(<Future<void>>[_out.flush(), _log.close()]);
+  }
+
+  @override
+  Future<void> get done => _log.done;
+
+  @override
+  Encoding get encoding => _out.encoding;
+
+  @override
+  set encoding(Encoding encoding) => _out.encoding = encoding;
+
+  @override
+  bool get hasTerminal => _out.hasTerminal;
+
+  @override
+  bool get supportsAnsiEscapes => _out.supportsAnsiEscapes;
+
+  @override
+  int get terminalColumns => _out.terminalColumns;
+
+  @override
+  int get terminalLines => _out.terminalLines;
+
+  @override
+  IOSink get nonBlocking => _out.nonBlocking;
+
+  @override
+  String get lineTerminator => _out.lineTerminator;
+
+  @override
+  set lineTerminator(String lineTerminator) =>
+      _out.lineTerminator = lineTerminator;
 }
 
 /// Resolves [path] against [from], so a relative `--worktree-root` means what

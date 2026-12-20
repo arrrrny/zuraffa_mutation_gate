@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -810,4 +811,177 @@ void main() {
       expect(config, contains('<command timeout="1800">dart test</command>'));
     }
   });
+
+  test('the shard-log tee forwards the whole Stdout surface', () async {
+    final recorded = _RecordingStdout();
+    final observed = <String, Object?>{};
+
+    final (code, _) = await IOOverrides.runZoned(() async {
+      return _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        shards: 1,
+        runner: (String config, String out, String worktree) async {
+          stdout.write('plain ');
+          stdout.writeln('line');
+          stdout.writeAll(<Object>['a', 'b'], '-');
+          stdout.writeCharCode(65);
+          stdout.add(<int>[66, 67]);
+          await stdout.flush();
+          observed['hasTerminal'] = stdout.hasTerminal;
+          observed['supportsAnsiEscapes'] = stdout.supportsAnsiEscapes;
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+          return 0;
+        },
+      );
+    }, stdout: () => recorded);
+
+    expect(code, 0);
+    expect(observed, <String, Object?>{
+      'hasTerminal': false,
+      'supportsAnsiEscapes': false,
+    });
+    const expected = 'plain line\na-bABC';
+    expect(recorded.text.toString(), expected);
+    expect(
+      File('${artifact(0)}/shard.log').readAsStringSync(),
+      expected,
+      reason: 'the log gets the same bytes the real stdout got',
+    );
+    await recorded.close();
+  });
+
+  test("parallel shards never splice each other's console lines", () async {
+    final recorded = _RecordingStdout();
+    final first = Completer<void>();
+    final second = Completer<void>();
+
+    final (code, _) = await IOOverrides.runZoned(() async {
+      return _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        shards: 2,
+        parallel: 2,
+        runner: (String config, String out, String worktree) async {
+          final shard = int.parse(
+            RegExp(r'mutation-shard-(\d+)').firstMatch(out)!.group(1)!,
+          );
+          final mine = shard == 0 ? first : second;
+          final other = shard == 0 ? second : first;
+          stdout.write('shard$shard ');
+          mine.complete();
+          await other.future;
+          stdout.writeln('done');
+          File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+          return 0;
+        },
+      );
+    }, stdout: () => recorded);
+
+    expect(code, 0);
+    final lines = recorded.text.toString().split('\n')
+      ..removeWhere((String line) => line.isEmpty);
+    expect(lines, hasLength(2));
+    for (final line in lines) {
+      expect(line, matches(RegExp(r'^shard[01] done$')));
+    }
+    await recorded.close();
+  });
+
+  test(
+    'an unreadable shard report is a configuration error',
+    () async {
+      final err = StringBuffer();
+      final code = await IOOverrides.runZoned(() async {
+        final (code, _) = await _measure(
+          package,
+          worktreeRoot: worktreeRoot.path,
+          shards: 1,
+          runner: (String config, String out, String worktree) async {
+            final report = File('$out/mutation-test.xunit.xml')
+              ..writeAsStringSync(_report());
+            Process.runSync('chmod', <String>['000', report.path]);
+            return 0;
+          },
+        );
+        return code;
+      }, stderr: () => _CapturedStdout(err));
+
+      expect(code, 2);
+      expect(err.toString(), contains('cannot grade'));
+    },
+    skip: Platform.isWindows
+        ? 'chmod is POSIX-only'
+        : (Process.runSync('id', <String>['-u']).stdout as String).trim() == '0'
+        ? 'root can read anything'
+        : false,
+  );
+}
+
+/// A [Stdout] that records every member the shard-log tee may forward, so a
+/// test can assert delegation instead of a crash.
+final class _RecordingStdout implements Stdout {
+  final StringBuffer text = StringBuffer();
+
+  @override
+  void write(Object? object) => text.write(object);
+
+  @override
+  void writeln([Object? object = '']) => text.writeln(object);
+
+  @override
+  void writeAll(Iterable<dynamic> objects, [String separator = '']) =>
+      text.writeAll(objects, separator);
+
+  @override
+  void writeCharCode(int charCode) => text.writeCharCode(charCode);
+
+  @override
+  void add(List<int> data) => text.write(utf8.decode(data));
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {}
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    await for (final chunk in stream) {
+      add(chunk);
+    }
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> get done => Future<void>.value();
+
+  @override
+  Encoding get encoding => utf8;
+
+  @override
+  set encoding(Encoding value) {}
+
+  @override
+  bool get hasTerminal => false;
+
+  @override
+  bool get supportsAnsiEscapes => false;
+
+  @override
+  int get terminalColumns => 0;
+
+  @override
+  int get terminalLines => 0;
+
+  @override
+  IOSink get nonBlocking => this;
+
+  @override
+  String get lineTerminator => '\n';
+
+  @override
+  set lineTerminator(String value) {}
 }

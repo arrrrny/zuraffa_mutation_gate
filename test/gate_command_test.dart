@@ -4955,6 +4955,28 @@ Future<void> main() async {
       expect(gone, isTrue, reason: 'the walk recurses into the whole tree');
     });
 
+    test('a grandchild that ignores SIGTERM is still reaped on timeout', () async {
+      final pidFile = File('${project.path}/stubborn-grand.pid');
+
+      final code = await GateCommand.runChildProcess('/bin/sh', <String>[
+        '-c',
+        // The middle shell dies on SIGTERM; the grandchild inherited the
+        // ignored disposition, so only a SIGKILL can end it -- by then it
+        // has been re-parented and no pgrep walk can find it.
+        "sh -c 'trap \"\" TERM; sleep 60' & echo \$! > '${pidFile.path}'; wait",
+      ], timeout: const Duration(milliseconds: 1000));
+
+      expect(code, 2);
+      final pid = int.parse(pidFile.readAsStringSync().trim());
+      final gone = await goneWithin(pid);
+      if (!gone) Process.killPid(pid, ProcessSignal.sigkill);
+      expect(
+        gone,
+        isTrue,
+        reason: 'a descendant that ignored SIGTERM outlived its parent',
+      );
+    }, timeout: const Timeout(Duration(seconds: 30)));
+
     Future<ProcessResult> runSignalProbe(String signal, File marker) async {
       final packages = (await Isolate.packageConfig)!.toFilePath();
       final root = File(packages).parent.parent.path;
