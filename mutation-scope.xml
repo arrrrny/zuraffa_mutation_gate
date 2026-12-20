@@ -33,6 +33,7 @@
     <file>lib/src/gate_command/issues.dart</file>
     <file>lib/src/gate_command/exclusions.dart</file>
     <file>lib/src/gate_command/measure.dart</file>
+    <file>lib/src/gate_command/measure_worktree.dart</file>
     <file>lib/src/gate_command/measure_weights.dart</file>
     <file>lib/src/gate_command/packages.dart</file>
     <file>lib/src/gate_command/parser.dart</file>
