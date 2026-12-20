@@ -9,6 +9,12 @@ part of '../gate_command.dart';
 /// share the one real stdout, and an unbuffered tee lets two of them splice a
 /// line mid-word. The log is per shard and is written through immediately
 /// (`--progress` tails it), and [flush] empties the console buffer.
+///
+/// [nonBlocking] is the real stdout's sink, deliberately not teed: it is the
+/// unbuffered escape hatch for binary writes, which have no lines to buffer,
+/// and copying them into the line-buffered log would interleave bytes with the
+/// pending text. The log therefore carries what the buffered write members
+/// produce.
 final class _TeeStdout implements Stdout {
   _TeeStdout(this._out, this._log);
 

@@ -87,7 +87,10 @@ final String? _setsid = _findSetsid();
 String? _findSetsid() {
   if (Platform.isWindows) return null;
   try {
-    final probe = Process.runSync('setsid', const <String>['--version']);
+    // `--version` only proves the binary exists. Probe the exact capability
+    // the call site needs, or an older util-linux (or another implementation)
+    // passes here and every sweep then dies with setsid's usage error.
+    final probe = Process.runSync('setsid', const <String>['--wait', 'true']);
     return probe.exitCode == 0 ? 'setsid' : null;
   } on ProcessException {
     return null;
@@ -148,12 +151,14 @@ Future<int> _runChildProcess(
 
   var timedOut = false;
   Timer? killTimer;
-  Set<int> signalled = <int>{};
+  final Set<int> signalled = <int>{};
   final timeoutTimer = timeout == null
       ? null
       : Timer(timeout, () {
           timedOut = true;
-          signalled = _signalTree(process.pid, ProcessSignal.sigterm);
+          // Union, not replace: a delivered signal may already have collected
+          // descendants this snapshot cannot see any more (re-parented ones).
+          signalled.addAll(_signalTree(process.pid, ProcessSignal.sigterm));
           // A child that ignores SIGTERM must not outlive the bound.
           killTimer = Timer(const Duration(seconds: 5), () {
             // The remembered set survives re-parenting, so a descendant that

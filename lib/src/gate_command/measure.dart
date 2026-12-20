@@ -311,12 +311,19 @@ extension _GateCommandMeasure on GateCommand {
       // The console copy is line-buffered: a last partial line must not die
       // with the shard. Closing the tee closes its log sink, so the explicit
       // close below is the idempotent second call that owns the resource.
-      await tee.close();
-      await shardLog.close();
-      // A killed sweep leaves a mutant written into the tree, and the next
-      // run's baseline fails on "unmodified" code. Clean it whatever the exit
-      // was, a throw from the sweep included.
-      await _cleanWorktree(shard.worktree);
+      //
+      // The sink shutdown gets its own try: `tee.close()` flushes the console
+      // and can throw when the downstream reader is gone, and that throw must
+      // not skip the worktree cleanup below.
+      try {
+        await tee.close();
+        await shardLog.close();
+      } finally {
+        // A killed sweep leaves a mutant written into the tree, and the next
+        // run's baseline fails on "unmodified" code. Clean it whatever the
+        // exit was, a throw from the sweep included.
+        await _cleanWorktree(shard.worktree);
+      }
     }
     // Only a report this run produced is bound to this run's head and file
     // list: the summary counts a shard without one as missing, and
