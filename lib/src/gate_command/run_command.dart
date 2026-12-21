@@ -198,7 +198,7 @@ extension _GateCommandRun4 on GateCommand {
       if (shardFiles.isEmpty) {
         // A slice can legitimately own nothing when the scope is smaller than
         // the shard count: it passes with zero evidence, loudly.
-        log('mutation_gate: shard $shardSpec owns no files — 0/0 evidence');
+        _logSkip(options, 'shard $shardSpec owns no files');
         return 0;
       }
       final shardNamespace = ScopeNamespace.of(root, shardFiles);
@@ -546,6 +546,10 @@ Map<String, Object?> _mutantJson(MutantResult mutant) => <String, Object?>{
   'detail': mutant.detail,
 };
 
+/// The grade of a run that swept no file: a measured zero-mutant run, not an
+/// unmeasured one.
+const MutationGrade _zeroGrade = MutationGrade(mutants: <MutantResult>[]);
+
 extension _GateCommandRun5 on GateCommand {
   /// One JSON document on the log stream.
   ///
@@ -557,11 +561,21 @@ extension _GateCommandRun5 on GateCommand {
 
   /// The skip verdict, as JSON when the caller asked for a machine document
   /// and as prose otherwise.
+  ///
+  /// A skipped sweep measured zero mutants, and consumers parse the aggregate
+  /// tally (`N killed` / `N survived`) out of the output: a bare skip line
+  /// records the run as unmeasured (issue #80). Both shapes therefore carry
+  /// the zero grade beside the skip.
   void _logSkip(ArgResults options, String reason) {
     if (options.flag('json')) {
-      _logJson(<String, Object?>{'skipped': true, 'reason': reason});
+      _logJson(<String, Object?>{
+        'skipped': true,
+        'reason': reason,
+        ..._zeroGrade.toJson(),
+      });
     } else {
       log('mutation_gate: SKIPPED: $reason');
+      log(_zeroGrade.tally);
     }
   }
 }

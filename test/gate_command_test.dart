@@ -662,6 +662,11 @@ void main() {
 
     expect(code, 0);
     expect(lines.join('\n'), contains('SKIPPED: diff touches no scoped files'));
+    expect(
+      lines.join('\n'),
+      contains('mutants: 0 (0 killed, 0 excluded by proof, 0 survived)'),
+      reason: 'a skipped sweep is a measured zero-mutant run, not unmeasured',
+    );
   });
 
   test(
@@ -3740,11 +3745,30 @@ Future<void> main() async {
           .run(<String>['--shard', '5/6']);
 
       expect(code, 0);
+      expect(lines.join('\n'), contains('SKIPPED: shard 5/6 owns no files'));
       expect(
         lines.join('\n'),
-        contains('shard 5/6 owns no files — 0/0 evidence'),
+        contains('mutants: 0 (0 killed, 0 excluded by proof, 0 survived)'),
+        reason: 'a shard owning no files is a measured zero-mutant run',
       );
     });
+
+    test(
+      '--json: a shard that owns no files prints one skip document',
+      () async {
+        final lines = <String>[];
+
+        final code = await GateCommand(log: lines.add)
+            .run(<String>['--shard', '5/6', '--json']);
+
+        expect(code, 0);
+        final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+        expect(document['skipped'], isTrue);
+        expect(document['reason'], contains('shard 5/6 owns no files'));
+        expect(document['total'], 0);
+        expect(document['survived'], 0);
+      },
+    );
 
     test('a shard writes its config where the sweep reads it', () async {
       String? sweptConfig;
@@ -6007,6 +6031,31 @@ Future<void> main() async {
 
       expect(code, 0);
       expect(lines.join('\n'), contains('SKIPPED: diff touches no scoped'));
+      expect(
+        lines.join('\n'),
+        contains('mutants: 0 (0 killed, 0 excluded by proof, 0 survived)'),
+        reason: 'a skipped sweep is a measured zero-mutant run, not unmeasured',
+      );
+    });
+
+    test('--changed-since prints the zero-mutant tally on the skip', () async {
+      initGit();
+      wsWrite('README.md', 'docs\n');
+      wsCommit('docs');
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--changed-since', 'HEAD~1']);
+
+      expect(code, 0);
+      expect(
+        lines.join('\n'),
+        contains('SKIPPED: diff touches no scoped files'),
+      );
+      expect(
+        lines.join('\n'),
+        contains('mutants: 0 (0 killed, 0 excluded by proof, 0 survived)'),
+      );
     });
 
     test('--json prints one skip document', () async {
@@ -6022,6 +6071,8 @@ Future<void> main() async {
       final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
       expect(document['skipped'], isTrue);
       expect(document['reason'], contains('diff touches no scoped files'));
+      expect(document['total'], 0);
+      expect(document['survived'], 0);
     });
 
     test('an unresolvable base is a configuration error', () async {
