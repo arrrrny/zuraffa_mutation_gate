@@ -2,6 +2,12 @@
 
 ### Fixed
 
+- **A skipped sweep prints the zero-mutant tally.** A diff that touches no
+  scoped file, a `--shard` that owns no files, or any other skip now prints
+  `mutants: 0 (0 killed, 0 excluded by proof, 0 survived)` (and carries the
+  same zero grade in the `--json` document) instead of no summary at all, so a
+  consumer that parses `N killed`/`N survived` records a measured zero instead
+  of `unmeasured` (#80).
 - **A manifest that reaches into a sibling package is sweepable again.** The
   engine refuses any `<file>` carrying a `..` segment, so the ratchet census
   and batch, the shard/changed config emission and the plain sweep now fold

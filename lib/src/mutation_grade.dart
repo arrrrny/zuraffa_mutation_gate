@@ -165,14 +165,20 @@ final class MutationGrade {
     return entries;
   }
 
+  /// The aggregate tally line: the summary a consumer parses to record a
+  /// run's mutant counts.
+  ///
+  /// Printed by [describe], and by the gate's skip paths so a sweep that
+  /// measured zero mutants reports a measured zero instead of silence.
+  String get tally =>
+      'mutants: ${mutants.length} '
+      '($killedCount killed, $excludedCount excluded by proof, '
+      '${survivors.length} survived)';
+
   /// The human report. `strict` promotes the "nothing ran" cases from a warning
   /// to a failure line.
   List<String> describe({bool strict = false}) {
-    final lines = <String>[
-      'mutants: ${mutants.length} '
-          '($killedCount killed, $excludedCount excluded by proof, '
-          '${survivors.length} survived)',
-    ];
+    final lines = <String>[tally];
     for (final entry in survivorMassByFile) {
       lines.add('survivor  ${entry.key}: ${entry.value}');
     }

@@ -120,6 +120,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     passed (getter: bool)
     survivorMassByFile (getter: List<MapEntry<String, int>>)
     survivors (getter: List<MutantResult>)
+    tally (getter: String)
     zeroMutantFiles (getter: List<String>)
     describe (method: List<String> Function({bool strict = false}))
     toJson (method: Map<String, Object?> Function())
