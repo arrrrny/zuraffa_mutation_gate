@@ -198,10 +198,7 @@ extension _GateCommandRun4 on GateCommand {
       if (shardFiles.isEmpty) {
         // A slice can legitimately own nothing when the scope is smaller than
         // the shard count: it passes with zero evidence, loudly.
-        log('mutation_gate: shard $shardSpec owns no files — 0/0 evidence');
-        // Zero files swept is a measured zero-mutant run, and a consumer
-        // parses the tally: a bare message records it as unmeasured (#80).
-        log(_zeroGrade.tally);
+        _logSkip(options, 'shard $shardSpec owns no files');
         return 0;
       }
       final shardNamespace = ScopeNamespace.of(root, shardFiles);
