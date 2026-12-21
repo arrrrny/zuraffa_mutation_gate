@@ -144,10 +144,17 @@ extension _GateCommandRatchet on GateCommand {
       }
       final scope = MutationScope.parse(manifestFile.readAsStringSync());
       final batchFiles = batch.map(((int, String) row) => row.$2).toList();
-      final batchSource = _ratchetBatchManifest(
-        batchFiles,
-        manifestFile.readAsStringSync(),
-        root,
+      // A sibling-package entry is spelled `../<sibling>/...`, which
+      // zuraffa_mutation_test 2.x refuses to load. The batch is re-spelled from
+      // a `..`-free root and swept there; its report is mapped back to these
+      // entries before grading.
+      final batchNamespace = ScopeNamespace.of(root, batchFiles);
+      final batchSource = batchNamespace.translateManifest(
+        _ratchetBatchManifest(
+          batchFiles,
+          manifestFile.readAsStringSync(),
+          root,
+        ),
       );
       final batchManifest = File('${work.path}/batch.xml')
         ..writeAsStringSync(batchSource);
@@ -184,20 +191,52 @@ extension _GateCommandRatchet on GateCommand {
       final outDir = Directory(_rooted(root, 'mutation-out'));
       if (outDir.existsSync()) outDir.deleteSync(recursive: true);
       final int sweepExit;
+      var unrestored = const <String>[];
       try {
-        sweepExit = await sweepRunner(batchManifest.path, outDir.path, root);
+        sweepExit = await sweepRunner(
+          batchManifest.path,
+          outDir.path,
+          batchNamespace.sweepRoot,
+        );
       } finally {
         // A sweep writes mutants into the real sources; it must leave none
-        // behind before the verdict is read, however the sweep ended.
-        await Process.run('git', <String>[
-          'checkout',
-          '--',
-          'lib',
-        ], workingDirectory: root);
+        // behind before the verdict is read, however the sweep ended. `lib` is
+        // restored wholesale as it always was, and every batch entry outside it
+        // (a sibling package) by name: `git checkout -- lib` cannot reach
+        // `../<sibling>`.
+        unrestored = await _ratchetRestoreTree(root, batchFiles);
       }
 
       // 4. VERDICT.
-      final survivors = _ratchetSurvivors(outDir.path, sweepExit);
+      if (unrestored.isNotEmpty) {
+        // The restore failed, so a mutated source may still be on disk: the
+        // batch cannot be recorded as landed clean on top of it. The registry,
+        // manifest and weights go back like a survivor run, the unrestored
+        // path is named in the survivors report, and the verdict is a failure.
+        _ratchetRestore(
+          registryBackup,
+          manifestBackup,
+          weightsBackup,
+          root,
+          registryName,
+        );
+        File(_rooted(root, _ratchetReport)).writeAsStringSync(
+          'UNRESTORED SOURCE\n'
+          'File: ${unrestored.join(', ')}\n'
+          'Mutation: the sweep mutated it and the restore failed, so the '
+          'batch cannot be graded clean\n\n',
+        );
+        stderr.writeln(
+          'mutation_ratchet: could not restore ${unrestored.join(', ')} '
+          'after the sweep — the batch is not graded',
+        );
+        return 1;
+      }
+      final survivors = _ratchetSurvivors(
+        outDir.path,
+        sweepExit,
+        batchNamespace,
+      );
       if (survivors.isNotEmpty) {
         _ratchetRestore(
           registryBackup,
@@ -357,12 +396,79 @@ void _ratchetRestore(
   }
 }
 
+/// Puts every path the batch could have mutated back after a sweep.
+///
+/// `lib` is restored wholesale, as it always was. An entry outside it (a
+/// sibling package's source) cannot be reached by that pathspec, so it is
+/// restored by the name the manifest spells, resolved from [root] like every
+/// other path this command reads.
+///
+/// Returns the paths it could NOT restore; empty means the tree is back. A
+/// failed checkout is not a warning: the sweep writes mutants into the real
+/// sources, so this list is the difference between a verdict and a mutated
+/// sibling left on disk (the same case [_WorkingTreeGuard.restore] treats as
+/// fatal).
+Future<List<String>> _ratchetRestoreTree(
+  String root,
+  List<String> entries,
+) async {
+  final unrestored = <String>[];
+  final lib = await Process.run('git', <String>[
+    'checkout',
+    '--',
+    'lib',
+  ], workingDirectory: root);
+  // A repo without a `lib` directory has nothing that pathspec could restore,
+  // and git answers non-zero for it: only a real tree counts as a failure.
+  if (lib.exitCode != 0 && Directory(_rooted(root, 'lib')).existsSync()) {
+    unrestored.add('lib');
+    stderr.writeln(
+      'mutation_ratchet: could not restore lib after the sweep: '
+      '${(lib.stderr as String).trim()}',
+    );
+  }
+  for (final entry in entries) {
+    final path = MutationScope.normalizePath(entry);
+    if (path.isEmpty ||
+        path == 'lib' ||
+        path.startsWith('lib/') ||
+        path.startsWith('/') ||
+        path.contains('*')) {
+      continue;
+    }
+    final result = await Process.run('git', <String>[
+      'checkout',
+      '--',
+      path,
+    ], workingDirectory: root);
+    if (result.exitCode != 0) {
+      // A path that is not on disk has nothing to put back: `git checkout`
+      // fails on it ("did not match any file(s) known to git"), and that is
+      // not a mutant left behind. Only a failed checkout of an existing
+      // source means the sweep's mutation may still be there.
+      if (!File(_rooted(root, path)).existsSync()) continue;
+      unrestored.add(path);
+      stderr.writeln(
+        'mutation_ratchet: could not restore $path after the sweep: '
+        '${(result.stderr as String).trim()}',
+      );
+    }
+  }
+  return unrestored;
+}
+
 /// The survivors of the sweep's report, or one named finding when it cannot be
 /// read.
 ///
 /// A truncated report is a finding, not an empty sweep: grading nothing and
 /// reporting a clean ratchet is the silent pass this package exists to refuse.
-List<String> _ratchetSurvivors(String outDir, int sweepExit) {
+/// [namespace] maps the report's sweep-spelled rows back to the manifest
+/// entries the batch was chosen from.
+List<String> _ratchetSurvivors(
+  String outDir,
+  int sweepExit,
+  ScopeNamespace namespace,
+) {
   final report = _findReport(outDir);
   if (report == null) {
     return <String>[
@@ -374,7 +480,7 @@ List<String> _ratchetSurvivors(String outDir, int sweepExit) {
   }
   final MutationGrade grade;
   try {
-    grade = MutationGrade.parse(report.readAsStringSync());
+    grade = namespace.mapGrade(MutationGrade.parse(report.readAsStringSync()));
   } on FormatException {
     return <String>['UNREADABLE REPORT\nFile: ${report.path}'];
   }

@@ -162,6 +162,15 @@ String _dirOf(String path) {
   return cut < 0 ? '' : path.substring(0, cut);
 }
 
+/// The absolute directory a manifest at [configPath] lives in: the namespace
+/// its package-relative entries are written in.
+String _manifestDirectory(String root, String configPath) {
+  final manifest = _rooted(root, configPath);
+  final cut = manifest.lastIndexOf('/');
+  final directory = cut < 0 ? '.' : manifest.substring(0, cut);
+  return Directory(directory.isEmpty ? '.' : directory).absolute.path;
+}
+
 /// `..`-folding join of [directory] and [file], posix-only.
 ///
 /// Written out rather than taken from `package:path`: this is the one place
@@ -268,7 +277,16 @@ extension _GateCommandShardPlan4 on GateCommand {
     }
     final out = File(_rooted(root, changedOut))
       ..parent.createSync(recursive: true);
-    out.writeAsStringSync(_routedSubset(scope, touched));
+    // Same re-rooting as a shard: the slice is emitted for a sweep started at
+    // the namespace's root, and a sibling entry must reach it without `..`.
+    // The manifest's own directory is the anchor, because that is the
+    // namespace its entries are written in.
+    out.writeAsStringSync(
+      ScopeNamespace.of(
+        _manifestDirectory(root, configPath),
+        touched,
+      ).translateManifest(_routedSubset(scope, touched)),
+    );
     log(
       'mutation_gate: ${touched.length}/${scopeFiles.length} scoped file(s) '
       'touched by $base..$head -> $changedOut',
@@ -346,10 +364,15 @@ extension _GateCommandShardPlan4 on GateCommand {
       stderr.writeln('mutation_gate: shard $index/$count owns no scope files');
       return 3;
     }
-    final manifest = emitPlan.emitConfig(
-      scope: scope,
-      shardIndex: index,
-      commandTimeout: commandTimeout,
+    // A manifest may reach into a sibling package; the engine rejects the
+    // `..` that spelling needs, so the emitted shard is re-rooted (files and
+    // command directories) and swept from that root by its consumer.
+    final manifest = ScopeNamespace.of(root, scopeFiles).translateManifest(
+      emitPlan.emitConfig(
+        scope: scope,
+        shardIndex: index,
+        commandTimeout: commandTimeout,
+      ),
     );
     final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
     if (outPath != null) {
@@ -472,6 +495,7 @@ const Set<String> _sweepManifests = <String>{
   'command-timeout-scope.xml',
   'auto-scope.xml',
   'survey-scope.xml',
+  'translated-scope.xml',
 };
 
 /// The xunit report a sweep left in [outDir], preferring a name that says so.

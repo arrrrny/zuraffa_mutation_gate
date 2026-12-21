@@ -185,7 +185,7 @@ final class MutationScope {
     String raw,
     String? Function(String path, String entry) rewrite,
   ) {
-    final masked = _maskedNonMarkup(raw);
+    final masked = maskedNonMarkup(raw);
     final open = RegExp(r'<files\b[^>]*>');
     final buffer = StringBuffer();
     var last = 0;
@@ -209,7 +209,7 @@ final class MutationScope {
   }
 
   /// [region]'s `<file>` entries rewritten; [maskedRegion] is the same span of
-  /// [_maskedNonMarkup], used only to locate the entries.
+  /// [maskedNonMarkup], used only to locate the entries.
   static String _rewriteEntries(
     String region,
     String maskedRegion,
@@ -250,15 +250,6 @@ final class MutationScope {
     buffer.write(region.substring(last));
     return buffer.toString();
   }
-
-  /// [xml] with every comment and CDATA section blanked to spaces.
-  ///
-  /// Offsets and line breaks are preserved, so a match against the masked text
-  /// maps back onto the original byte for byte.
-  static String _maskedNonMarkup(String xml) => xml.replaceAllMapped(
-    RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
-    (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
-  );
 
   /// The path one raw `<file>` entry names, `<lines/>` children ignored.
   static String _entryPath(String entry) {
@@ -576,3 +567,14 @@ String _rewriteComments(String xml) =>
       }
       return '<!--$body-->';
     });
+
+/// [xml] with every comment and CDATA section blanked to spaces.
+///
+/// Offsets and line breaks are preserved, so a match against the masked text
+/// maps back onto the original byte for byte. Shared with the namespace
+/// translation, which rewrites the same path-bearing elements this library
+/// parses.
+String maskedNonMarkup(String xml) => xml.replaceAllMapped(
+  RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
+  (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
+);

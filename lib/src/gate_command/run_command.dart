@@ -11,95 +11,24 @@ extension _GateCommandRun1 on GateCommand {
   }
 }
 
-/// Whether [xunitXml] declares any `<testsuite tests=…>` total.
+/// The explicit `<file>` entries of [configPath], or [fallback] when the
+/// document cannot be read or names none.
 ///
-/// Tells "a fixture report with no totals" (graded row by row) apart from "a
-/// report whose totals are malformed" (a configuration error, exit 2).
-bool _declaresSuiteTotals(String xunitXml) {
+/// A config the caller handed us (`--run`) is the authority on what its sweep
+/// reaches; the scope's entry list is only the fallback for a path that is not
+/// there yet.
+List<String> _manifestEntries(
+  String configPath,
+  String root, {
+  required List<String> fallback,
+}) {
+  final file = File(_rooted(root, configPath));
+  if (!file.existsSync()) return fallback;
   try {
-    return XmlDocument.parse(xunitXml)
-        .findAllElements('testsuite')
-        .any((XmlElement suite) => suite.getAttribute('tests') != null);
-  } on XmlException {
-    return false;
-  }
-}
-
-/// The HTML completeness report a sweep writes beside its xunit sibling.
-String? _siblingHtmlReport(String? reportPath) => reportPath == null
-    ? null
-    : '${File(reportPath).parent.path}/mutation-test-report.html';
-
-extension _GateCommandRun2 on GateCommand {
-  /// Scoped files the HTML completeness evidence does not account for.
-  ///
-  /// Only a `0 / 0` row is evidence: it proves the sweep covered the file and
-  /// found nothing to mutate. A row with counts means the file *was* mutated,
-  /// so the xunit report owes its mutants — HTML cannot waive that.
-  List<String> _zeroMutantUncovered(String? evidencePath, List<String> files) {
-    if (evidencePath == null || !File(evidencePath).existsSync()) {
-      return files;
-    }
-    final zeroRows = _zeroMutantRows(File(evidencePath).readAsStringSync());
-    return <String>[
-      for (final file in files)
-        if (!zeroRows.contains(file)) file,
-    ];
-  }
-}
-
-/// The file rows of a `mutation_test` HTML report that record `0 / 0`.
-///
-/// Each file row spans several lines and nests its own detection-rate table,
-/// so row depth is tracked: the nested `</tr>` must not end the file row
-/// before its counts are read.
-Set<String> _zeroMutantRows(String html) {
-  final zero = <String>{};
-  String? current;
-  var depth = 0;
-  for (final line in html.split('\n')) {
-    if (line.contains('class="FileLink"')) {
-      final match = RegExp(r'<a [^>]*>(.*?)</a>').firstMatch(line);
-      current = match?.group(1);
-      depth = 1;
-      if (current != null && line.contains('0 / 0')) zero.add(current);
-      continue;
-    }
-    if (depth > 0) {
-      if (current != null && line.contains('0 / 0')) zero.add(current);
-      depth += '<tr'.allMatches(line).length;
-      depth -= '</tr>'.allMatches(line).length;
-      if (depth <= 0) {
-        depth = 0;
-        current = null;
-      }
-    }
-  }
-  return zero;
-}
-
-extension _GateCommandRun3 on GateCommand {
-  /// Scoped files the report never mentions.
-  ///
-  /// A file is covered when the xunit report carries its `classname`, or when
-  /// the HTML evidence records a `0 / 0` row for it — the same pair the sweep
-  /// writes, graded the way the sweep means it.
-  List<String> _uncoveredFiles(
-    String source,
-    List<String> scopeFiles,
-    String? evidencePath,
-  ) {
-    final rows = _tryRows(source);
-    if (rows == null) {
-      return scopeFiles;
-    }
-    final zeroRows = evidencePath != null && File(evidencePath).existsSync()
-        ? _zeroMutantRows(File(evidencePath).readAsStringSync())
-        : const <String>{};
-    return <String>[
-      for (final file in rows.withScope(scopeFiles).zeroMutantFiles)
-        if (!zeroRows.contains(file)) file,
-    ];
+    final entries = MutationScope.parse(file.readAsStringSync()).explicitFiles;
+    return entries.isEmpty ? fallback : entries;
+  } on FormatException {
+    return fallback;
   }
 }
 
@@ -182,6 +111,13 @@ extension _GateCommandRun4 on GateCommand {
 
     var shardFiles = scopeFiles;
     var effectiveConfig = configPath;
+    // The spelling of the config this invocation sweeps, and the directory the
+    // engine must run in for it. A manifest that reaches into a sibling package
+    // is re-rooted (see [ScopeNamespace]); one that does not is swept exactly
+    // where it always was.
+    var namespace = ScopeNamespace.of(root, scopeFiles);
+    var sweepRoot = root;
+    var configTranslated = false;
     final runConfig = options.option('run');
     if (runConfig != null) {
       if (reportPath != null) {
@@ -190,16 +126,45 @@ extension _GateCommandRun4 on GateCommand {
         );
       }
       effectiveConfig = runConfig;
+      // The caller's manifest is the authority on what its sweep reaches, so
+      // its own namespace decides whether (and how) it is re-rooted. Deriving
+      // one here and discarding it let the scope-based block below re-spell a
+      // package-only run config with the scope's namespace, or leave a
+      // sibling-reaching one untranslated when the scope stayed inside.
+      namespace = ScopeNamespace.of(
+        root,
+        _manifestEntries(runConfig, root, fallback: scopeFiles),
+      );
+      if (namespace.translated) {
+        final translated =
+            File(
+                _rooted(root, '${options.option('out')!}/translated-scope.xml'),
+              )
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync(
+                namespace.translateManifest(
+                  File(_rooted(root, effectiveConfig)).readAsStringSync(),
+                ),
+              );
+        effectiveConfig = translated.path;
+        sweepRoot = namespace.sweepRoot;
+        configTranslated = true;
+      }
     }
     if (changedSlice && reportPath == null && shardSpec == null) {
       // The sweep mutates the manifest it is handed, so the slice has to BE
       // the manifest: sweeping the full scope and grading a slice would pay
       // the scope's wall time for the diff's answer.
+      namespace = ScopeNamespace.of(root, scopeFiles);
       final subset =
           File(_rooted(root, '${options.option('out')!}/changed-scope.xml'))
             ..parent.createSync(recursive: true)
-            ..writeAsStringSync(_routedSubset(scope, scopeFiles));
+            ..writeAsStringSync(
+              namespace.translateManifest(_routedSubset(scope, scopeFiles)),
+            );
       effectiveConfig = subset.path;
+      sweepRoot = namespace.sweepRoot;
+      configTranslated = true;
       if (!options.flag('json')) {
         log(
           'mutation_gate: changed-only slice: ${scopeFiles.length} file(s) -> '
@@ -236,17 +201,52 @@ extension _GateCommandRun4 on GateCommand {
         log('mutation_gate: shard $shardSpec owns no files — 0/0 evidence');
         return 0;
       }
+      final shardNamespace = ScopeNamespace.of(root, shardFiles);
+      namespace = shardNamespace;
       final shardDir = Directory(_rooted(root, options.option('out')!))
         ..createSync(recursive: true);
       final shardConfig = File('${shardDir.path}/shard-scope.xml')
         ..writeAsStringSync(
-          plan.emitConfig(
-            scope: scope,
-            shardIndex: index,
-            commandTimeout: commandTimeout,
+          shardNamespace.translateManifest(
+            plan.emitConfig(
+              scope: scope,
+              shardIndex: index,
+              commandTimeout: commandTimeout,
+            ),
           ),
         );
       effectiveConfig = shardConfig.path;
+      sweepRoot = namespace.sweepRoot;
+      configTranslated = true;
+    }
+    // The manifest itself (or the caller's --run config) may be the thing the
+    // engine refuses to load. Re-root it like an emitted shard, into the output
+    // directory, so the source document is never rewritten. Every entry of the
+    // document is consulted, not only the admitted ones: an excluded sibling
+    // still sits in the config the engine parses.
+    // Only the scope's own manifest is re-rooted here: a --run config was
+    // already read against its own namespace above, and re-spelling it with
+    // the scope's would translate a document the scope does not describe.
+    if (runConfig == null && !configTranslated && reportPath == null) {
+      final entries = scope.explicitFiles.isNotEmpty
+          ? scope.explicitFiles
+          : scopeFiles;
+      final sweepNamespace = ScopeNamespace.of(root, entries);
+      if (sweepNamespace.translated) {
+        namespace = sweepNamespace;
+        final translated =
+            File(
+                _rooted(root, '${options.option('out')!}/translated-scope.xml'),
+              )
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync(
+                namespace.translateManifest(
+                  File(_rooted(root, effectiveConfig)).readAsStringSync(),
+                ),
+              );
+        effectiveConfig = translated.path;
+        sweepRoot = namespace.sweepRoot;
+      }
     }
 
     // --require-report demands a report while --run sweeps instead of grading
@@ -317,7 +317,7 @@ extension _GateCommandRun4 on GateCommand {
       }
       final outDir = _rooted(root, options.option('out')!);
       final exitCode = await _guarded(
-        () => sweep(effectiveConfig, outDir, root),
+        () => sweep(effectiveConfig, outDir, sweepRoot),
         root: root,
       );
       if (exitCode == null) return 2;
@@ -366,9 +366,11 @@ extension _GateCommandRun4 on GateCommand {
     }
 
     if (structured != null) {
+      // The report is written in the sweep's spelling; the scope and the
+      // verdict are read in the manifest's.
       return _gradeStructured(
         options,
-        structured,
+        namespace.mapReport(structured),
         shardFiles,
         minKillRate,
         root,
@@ -410,7 +412,11 @@ extension _GateCommandRun4 on GateCommand {
         final evidencePath = rawEvidence == null
             ? null
             : _rooted(root, rawEvidence);
-        final uncovered = _zeroMutantUncovered(evidencePath, shardFiles);
+        final uncovered = _zeroMutantUncovered(
+          evidencePath,
+          shardFiles,
+          namespace: namespace,
+        );
         if (uncovered.isEmpty) {
           log(
             'mutation_gate: pass — the scope owns only zero-mutant files, with '
@@ -437,6 +443,7 @@ extension _GateCommandRun4 on GateCommand {
               : _siblingHtmlReport(
                   reportPath == null ? null : _rooted(root, reportPath),
                 ),
+          namespace: namespace,
         );
         if (missing.isNotEmpty) {
           stderr.writeln(
@@ -457,7 +464,8 @@ extension _GateCommandRun4 on GateCommand {
         }
       }
       if (!evidence.passed) {
-        final rows = _tryRows(xunit);
+        final parsedRows = _tryRows(xunit);
+        final rows = parsedRows == null ? null : namespace.mapGrade(parsedRows);
         if (rows != null) {
           // The whole list, not the stdout excerpt: a survivor that scrolls
           // off the terminal is still one a fixes round must see.
@@ -506,15 +514,15 @@ extension _GateCommandRun4 on GateCommand {
       return 0;
     }
 
-    final grade = _tryRows(xunit);
-    if (grade == null) {
+    final parsedGrade = _tryRows(xunit);
+    if (parsedGrade == null) {
       stderr.writeln(
         'mutation_gate: $reportPath is not a mutation_test report (no suite '
         'totals and no mutant testcases)',
       );
       return 2;
     }
-    final graded = grade.withScope(shardFiles);
+    final graded = namespace.mapGrade(parsedGrade).withScope(shardFiles);
     if (options.flag('json')) {
       log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
     } else {

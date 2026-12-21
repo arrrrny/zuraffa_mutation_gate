@@ -55,6 +55,11 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     // exactly the earlier-run report the cleanup exists to rule out.
     String? reportSource;
     String? reportPath;
+    // A manifest that reaches into a sibling package spells that entry with
+    // `..`, which the engine refuses to load. The census runs against the same
+    // document re-spelled from a `..`-free root, and its rows are mapped back
+    // below so the weights stay keyed by the manifest's own entries.
+    final namespace = ScopeNamespace.of(root ?? packageDir, scopeFiles);
     final exit = await _guarded(
       () async {
         final out = Directory(sweepDir);
@@ -67,7 +72,26 @@ extension _GateCommandMeasureWeights1 on GateCommand {
             }
           }
         }
-        final code = await drySweepRunner(configPath, sweepDir, packageDir);
+        var sweepConfig = configPath;
+        if (namespace.translated) {
+          out.createSync(recursive: true);
+          sweepConfig = '${out.path}/translated-scope.xml';
+          // `configPath` is root-relative, like every other `--config` read
+          // (`_execute` passes it raw and the sweep resolves it against
+          // `namespace.sweepRoot`), so it must be rooted here too: a bare
+          // `File(configPath)` reads the process CWD instead, and `--root`
+          // exists precisely to run against another checkout from anywhere.
+          File(sweepConfig).writeAsStringSync(
+            namespace.translateManifest(
+              File(_rooted(root ?? packageDir, configPath)).readAsStringSync(),
+            ),
+          );
+        }
+        final code = await drySweepRunner(
+          sweepConfig,
+          sweepDir,
+          namespace.sweepRoot,
+        );
         final report = _findReport(sweepDir);
         if (report != null) {
           reportPath = report.path;
@@ -87,14 +111,15 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       );
       return 2;
     }
-    final grade = _tryRows(source);
-    if (grade == null) {
+    final rows = _tryRows(source);
+    if (rows == null) {
       stderr.writeln(
         'mutation_gate: $reportPath is not a mutation_test report, so no '
         'mass can be counted',
       );
       return 2;
     }
+    final grade = namespace.mapGrade(rows);
     final counts = <String, int>{};
     // The same census rows carry the line each mutant sits on, which is what
     // lets a budget-aware plan divide one file instead of assigning it whole.
