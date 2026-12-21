@@ -2162,6 +2162,223 @@ Mutation: if (a || b) return 1;
       );
     });
 
+    test('a comment spelling the closing tag is not the insertion point', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <!-- mutation_test reads the sweep out of the </commands> block -->
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare a manifest whose comment spells the closing tag');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed under the comment\n');
+      wsCommit('touch the sub-package under the comment');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/changed.xml').readAsStringSync();
+      expect(
+        emitted,
+        contains(
+          '<!-- mutation_test reads the sweep out of the </commands> block -->',
+        ),
+        reason: 'the comment is carried verbatim, never rewritten',
+      );
+      final legs = <String, String>{
+        for (final command in XmlDocument.parse(
+          emitted,
+        ).findAllElements('command'))
+          command.getAttribute('working-directory') ?? '.': command.innerText
+              .trim(),
+      };
+      expect(legs['packages/foo'], 'flutter test --concurrency=2');
+    });
+
+    test('a leg declared with another spelling is not duplicated', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+    <command group="test" expected-return="0" working-directory="./packages/foo/" timeout="900">flutter test --concurrency=2</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare the routed command with a relative spelling');
+      wsWrite(
+        'packages/foo/lib/a.dart',
+        '// sub changed by the dedup spelling\n',
+      );
+      wsCommit('touch the sub-package again');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final commands = XmlDocument.parse(
+        File('${project.path}/changed.xml').readAsStringSync(),
+      ).findAllElements('command');
+      expect(
+        commands.where(
+          (command) =>
+              WorkspacePackage.normalize(
+                command.getAttribute('working-directory') ?? '.',
+              ) ==
+              'packages/foo',
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('the root test leg is the template, not the first command', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="compile" expected-return="1" working-directory="." timeout="60">dart analyze</command>
+    <command group="test" expected-return="0" working-directory="." timeout="900" retry="2">dart test -j 2</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare a compile leg before the test leg');
+      wsWrite(
+        'packages/foo/lib/a.dart',
+        '// sub changed under the compile leg\n',
+      );
+      wsCommit('touch the sub-package under the compile leg');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final leg =
+          XmlDocument.parse(
+                File('${project.path}/changed.xml').readAsStringSync(),
+              )
+              .findAllElements('command')
+              .singleWhere(
+                (command) =>
+                    command.getAttribute('working-directory') == 'packages/foo',
+              );
+      expect(leg.getAttribute('group'), 'test');
+      expect(leg.getAttribute('expected-return'), '0');
+      expect(leg.getAttribute('timeout'), '900');
+      expect(
+        leg.getAttribute('retry'),
+        '2',
+        reason: 'the whole leg rides along',
+      );
+    });
+
+    test('a root leg spelled with a slash is still the template', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="./" timeout="900">dart test -j 2</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare the root leg with a slash');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed under the slash\n');
+      wsCommit('touch the sub-package under the slash');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final leg =
+          XmlDocument.parse(
+                File('${project.path}/changed.xml').readAsStringSync(),
+              )
+              .findAllElements('command')
+              .singleWhere(
+                (command) =>
+                    command.getAttribute('working-directory') == 'packages/foo',
+              );
+      expect(leg.getAttribute('timeout'), '900');
+    });
+
+    test('with no root leg the routed leg keeps the test defaults', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="compile" expected-return="1" working-directory="packages/bar" timeout="60">make -j8</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare only a member compile leg');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed with no root leg\n');
+      wsCommit('touch the sub-package with no root leg');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final leg =
+          XmlDocument.parse(
+                File('${project.path}/changed.xml').readAsStringSync(),
+              )
+              .findAllElements('command')
+              .singleWhere(
+                (command) =>
+                    command.getAttribute('working-directory') == 'packages/foo',
+              );
+      expect(leg.getAttribute('group'), 'test');
+      expect(leg.getAttribute('expected-return'), '0');
+      expect(leg.getAttribute('timeout'), isNull);
+    });
+
     test('a single-package subset keeps its command unchanged', () async {
       wsWrite('mutation-scope.xml', '''
 <mutations version="1.2">
