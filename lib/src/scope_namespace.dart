@@ -149,7 +149,7 @@ final class ScopeNamespace {
     // directory: a glob left in the package's spelling resolves one directory
     // too deep from [sweepRoot], and one that itself reaches a sibling escapes
     // the repository entirely.
-    document = MutationScope.rewriteTextElements(
+    document = _rewriteTextElements(
       document,
       element: 'include',
       rewrite: toSweep,
@@ -159,7 +159,7 @@ final class ScopeNamespace {
     // matches `pkg/lib/generated/...`, so an equivalent-mutant proof would
     // silently stop excluding.
     for (final element in <String>['file', 'directory']) {
-      document = MutationScope.rewriteTextElements(
+      document = _rewriteTextElements(
         document,
         container: 'exclude',
         element: element,
@@ -351,3 +351,78 @@ String? _gitTopLevel(String directory) {
 
 String _escapeAttribute(String value) =>
     MutationScope.escapeText(value).replaceAll('"', '&quot;');
+
+/// Rewrites the text of every [element] under each [container] of [raw].
+///
+/// The sibling of [MutationScope.rewriteFileEntries] for the other
+/// path-bearing elements a manifest carries: `<include>` globs and
+/// `<exclude><file>`/`<directory>` proofs are read relative to the sweep's
+/// working directory too, so a config whose working directory moves has to
+/// re-spell them as well. [rewrite] receives the element's decoded text and
+/// returns the replacement; returning the same text keeps the element byte for
+/// byte. Comments and CDATA sections are skipped like they are in
+/// [MutationScope.rewriteFileEntries], and when [container] is omitted every
+/// element in the document is visited.
+String _rewriteTextElements(
+  String raw, {
+  required String element,
+  String? container,
+  required String Function(String text) rewrite,
+}) {
+  final masked = maskedNonMarkup(raw);
+  if (container == null) {
+    return _rewriteTextIn(raw, masked, element, rewrite);
+  }
+  final open = RegExp('<$container\\b[^>]*>');
+  final buffer = StringBuffer();
+  var last = 0;
+  for (final match in open.allMatches(masked)) {
+    if (match.start < last || match.group(0)!.endsWith('/>')) continue;
+    final close = masked.indexOf('</$container>', match.end);
+    if (close < 0) continue;
+    buffer
+      ..write(raw.substring(last, match.end))
+      ..write(
+        _rewriteTextIn(
+          raw.substring(match.end, close),
+          masked.substring(match.end, close),
+          element,
+          rewrite,
+        ),
+      );
+    last = close;
+  }
+  buffer.write(raw.substring(last));
+  return buffer.toString();
+}
+
+String _rewriteTextIn(
+  String region,
+  String maskedRegion,
+  String element,
+  String Function(String text) rewrite,
+) {
+  final pattern = RegExp('<$element\\b[^>]*>[\\s\\S]*?</$element>');
+  final buffer = StringBuffer();
+  var last = 0;
+  for (final match in pattern.allMatches(maskedRegion)) {
+    buffer.write(region.substring(last, match.start));
+    final original = region.substring(match.start, match.end);
+    final open = original.indexOf('>') + 1;
+    final close = original.lastIndexOf('</$element>');
+    final inner = original.substring(open, close);
+    final text = inner.trim();
+    final replacement = rewrite(MutationScope.decodeText(text));
+    if (replacement == text) {
+      buffer.write(original);
+    } else {
+      buffer
+        ..write(original.substring(0, open))
+        ..write(MutationScope.escapeText(replacement))
+        ..write(original.substring(close));
+    }
+    last = match.end;
+  }
+  buffer.write(region.substring(last));
+  return buffer.toString();
+}

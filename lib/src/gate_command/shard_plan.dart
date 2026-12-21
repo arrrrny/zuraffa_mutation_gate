@@ -367,11 +367,12 @@ extension _GateCommandShardPlan4 on GateCommand {
     // A manifest may reach into a sibling package; the engine rejects the
     // `..` that spelling needs, so the emitted shard is re-rooted (files and
     // command directories) and swept from that root by its consumer.
-    final manifest = emitPlan.emitConfig(
-      scope: scope,
-      shardIndex: index,
-      commandTimeout: commandTimeout,
-      namespace: ScopeNamespace.of(root, scopeFiles),
+    final manifest = ScopeNamespace.of(root, scopeFiles).translateManifest(
+      emitPlan.emitConfig(
+        scope: scope,
+        shardIndex: index,
+        commandTimeout: commandTimeout,
+      ),
     );
     final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
     if (outPath != null) {

@@ -1,5 +1,4 @@
 import 'mutation_scope.dart';
-import 'scope_namespace.dart';
 
 /// One unit of a shard: a file, or a line range of one.
 ///
@@ -378,7 +377,6 @@ final class ShardPlan {
     required MutationScope scope,
     required int shardIndex,
     int? commandTimeout,
-    ScopeNamespace? namespace,
   }) {
     if (shardIndex < 0 || shardIndex >= count) {
       throw ArgumentError.value(
@@ -415,15 +413,9 @@ final class ShardPlan {
             .join();
         return '<file>${MutationScope.escapeText(path)}$whitelist</file>';
       });
-      // The manifest's package-relative entries become the `..`-free spelling
-      // the engine accepts, and every command directory moves with them: the
-      // shard is swept from the namespace's root, not the package's.
-      final renamed = namespace == null
-          ? filtered
-          : namespace.translateManifest(filtered);
       // A manifest that predates the schema attribute still sweeps, but the
       // emitted copy declares what it is: the same document, pinned to 1.2.
-      final pinned = renamed.replaceFirstMapped(
+      final pinned = filtered.replaceFirstMapped(
         RegExp(r'<mutations(?![^>]*\bversion=)'),
         (Match _) => '<mutations version="1.2"',
       );
@@ -448,9 +440,8 @@ final class ShardPlan {
                 '<lines begin="${unit.begin}" end="${unit.end}"/>',
           )
           .join();
-      final file = namespace?.toSweep(entry.key) ?? entry.key;
       buffer.writeln(
-        '    <file>${MutationScope.escapeText(file)}$whitelist</file>',
+        '    <file>${MutationScope.escapeText(entry.key)}$whitelist</file>',
       );
     }
     buffer.writeln('  </files>');

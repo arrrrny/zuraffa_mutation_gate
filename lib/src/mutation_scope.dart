@@ -185,7 +185,7 @@ final class MutationScope {
     String raw,
     String? Function(String path, String entry) rewrite,
   ) {
-    final masked = _maskedNonMarkup(raw);
+    final masked = maskedNonMarkup(raw);
     final open = RegExp(r'<files\b[^>]*>');
     final buffer = StringBuffer();
     var last = 0;
@@ -208,83 +208,8 @@ final class MutationScope {
     return buffer.toString();
   }
 
-  /// Rewrites the text of every [element] under each [container] of [raw].
-  ///
-  /// The sibling of [rewriteFileEntries] for the other path-bearing elements a
-  /// manifest carries: `<include>` globs and `<exclude><file>`/`<directory>`
-  /// proofs are read relative to the sweep's working directory too, so a
-  /// config whose working directory moves has to re-spell them as well.
-  /// [rewrite] receives the element's decoded text and returns the
-  /// replacement; returning the same text keeps the element byte for byte.
-  /// Comments and CDATA sections are skipped like they are in
-  /// [rewriteFileEntries], and when [container] is omitted every element in
-  /// the document is visited.
-  static String rewriteTextElements(
-    String raw, {
-    required String element,
-    String? container,
-    required String Function(String text) rewrite,
-  }) {
-    final masked = _maskedNonMarkup(raw);
-    if (container == null) {
-      return _rewriteTextIn(raw, masked, element, rewrite);
-    }
-    final open = RegExp('<$container\\b[^>]*>');
-    final buffer = StringBuffer();
-    var last = 0;
-    for (final match in open.allMatches(masked)) {
-      if (match.start < last || match.group(0)!.endsWith('/>')) continue;
-      final close = masked.indexOf('</$container>', match.end);
-      if (close < 0) continue;
-      buffer
-        ..write(raw.substring(last, match.end))
-        ..write(
-          _rewriteTextIn(
-            raw.substring(match.end, close),
-            masked.substring(match.end, close),
-            element,
-            rewrite,
-          ),
-        );
-      last = close;
-    }
-    buffer.write(raw.substring(last));
-    return buffer.toString();
-  }
-
-  static String _rewriteTextIn(
-    String region,
-    String maskedRegion,
-    String element,
-    String Function(String text) rewrite,
-  ) {
-    final pattern = RegExp('<$element\\b[^>]*>[\\s\\S]*?</$element>');
-    final buffer = StringBuffer();
-    var last = 0;
-    for (final match in pattern.allMatches(maskedRegion)) {
-      buffer.write(region.substring(last, match.start));
-      final original = region.substring(match.start, match.end);
-      final open = original.indexOf('>') + 1;
-      final close = original.lastIndexOf('</$element>');
-      final inner = original.substring(open, close);
-      final text = inner.trim();
-      final replacement = rewrite(decodeText(text));
-      if (replacement == text) {
-        buffer.write(original);
-      } else {
-        buffer
-          ..write(original.substring(0, open))
-          ..write(escapeText(replacement))
-          ..write(original.substring(close));
-      }
-      last = match.end;
-    }
-    buffer.write(region.substring(last));
-    return buffer.toString();
-  }
-
   /// [region]'s `<file>` entries rewritten; [maskedRegion] is the same span of
-  /// [_maskedNonMarkup], used only to locate the entries.
+  /// [maskedNonMarkup], used only to locate the entries.
   static String _rewriteEntries(
     String region,
     String maskedRegion,
@@ -325,15 +250,6 @@ final class MutationScope {
     buffer.write(region.substring(last));
     return buffer.toString();
   }
-
-  /// [xml] with every comment and CDATA section blanked to spaces.
-  ///
-  /// Offsets and line breaks are preserved, so a match against the masked text
-  /// maps back onto the original byte for byte.
-  static String _maskedNonMarkup(String xml) => xml.replaceAllMapped(
-    RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
-    (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
-  );
 
   /// The path one raw `<file>` entry names, `<lines/>` children ignored.
   static String _entryPath(String entry) {
@@ -651,3 +567,14 @@ String _rewriteComments(String xml) =>
       }
       return '<!--$body-->';
     });
+
+/// [xml] with every comment and CDATA section blanked to spaces.
+///
+/// Offsets and line breaks are preserved, so a match against the masked text
+/// maps back onto the original byte for byte. Shared with the namespace
+/// translation, which rewrites the same path-bearing elements this library
+/// parses.
+String maskedNonMarkup(String xml) => xml.replaceAllMapped(
+  RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
+  (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
+);

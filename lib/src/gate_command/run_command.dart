@@ -201,16 +201,18 @@ extension _GateCommandRun4 on GateCommand {
         log('mutation_gate: shard $shardSpec owns no files — 0/0 evidence');
         return 0;
       }
-      namespace = ScopeNamespace.of(root, shardFiles);
+      final shardNamespace = ScopeNamespace.of(root, shardFiles);
+      namespace = shardNamespace;
       final shardDir = Directory(_rooted(root, options.option('out')!))
         ..createSync(recursive: true);
       final shardConfig = File('${shardDir.path}/shard-scope.xml')
         ..writeAsStringSync(
-          plan.emitConfig(
-            scope: scope,
-            shardIndex: index,
-            commandTimeout: commandTimeout,
-            namespace: namespace,
+          shardNamespace.translateManifest(
+            plan.emitConfig(
+              scope: scope,
+              shardIndex: index,
+              commandTimeout: commandTimeout,
+            ),
           ),
         );
       effectiveConfig = shardConfig.path;
