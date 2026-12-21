@@ -25,6 +25,82 @@ extension _GateCommandPackages0 on GateCommand {
   }
 }
 
+extension _GateCommandPackageCommands on GateCommand {
+  /// [scope]'s subset of [files] with one test-command leg per federated
+  /// package the kept files route to.
+  ///
+  /// `mutation_test` reads only the legacy `<commands>` block: it runs every
+  /// `<command>` leg in document order and stops at the first failing one. The
+  /// root command alone runs the root package's tests, and the root suite never
+  /// imports a federated member, so every member mutant survived a sweep that
+  /// never ran its tests (0% kill rate, issue #75). The subset already carries
+  /// the owning `<package>` blocks, so the legs are derived from the same
+  /// owners: each runs its package's own command in the package's directory,
+  /// which keeps a Flutter member on the Flutter runner beside a Dart root.
+  ///
+  /// A manifest with no `<command>` is returned untouched: there is no legacy
+  /// command to complete, and a single-package subset stays byte-identical.
+  String _routedSubset(MutationScope scope, Iterable<String> files) {
+    final manifest = scope.emitSubset(files);
+    final owners = <WorkspacePackage>[];
+    for (final file in files) {
+      final owner = scope.packageFor(file);
+      if (owner == null ||
+          owner.root == '.' ||
+          owner.testCommand.trim().isEmpty) {
+        continue;
+      }
+      if (owners.any((WorkspacePackage known) => known.root == owner.root)) {
+        continue;
+      }
+      owners.add(owner);
+    }
+    if (owners.isEmpty) return manifest;
+    owners.sort(
+      (WorkspacePackage a, WorkspacePackage b) => a.root.compareTo(b.root),
+    );
+
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(manifest);
+    } on XmlException {
+      return manifest;
+    }
+    final commands = document.findAllElements('command').toList();
+    if (commands.isEmpty) return manifest;
+    // The first command is the legacy root leg: its attributes carry the
+    // scope's own group and timeout, so a package leg runs under the same
+    // bound instead of a hard-coded one.
+    final template = commands.first;
+    final legs = <String>[];
+    for (final owner in owners) {
+      final covered = commands.any(
+        (XmlElement command) =>
+            (command.getAttribute('working-directory') ?? '.') == owner.root &&
+            command.innerText.trim() == owner.testCommand.trim(),
+      );
+      if (covered) continue;
+      final timeout = template.getAttribute('timeout');
+      legs.add(
+        '    <command '
+        'group="${_escapeAttribute(template.getAttribute('group') ?? 'test')}" '
+        'expected-return="${_escapeAttribute(template.getAttribute('expected-return') ?? '0')}" '
+        'working-directory="${_escapeAttribute(owner.root)}"'
+        '${timeout == null ? '' : ' timeout="${_escapeAttribute(timeout)}"'}'
+        '>${MutationScope.escapeText(owner.testCommand)}</command>',
+      );
+    }
+    if (legs.isEmpty) return manifest;
+    final closing = RegExp(r'([ \t]*)</commands>').firstMatch(manifest);
+    if (closing == null) return manifest;
+    return manifest.replaceRange(
+      closing.start,
+      closing.end,
+      '${legs.join('\n')}\n${closing.group(1)}</commands>',
+    );
+  }
+}
+
 extension _GateCommandPackages1 on GateCommand {
   /// Sweeps each package's files with that package's own command and grades
   /// every report, aggregating one kill rate.

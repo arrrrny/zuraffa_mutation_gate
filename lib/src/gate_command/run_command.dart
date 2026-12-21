@@ -198,7 +198,7 @@ extension _GateCommandRun4 on GateCommand {
       final subset =
           File(_rooted(root, '${options.option('out')!}/changed-scope.xml'))
             ..parent.createSync(recursive: true)
-            ..writeAsStringSync(scope.emitSubset(scopeFiles));
+            ..writeAsStringSync(_routedSubset(scope, scopeFiles));
       effectiveConfig = subset.path;
       if (!options.flag('json')) {
         log(

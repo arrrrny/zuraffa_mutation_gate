@@ -2080,6 +2080,118 @@ Mutation: if (a || b) return 1;
         ),
       );
     });
+
+    test('an emitted slice carries a command leg per owning package', () async {
+      // mutation_test reads only the legacy <commands> block: the root command
+      // runs the root suite, which never imports a federated member, so every
+      // member mutant survived a sweep that never ran its tests (issue #75).
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare the sweep command');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed by the leg test\n');
+      wsCommit('touch the sub-package again');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = XmlDocument.parse(
+        File('${project.path}/changed.xml').readAsStringSync(),
+      );
+      final commands = emitted.findAllElements('command').toList();
+      final legs = <String, String>{
+        for (final command in commands)
+          command.getAttribute('working-directory') ?? '.': command.innerText
+              .trim(),
+      };
+      expect(legs['.'], 'dart test -j 2', reason: 'the root leg is kept');
+      expect(legs['packages/foo'], 'flutter test --concurrency=2');
+    });
+
+    test('an already declared package leg is not duplicated', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+    <command group="test" expected-return="0" working-directory="packages/foo" timeout="900">flutter test --concurrency=2</command>
+  </commands>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      wsCommit('declare the routed command');
+      wsWrite('packages/foo/lib/a.dart', '// sub changed by the dedup test\n');
+      wsCommit('touch the sub-package once more');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--auto-workspace',
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'changed.xml',
+      ]);
+
+      expect(code, 0);
+      final commands = XmlDocument.parse(
+        File('${project.path}/changed.xml').readAsStringSync(),
+      ).findAllElements('command');
+      expect(
+        commands.where(
+          (command) =>
+              command.getAttribute('working-directory') == 'packages/foo',
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('a single-package subset keeps its command unchanged', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+  </commands>
+</mutations>
+''');
+      wsCommit('declare the root manifest');
+      wsWrite('lib/a.dart', '// root changed\n');
+      wsCommit('touch the root');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--base',
+        'HEAD~1',
+        '--emit-changed-config',
+        'single.xml',
+      ]);
+
+      expect(code, 0);
+      final commands = XmlDocument.parse(
+        File('${project.path}/single.xml').readAsStringSync(),
+      ).findAllElements('command').toList();
+      expect(commands, hasLength(1));
+      expect(commands.single.getAttribute('working-directory'), '.');
+      expect(commands.single.innerText.trim(), 'dart test -j 2');
+    });
   });
 
   group('--run package routing', () {
