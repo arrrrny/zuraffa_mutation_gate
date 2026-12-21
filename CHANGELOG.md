@@ -1,3 +1,7 @@
+## 0.18.2
+
+- fleet rollout bump; mutation_test 2.0.2.
+
 ## [0.18.1] - 2026-12-20
 
 ### Changed
