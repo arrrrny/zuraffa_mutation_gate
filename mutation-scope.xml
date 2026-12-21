@@ -52,6 +52,7 @@
     <file>lib/src/mutation_scope.dart</file>
     <file>lib/src/mutation_survey.dart</file>
     <file>lib/src/mutation_weights.dart</file>
+    <file>lib/src/scope_namespace.dart</file>
     <file>lib/src/shard_aggregate.dart</file>
     <file>lib/src/shard_plan.dart</file>
     <file>lib/src/survivor_issues.dart</file>

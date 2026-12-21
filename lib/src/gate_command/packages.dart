@@ -382,3 +382,109 @@ String _under(String root, String file) =>
     root == '.' || !file.startsWith('$root/')
     ? file
     : file.substring(root.length + 1);
+
+/// Whether [xunitXml] declares any `<testsuite tests=…>` total.
+///
+/// Tells "a fixture report with no totals" (graded row by row) apart from "a
+/// report whose totals are malformed" (a configuration error, exit 2).
+bool _declaresSuiteTotals(String xunitXml) {
+  try {
+    return XmlDocument.parse(xunitXml)
+        .findAllElements('testsuite')
+        .any((XmlElement suite) => suite.getAttribute('tests') != null);
+  } on XmlException {
+    return false;
+  }
+}
+
+/// The HTML completeness report a sweep writes beside its xunit sibling.
+String? _siblingHtmlReport(String? reportPath) => reportPath == null
+    ? null
+    : '${File(reportPath).parent.path}/mutation-test-report.html';
+
+extension _GateCommandRun2 on GateCommand {
+  /// Scoped files the HTML completeness evidence does not account for.
+  ///
+  /// Only a `0 / 0` row is evidence: it proves the sweep covered the file and
+  /// found nothing to mutate. A row with counts means the file *was* mutated,
+  /// so the xunit report owes its mutants — HTML cannot waive that.
+  List<String> _zeroMutantUncovered(
+    String? evidencePath,
+    List<String> files, {
+    ScopeNamespace? namespace,
+  }) {
+    if (evidencePath == null || !File(evidencePath).existsSync()) {
+      return files;
+    }
+    final zeroRows = <String>{
+      for (final row in _zeroMutantRows(File(evidencePath).readAsStringSync()))
+        namespace?.toManifest(row) ?? row,
+    };
+    return <String>[
+      for (final file in files)
+        if (!zeroRows.contains(file)) file,
+    ];
+  }
+}
+
+/// The file rows of a `mutation_test` HTML report that record `0 / 0`.
+///
+/// Each file row spans several lines and nests its own detection-rate table,
+/// so row depth is tracked: the nested `</tr>` must not end the file row
+/// before its counts are read.
+Set<String> _zeroMutantRows(String html) {
+  final zero = <String>{};
+  String? current;
+  var depth = 0;
+  for (final line in html.split('\n')) {
+    if (line.contains('class="FileLink"')) {
+      final match = RegExp(r'<a [^>]*>(.*?)</a>').firstMatch(line);
+      current = match?.group(1);
+      depth = 1;
+      if (current != null && line.contains('0 / 0')) zero.add(current);
+      continue;
+    }
+    if (depth > 0) {
+      if (current != null && line.contains('0 / 0')) zero.add(current);
+      depth += '<tr'.allMatches(line).length;
+      depth -= '</tr>'.allMatches(line).length;
+      if (depth <= 0) {
+        depth = 0;
+        current = null;
+      }
+    }
+  }
+  return zero;
+}
+
+extension _GateCommandRun3 on GateCommand {
+  /// Scoped files the report never mentions.
+  ///
+  /// A file is covered when the xunit report carries its `classname`, or when
+  /// the HTML evidence records a `0 / 0` row for it — the same pair the sweep
+  /// writes, graded the way the sweep means it.
+  List<String> _uncoveredFiles(
+    String source,
+    List<String> scopeFiles,
+    String? evidencePath, {
+    ScopeNamespace? namespace,
+  }) {
+    final parsed = _tryRows(source);
+    if (parsed == null) {
+      return scopeFiles;
+    }
+    final rows = namespace?.mapGrade(parsed) ?? parsed;
+    final zeroRows = evidencePath != null && File(evidencePath).existsSync()
+        ? <String>{
+            for (final row in _zeroMutantRows(
+              File(evidencePath).readAsStringSync(),
+            ))
+              namespace?.toManifest(row) ?? row,
+          }
+        : const <String>{};
+    return <String>[
+      for (final file in rows.withScope(scopeFiles).zeroMutantFiles)
+        if (!zeroRows.contains(file)) file,
+    ];
+  }
+}

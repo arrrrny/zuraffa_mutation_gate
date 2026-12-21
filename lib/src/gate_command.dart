@@ -12,6 +12,7 @@ import 'mutation_grade.dart';
 import 'mutation_scope.dart';
 import 'mutation_survey.dart';
 import 'mutation_weights.dart';
+import 'scope_namespace.dart';
 import 'shard_aggregate.dart';
 import 'shard_plan.dart';
 import 'survivor_issues.dart';

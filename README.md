@@ -155,6 +155,20 @@ repo-root-relative (`pkg/lib/a.dart`, and `../sibling/lib/b.dart` resolves to
 `sibling/lib/b.dart`), which is what lets one queue compare a federated
 manifest's entries against its rows.
 
+### Cross-package manifests: one spelling in, one spelling out
+
+A package manifest may reach into a sibling package
+(`<file>../zorphy_annotation/lib/src/a.dart</file>`), and that spelling is
+correct from the package directory. `zuraffa_mutation_test` 2.x refuses any
+`<file>` carrying a `..` segment, so the gate translates before a sweep: entries
+are folded against the manifest's directory and re-spelled from the repository
+root (each command's `working-directory` moves with them), and report rows are
+mapped back to the manifest's spelling for grading, measured weights and ledger
+appends. A manifest that never leaves its package is swept and emitted exactly
+as before. `--emit-shard-config` and `--emit-changed-config` therefore write
+repository-root-relative paths: run the emitted config from the repository
+root.
+
 ### Subcommands: `exclusions` and `issues`
 
 Two lanes that used to be a script in each repo's own adapter now live here,

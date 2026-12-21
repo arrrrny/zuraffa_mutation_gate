@@ -1,0 +1,165 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_mutation_gate/src/mutation_grade.dart';
+import 'package:zuraffa_mutation_gate/src/scope_namespace.dart';
+
+void main() {
+  late Directory container;
+
+  setUp(() {
+    container = Directory.systemTemp.createTempSync('scope_namespace_');
+  });
+
+  tearDown(() {
+    container.deleteSync(recursive: true);
+  });
+
+  /// Creates `<container>/<path>` and returns its absolute path.
+  String dir(String path) {
+    final directory = Directory('${container.path}/$path')
+      ..createSync(recursive: true);
+    return directory.absolute.path;
+  }
+
+  String repoRoot() => Directory(container.path).absolute.path;
+
+  test('a package-only manifest keeps its spelling', () {
+    final root = dir('pkg');
+
+    final namespace = ScopeNamespace.of(root, <String>['lib/a.dart']);
+
+    expect(namespace.translated, isFalse);
+    expect(namespace.sweepRoot, root);
+    expect(namespace.toSweep('lib/a.dart'), 'lib/a.dart');
+    expect(namespace.toManifest('lib/a.dart'), 'lib/a.dart');
+  });
+
+  test('a sibling entry re-roots at the repository root', () {
+    final root = dir('pkg');
+    dir('sibling/lib');
+    Process.runSync('git', <String>[
+      'init',
+      '-q',
+    ], workingDirectory: container.path);
+
+    final namespace = ScopeNamespace.of(root, <String>[
+      'lib/a.dart',
+      '../sibling/lib/b.dart',
+    ]);
+
+    expect(namespace.translated, isTrue);
+    expect(namespace.sweepRoot, repoRoot());
+    expect(namespace.toSweep('lib/a.dart'), 'pkg/lib/a.dart');
+    expect(namespace.toSweep('../sibling/lib/b.dart'), 'sibling/lib/b.dart');
+    expect(namespace.toManifest('pkg/lib/a.dart'), 'lib/a.dart');
+    expect(namespace.toManifest('sibling/lib/b.dart'), '../sibling/lib/b.dart');
+  });
+
+  test('without git the closest common ancestor is the base', () {
+    final root = dir('a/pkg');
+    dir('a/sibling');
+
+    final namespace = ScopeNamespace.of(root, <String>[
+      '../sibling/lib/b.dart',
+    ]);
+
+    expect(namespace.sweepRoot, Directory('${container.path}/a').absolute.path);
+    expect(namespace.toSweep('../sibling/lib/b.dart'), 'sibling/lib/b.dart');
+  });
+
+  test('with git the work-tree root wins over the common ancestor', () {
+    final root = dir('a/pkg');
+    dir('a/sibling');
+    Process.runSync('git', <String>[
+      'init',
+      '-q',
+    ], workingDirectory: container.path);
+
+    final namespace = ScopeNamespace.of(root, <String>[
+      '../sibling/lib/b.dart',
+    ]);
+
+    // The two packages share `a/`, but an emitted config is read from the
+    // repository root, so that is the namespace it is spelled in.
+    expect(namespace.sweepRoot, repoRoot());
+    expect(namespace.toSweep('../sibling/lib/b.dart'), 'a/sibling/lib/b.dart');
+    expect(
+      namespace.toManifest('a/sibling/lib/b.dart'),
+      '../sibling/lib/b.dart',
+    );
+  });
+
+  test('an escape two levels up still yields a parent-free path', () {
+    final root = dir('a/b/pkg');
+    dir('a/sibling');
+
+    final namespace = ScopeNamespace.of(root, <String>[
+      '../../sibling/lib/b.dart',
+    ]);
+
+    expect(namespace.sweepRoot, Directory('${container.path}/a').absolute.path);
+    expect(namespace.toSweep('../../sibling/lib/b.dart'), 'sibling/lib/b.dart');
+  });
+
+  test(
+    'an emitted manifest carries no parent segment and moves the command',
+    () {
+      final root = dir('pkg');
+      dir('sibling/lib');
+      Process.runSync('git', <String>[
+        'init',
+        '-q',
+      ], workingDirectory: container.path);
+      final namespace = ScopeNamespace.of(root, <String>[
+        'lib/a.dart',
+        '../sibling/lib/b.dart',
+      ]);
+      const xml =
+          '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/a.dart</file>\n'
+          '    <file>../sibling/lib/b.dart<lines begin="3" end="4"/></file>\n'
+          '  </files>\n'
+          '  <commands>\n'
+          '    <command group="test" expected-return="0" '
+          'working-directory=".">dart test</command>\n'
+          '  </commands>\n'
+          '</mutations>\n';
+
+      final translated = namespace.translateManifest(xml);
+
+      expect(translated, contains('<file>pkg/lib/a.dart</file>'));
+      expect(
+        translated,
+        contains('<file>sibling/lib/b.dart<lines begin="3" end="4"/></file>'),
+      );
+      expect(translated, isNot(contains('<file>..')));
+      expect(translated, contains('working-directory="pkg"'));
+    },
+  );
+
+  test('a report row maps back to its manifest entry for grading', () {
+    final root = dir('pkg');
+    dir('sibling/lib');
+    Process.runSync('git', <String>[
+      'init',
+      '-q',
+    ], workingDirectory: container.path);
+    final namespace = ScopeNamespace.of(root, <String>[
+      'lib/a.dart',
+      '../sibling/lib/b.dart',
+    ]);
+    final grade = MutationGrade.parse(
+      '<testsuites><testsuite>'
+      '<testcase classname="sibling/lib/b.dart:3" name="Line3_builtin.op.leq">'
+      '<failure type="undetected">all tests passed</failure></testcase>'
+      '</testsuite></testsuites>',
+    );
+
+    final mapped = namespace.mapGrade(grade);
+
+    expect(mapped.mutants.single.file, '../sibling/lib/b.dart');
+    expect(mapped.survivors.single.line, 3);
+  });
+}

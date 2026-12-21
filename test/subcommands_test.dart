@@ -737,7 +737,9 @@ void main() {
     });
 
     tearDown(() {
-      root.deleteSync(recursive: true);
+      // Idempotent: a nested group may re-point `root` at a subdirectory of a
+      // container it removes itself.
+      if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
     /// One killed mutant per counted mutant, for every `<file>` in [config].
@@ -760,6 +762,24 @@ void main() {
       return rows.toString();
     }
 
+    /// Killed (or surviving) rows for every `<file>` of [config].
+    ///
+    /// The config is read as swept, so a translated entry comes back in the
+    /// sweep's spelling and the gate is the one that maps it to the manifest's.
+    String sweepRows(String config, {bool survive = false}) {
+      final rows = StringBuffer('<testsuites><testsuite>');
+      for (final match in RegExp(r'<file>([^<]*)</file>').allMatches(config)) {
+        final file = match.group(1)!;
+        rows.write('<testcase classname="$file:1" name="builtin.op.leq">');
+        if (survive) {
+          rows.write('<failure type="undetected">survived</failure>');
+        }
+        rows.write('</testcase>');
+      }
+      rows.write('</testsuite></testsuites>');
+      return rows.toString();
+    }
+
     Future<(int, List<String>, String)> ratchet(
       List<String> extra, {
       Map<String, int> mass = const <String, int>{},
@@ -770,6 +790,10 @@ void main() {
       bool writeSweepReport = true,
       bool mutateTracked = false,
       bool throwSweep = false,
+      String? mutatePath,
+      int sweepExit = 0,
+      bool sweepKillsConfig = false,
+      bool sweepSurvivesConfig = false,
     }) async {
       var dryCalls = 0;
       final captured = _CapturedStdout();
@@ -802,20 +826,27 @@ void main() {
             File('${root.path}/lib/src/kept.dart')
                 .writeAsStringSync('// mutated\n');
           }
+          if (mutatePath != null) {
+            File('${root.path}/$mutatePath').writeAsStringSync('// mutated\n');
+          }
           if (throwSweep) throw StateError('sweep died');
           Directory(out).createSync(recursive: true);
-          if (!writeSweepReport) return 0;
+          if (!writeSweepReport) return sweepExit;
           File('$out/mutation-test.xunit.xml').writeAsStringSync(
             survivor
                 ? '<testsuites><testsuite>'
                       '<testcase classname="lib/src/cheap.dart:1" name="builtin.op.leq">'
                       '<failure type="undetected">survived</failure>'
                       '</testcase></testsuite></testsuites>'
+                : sweepSurvivesConfig
+                ? sweepRows(source, survive: true)
+                : sweepKillsConfig
+                ? sweepRows(source)
                 : '<testsuites><testsuite>'
                       '<testcase classname="lib/src/cheap.dart:1" name="builtin.op.leq"/>'
                       '</testsuite></testsuites>',
           );
-          return 0;
+          return sweepExit;
         },
       );
       final code = await IOOverrides.runZoned(
@@ -1629,6 +1660,139 @@ void main() {
         );
       });
     });
+
+    group('a sibling package in the scope', () {
+      late Directory container;
+
+      setUp(() {
+        container = Directory.systemTemp.createTempSync('ratchet_sibling_');
+        addTearDown(() {
+          if (container.existsSync()) container.deleteSync(recursive: true);
+        });
+        // A realistic monorepo: both packages are children of one git root, so
+        // the sibling is inside the work tree and `git checkout` can restore it.
+        root = Directory('${container.path}/pkg')..createSync();
+        _write(root, 'lib/src/kept.dart', '// kept\n');
+        _write(root, '../sibling/lib/src/shared.dart', '// shared\n');
+        _write(root, '../sibling/lib/src/other.dart', '// other\n');
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(
+            files: <String>[
+              'lib/src/kept.dart',
+              '../sibling/lib/src/shared.dart',
+            ],
+          ),
+        );
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          'lib/src/cheap.dart\tslow\n../sibling/lib/src/other.dart\tslow\n',
+        );
+        _write(
+          root,
+          'mutation-weights.txt',
+          'lib/src/kept.dart 1\n../sibling/lib/src/shared.dart 1\n',
+        );
+        _write(
+          root,
+          'test/mutation_scope_inventory_test.dart',
+          'const int mutationBacklogBudget = 2;\n',
+        );
+        _git(container, <String>['init', '-q']);
+        _git(container, <String>['config', 'user.email', 't@t']);
+        _git(container, <String>['config', 'user.name', 't']);
+        _git(container, <String>['add', '-A']);
+        _git(container, <String>['commit', '-qm', 'sibling fixture']);
+      });
+
+      String sibling(String path) =>
+          File('${container.path}/sibling/$path').readAsStringSync();
+
+      test(
+        'census measures the sibling and the batch keeps its mass',
+        () async {
+          final (code, output, _) = await ratchet(
+            <String>['--budget', '5', '--max-files', '2'],
+            mass: <String, int>{
+              'sibling/lib/src/other.dart': 2,
+              'pkg/lib/src/cheap.dart': 9,
+            },
+            sweepKillsConfig: true,
+          );
+
+          expect(code, 0);
+          // The census manifest is `..`-free and reads from the directory both
+          // packages share; the in-package entry is re-rooted with it.
+          expect(
+            ranConfigs.first,
+            contains('<file>sibling/lib/src/other.dart</file>'),
+          );
+          expect(
+            ranConfigs.first,
+            contains('<file>pkg/lib/src/cheap.dart</file>'),
+          );
+          expect(ranConfigs.first, isNot(contains('<file>..')));
+          // The measured mass landed on the manifest's spelling, so the batch
+          // took the 2-mutant sibling and left the 9-mutant file out of a
+          // 5-mutant budget. A table keyed by the sweep's spelling would have
+          // read both as 1 and promoted both.
+          expect(
+            output.join('\n'),
+            contains('2\t../sibling/lib/src/other.dart'),
+          );
+          expect(output.join('\n'), isNot(contains('\tlib/src/cheap.dart')));
+          expect(
+            File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            contains('<file>../sibling/lib/src/other.dart</file>'),
+          );
+          expect(
+            File('${root.path}/mutation-weights.txt').readAsStringSync(),
+            contains('../sibling/lib/src/other.dart 2'),
+          );
+        },
+      );
+
+      test('a survivor is reported in the manifest spelling', () async {
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10', '--max-files', '1'],
+          mass: <String, int>{
+            'sibling/lib/src/other.dart': 1,
+            'pkg/lib/src/cheap.dart': 1,
+          },
+          sweepSurvivesConfig: true,
+          mutatePath: '../sibling/lib/src/other.dart',
+        );
+
+        expect(code, 1);
+        final report = File('${root.path}/mutation-ratchet-survivors.md')
+            .readAsStringSync();
+        expect(report, contains('File: ../sibling/lib/src/other.dart'));
+        expect(report, isNot(contains('File: sibling/')));
+        expect(sibling('lib/src/other.dart'), '// other\n');
+      });
+
+      for (final (label, exit) in <(String, int)>[
+        ('a clean', 0),
+        ('a timed-out', 2),
+        ('an interrupted', 130),
+      ]) {
+        test('$label sweep restores the sibling source', () async {
+          final (code, _, _) = await ratchet(
+            <String>['--budget', '10', '--max-files', '1'],
+            mass: <String, int>{'sibling/lib/src/other.dart': 1},
+            mutatePath: '../sibling/lib/src/other.dart',
+            writeSweepReport: exit == 0,
+            sweepKillsConfig: exit == 0,
+            sweepExit: exit,
+          );
+
+          expect(code, exit == 0 ? 0 : 1);
+          expect(sibling('lib/src/other.dart'), '// other\n');
+        });
+      }
+    });
   });
 
   group('zmutation_gate --emit-shard-plan', () {
@@ -1729,6 +1893,63 @@ void main() {
         manifest,
         contains('<file>lib/heavy.dart<lines begin="10" end="20"/></file>'),
       );
+    });
+  });
+
+  group('zmutation_gate --emit-shard-config across packages', () {
+    late Directory container;
+    late Directory root;
+
+    setUp(() {
+      container = Directory.systemTemp.createTempSync('emit_sibling_');
+      root = Directory('${container.path}/pkg')..createSync();
+      _write(root, 'lib/a.dart', '// a\n');
+      _write(root, '../sibling/lib/b.dart', '// b\n');
+      _write(
+        root,
+        'mutation-scope.xml',
+        _manifest(files: <String>['lib/a.dart', '../sibling/lib/b.dart']),
+      );
+      _write(
+        root,
+        'mutation-weights.txt',
+        'lib/a.dart 1\n../sibling/lib/b.dart 1\n',
+      );
+      _git(container, <String>['init', '-q']);
+      _git(container, <String>['config', 'user.email', 't@t']);
+      _git(container, <String>['config', 'user.name', 't']);
+      _git(container, <String>['add', '-A']);
+      _git(container, <String>['commit', '-qm', 'sibling fixture']);
+    });
+
+    tearDown(() {
+      container.deleteSync(recursive: true);
+    });
+
+    test('the emitted shard loads from the repository root', () async {
+      final out = '${container.path}/shard.xml';
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--root',
+        root.path,
+        '--weights',
+        '${root.path}/mutation-weights.txt',
+        '--emit-shard-config',
+        '0/1',
+        '--emit-out',
+        out,
+      ]);
+
+      expect(code, 0);
+      final emitted = File(out).readAsStringSync();
+      // No `..` reaches a <file>: the engine's path matcher refuses it.
+      expect(emitted, isNot(contains('<file>..')));
+      expect(emitted, contains('<file>pkg/lib/a.dart</file>'));
+      expect(emitted, contains('<file>sibling/lib/b.dart</file>'));
+      // The command directory moves with the files: the shard is swept from
+      // the repository root, and `.` there is not the package.
+      expect(emitted, contains('working-directory="pkg"'));
     });
   });
 }

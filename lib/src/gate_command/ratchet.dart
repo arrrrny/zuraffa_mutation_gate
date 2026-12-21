@@ -144,10 +144,17 @@ extension _GateCommandRatchet on GateCommand {
       }
       final scope = MutationScope.parse(manifestFile.readAsStringSync());
       final batchFiles = batch.map(((int, String) row) => row.$2).toList();
-      final batchSource = _ratchetBatchManifest(
-        batchFiles,
-        manifestFile.readAsStringSync(),
-        root,
+      // A sibling-package entry is spelled `../<sibling>/...`, which
+      // zuraffa_mutation_test 2.x refuses to load. The batch is re-spelled from
+      // a `..`-free root and swept there; its report is mapped back to these
+      // entries before grading.
+      final batchNamespace = ScopeNamespace.of(root, batchFiles);
+      final batchSource = batchNamespace.translateManifest(
+        _ratchetBatchManifest(
+          batchFiles,
+          manifestFile.readAsStringSync(),
+          root,
+        ),
       );
       final batchManifest = File('${work.path}/batch.xml')
         ..writeAsStringSync(batchSource);
@@ -185,19 +192,26 @@ extension _GateCommandRatchet on GateCommand {
       if (outDir.existsSync()) outDir.deleteSync(recursive: true);
       final int sweepExit;
       try {
-        sweepExit = await sweepRunner(batchManifest.path, outDir.path, root);
+        sweepExit = await sweepRunner(
+          batchManifest.path,
+          outDir.path,
+          batchNamespace.sweepRoot,
+        );
       } finally {
         // A sweep writes mutants into the real sources; it must leave none
-        // behind before the verdict is read, however the sweep ended.
-        await Process.run('git', <String>[
-          'checkout',
-          '--',
-          'lib',
-        ], workingDirectory: root);
+        // behind before the verdict is read, however the sweep ended. `lib` is
+        // restored wholesale as it always was, and every batch entry outside it
+        // (a sibling package) by name: `git checkout -- lib` cannot reach
+        // `../<sibling>`.
+        await _ratchetRestoreTree(root, batchFiles);
       }
 
       // 4. VERDICT.
-      final survivors = _ratchetSurvivors(outDir.path, sweepExit);
+      final survivors = _ratchetSurvivors(
+        outDir.path,
+        sweepExit,
+        batchNamespace,
+      );
       if (survivors.isNotEmpty) {
         _ratchetRestore(
           registryBackup,
@@ -357,12 +371,53 @@ void _ratchetRestore(
   }
 }
 
+/// Puts every path the batch could have mutated back after a sweep.
+///
+/// `lib` is restored wholesale, as it always was. An entry outside it (a
+/// sibling package's source) cannot be reached by that pathspec, so it is
+/// restored by the name the manifest spells, resolved from [root] like every
+/// other path this command reads.
+Future<void> _ratchetRestoreTree(String root, List<String> entries) async {
+  await Process.run('git', <String>[
+    'checkout',
+    '--',
+    'lib',
+  ], workingDirectory: root);
+  for (final entry in entries) {
+    final path = MutationScope.normalizePath(entry);
+    if (path.isEmpty ||
+        path == 'lib' ||
+        path.startsWith('lib/') ||
+        path.startsWith('/') ||
+        path.contains('*')) {
+      continue;
+    }
+    final result = await Process.run('git', <String>[
+      'checkout',
+      '--',
+      path,
+    ], workingDirectory: root);
+    if (result.exitCode != 0) {
+      stderr.writeln(
+        'mutation_ratchet: could not restore $path after the sweep: '
+        '${(result.stderr as String).trim()}',
+      );
+    }
+  }
+}
+
 /// The survivors of the sweep's report, or one named finding when it cannot be
 /// read.
 ///
 /// A truncated report is a finding, not an empty sweep: grading nothing and
 /// reporting a clean ratchet is the silent pass this package exists to refuse.
-List<String> _ratchetSurvivors(String outDir, int sweepExit) {
+/// [namespace] maps the report's sweep-spelled rows back to the manifest
+/// entries the batch was chosen from.
+List<String> _ratchetSurvivors(
+  String outDir,
+  int sweepExit,
+  ScopeNamespace namespace,
+) {
   final report = _findReport(outDir);
   if (report == null) {
     return <String>[
@@ -374,7 +429,7 @@ List<String> _ratchetSurvivors(String outDir, int sweepExit) {
   }
   final MutationGrade grade;
   try {
-    grade = MutationGrade.parse(report.readAsStringSync());
+    grade = namespace.mapGrade(MutationGrade.parse(report.readAsStringSync()));
   } on FormatException {
     return <String>['UNREADABLE REPORT\nFile: ${report.path}'];
   }

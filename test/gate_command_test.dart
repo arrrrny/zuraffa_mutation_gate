@@ -1272,7 +1272,10 @@ Mutation: if (a || b) return 1;
         expect(code, 0);
         final emitted = File('${project.path}/pkg/slice.xml')
             .readAsStringSync();
-        expect(emitted, contains('<file>../other/lib/x.dart</file>'));
+        // Re-spelled from the repository root: the engine refuses `..` in a
+        // <file>, and the command directory moves with the entry.
+        expect(emitted, contains('<file>other/lib/x.dart</file>'));
+        expect(emitted, isNot(contains('<file>..')));
         expect(emitted, isNot(contains('<file>lib/own.dart</file>')));
       },
     );

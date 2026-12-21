@@ -1,3 +1,16 @@
+## Unreleased
+
+### Fixed
+
+- **A manifest that reaches into a sibling package is sweepable again.** The
+  engine refuses any `<file>` carrying a `..` segment, so the ratchet census
+  and batch, the shard/changed config emission and the plain sweep now fold
+  each entry against the manifest's directory and re-spell it from the
+  repository root, moving the commands' `working-directory` with it. Report
+  rows map back to the manifest spelling for grading, measured weights and
+  `mutation-swept.txt` appends, and the ratchet restores sibling sources it
+  mutated on every exit path.
+
 ## 0.18.2
 
 - fleet rollout bump; mutation_test 2.0.2.
