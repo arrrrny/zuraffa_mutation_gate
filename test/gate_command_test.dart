@@ -341,6 +341,111 @@ void main() {
     },
   );
 
+  test('--measure-weights reads its config from --root, not the CWD', () async {
+    // The translated census rewrites the config it was handed; that path is
+    // root-relative, so it must be read from --root like every other --config
+    // read. Reading the process CWD instead censuses a same-named manifest
+    // from the wrong tree.
+    wsWrite('repo/pkg/lib/rooted.dart', '// rooted\n');
+    wsWrite('repo/sibling/lib/b.dart', '// b\n');
+    wsWrite(
+      'repo/pkg/mutation-scope.xml',
+      '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/rooted.dart</file>\n'
+          '    <file>../sibling/lib/b.dart</file>\n'
+          '  </files>\n'
+          '</mutations>\n',
+    );
+    wsGit(<String>['init', '-q', 'repo']);
+    final root = Directory('${project.path}/repo/pkg').absolute.path;
+    String? sweptConfig;
+    String? sweptRoot;
+    final code =
+        await GateCommand(
+          log: (_) {},
+          drySweepRunner: (String config, String out, String package) async {
+            sweptConfig = File(config).readAsStringSync();
+            sweptRoot = package;
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync('<testsuites><testsuite/></testsuites>');
+            return 0;
+          },
+        ).run(<String>[
+          '--root',
+          root,
+          '--measure-weights',
+          'weights.txt',
+          '--out',
+          'count-out',
+        ]);
+
+    expect(code, 0);
+    expect(sweptRoot, Directory('${project.path}/repo').absolute.path);
+    // The CWD's manifest names lib/a.dart and lib/src/b.dart; the root's names
+    // lib/rooted.dart and a sibling. Only the root's may reach the census.
+    expect(sweptConfig, contains('<file>pkg/lib/rooted.dart</file>'));
+    expect(sweptConfig, contains('<file>sibling/lib/b.dart</file>'));
+    expect(sweptConfig, isNot(contains('lib/a.dart')));
+  });
+
+  test('--run re-roots its own config, not the scope\'s', () async {
+    // The run config reaches a sibling while the scope stays inside the
+    // package: only the run config's own namespace can translate it.
+    wsWrite('repo/pkg/lib/a.dart', '// a\n');
+    wsWrite('repo/sibling/lib/b.dart', '// b\n');
+    wsWrite(
+      'repo/pkg/mutation-scope.xml',
+      '<mutations version="1.2">\n'
+          '  <files><file>lib/a.dart</file></files>\n'
+          '</mutations>\n',
+    );
+    wsWrite(
+      'repo/pkg/mutation-config.xml',
+      '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/a.dart</file>\n'
+          '    <file>../sibling/lib/b.dart</file>\n'
+          '  </files>\n'
+          '  <commands>\n'
+          '    <command group="test" expected-return="0" '
+          'working-directory=".">dart test</command>\n'
+          '  </commands>\n'
+          '</mutations>\n',
+    );
+    wsGit(<String>['init', '-q', 'repo']);
+    final root = Directory('${project.path}/repo/pkg').absolute.path;
+    String? sweptConfig;
+    String? sweptRoot;
+    final code =
+        await GateCommand(
+          log: (_) {},
+          sweepRunner: (String config, String out, String package) async {
+            sweptConfig = File(config).readAsStringSync();
+            sweptRoot = package;
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync('<testsuites><testsuite/></testsuites>');
+            return 0;
+          },
+        ).run(<String>[
+          '--root',
+          root,
+          '--run',
+          'mutation-config.xml',
+          '--out',
+          'mutation-out',
+        ]);
+
+    expect(code, 0);
+    expect(sweptRoot, Directory('${project.path}/repo').absolute.path);
+    expect(sweptConfig, contains('<file>pkg/lib/a.dart</file>'));
+    expect(sweptConfig, contains('<file>sibling/lib/b.dart</file>'));
+    expect(sweptConfig, isNot(contains('<file>..')));
+    expect(sweptConfig, contains('working-directory="pkg"'));
+  });
+
   test('--run and --report together are a usage error', () async {
     final report = File('${project.path}/r.xml')..writeAsStringSync('<x/>');
     final code = await GateCommand(

@@ -76,8 +76,15 @@ extension _GateCommandMeasureWeights1 on GateCommand {
         if (namespace.translated) {
           out.createSync(recursive: true);
           sweepConfig = '${out.path}/translated-scope.xml';
+          // `configPath` is root-relative, like every other `--config` read
+          // (`_execute` passes it raw and the sweep resolves it against
+          // `namespace.sweepRoot`), so it must be rooted here too: a bare
+          // `File(configPath)` reads the process CWD instead, and `--root`
+          // exists precisely to run against another checkout from anywhere.
           File(sweepConfig).writeAsStringSync(
-            namespace.translateManifest(File(configPath).readAsStringSync()),
+            namespace.translateManifest(
+              File(_rooted(root ?? packageDir, configPath)).readAsStringSync(),
+            ),
           );
         }
         final code = await drySweepRunner(

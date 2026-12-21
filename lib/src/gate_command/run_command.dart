@@ -126,10 +126,30 @@ extension _GateCommandRun4 on GateCommand {
         );
       }
       effectiveConfig = runConfig;
+      // The caller's manifest is the authority on what its sweep reaches, so
+      // its own namespace decides whether (and how) it is re-rooted. Deriving
+      // one here and discarding it let the scope-based block below re-spell a
+      // package-only run config with the scope's namespace, or leave a
+      // sibling-reaching one untranslated when the scope stayed inside.
       namespace = ScopeNamespace.of(
         root,
         _manifestEntries(runConfig, root, fallback: scopeFiles),
       );
+      if (namespace.translated) {
+        final translated =
+            File(
+                _rooted(root, '${options.option('out')!}/translated-scope.xml'),
+              )
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync(
+                namespace.translateManifest(
+                  File(_rooted(root, effectiveConfig)).readAsStringSync(),
+                ),
+              );
+        effectiveConfig = translated.path;
+        sweepRoot = namespace.sweepRoot;
+        configTranslated = true;
+      }
     }
     if (changedSlice && reportPath == null && shardSpec == null) {
       // The sweep mutates the manifest it is handed, so the slice has to BE
@@ -202,7 +222,10 @@ extension _GateCommandRun4 on GateCommand {
     // directory, so the source document is never rewritten. Every entry of the
     // document is consulted, not only the admitted ones: an excluded sibling
     // still sits in the config the engine parses.
-    if (!configTranslated && reportPath == null) {
+    // Only the scope's own manifest is re-rooted here: a --run config was
+    // already read against its own namespace above, and re-spelling it with
+    // the scope's would translate a document the scope does not describe.
+    if (runConfig == null && !configTranslated && reportPath == null) {
       final entries = scope.explicitFiles.isNotEmpty
           ? scope.explicitFiles
           : scopeFiles;

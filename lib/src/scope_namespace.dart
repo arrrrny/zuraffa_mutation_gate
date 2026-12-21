@@ -107,24 +107,68 @@ final class ScopeNamespace {
   /// Unknown rows still resolve: a report may name a path the caller's entry
   /// list did not carry (an exclusion, a generated file), and folding it back
   /// against [root] keeps every row comparable instead of dropping it.
+  ///
+  /// A row's spelling is not proof of its namespace. This gate's translated
+  /// sweep writes rows relative to [sweepRoot], but `--report` accepts any
+  /// xunit/JSON document, and one produced from the package directory already
+  /// carries the manifest's spelling. So for a row no entry knew, the reading
+  /// whose file exists on disk wins; when neither (or both) does, the sweep
+  /// spelling is kept, because that is what a translated sweep wrote.
   String toManifest(String path) {
     final normalized = _entryPath(path);
     final known = _manifestBySweep[normalized];
     if (known != null) return known;
     if (!translated) return normalized;
-    return _relative(root, _resolve(sweepRoot, normalized));
+    final sweepSpelled = _relative(root, _resolve(sweepRoot, normalized));
+    final manifestExists = File(_under(root, normalized)).existsSync();
+    final sweepExists = File(_under(root, sweepSpelled)).existsSync();
+    return manifestExists && !sweepExists ? normalized : sweepSpelled;
   }
 
-  /// [xml] with its `<file>` entries and command directories in the sweep's
-  /// spelling.
+  /// [xml] with its path-bearing entries in the sweep's spelling.
+  ///
+  /// Rewritten: `<file>` entries, `<include>` globs, `<exclude><file>` and
+  /// `<exclude><directory>` proofs, and command directories. All of them are
+  /// read relative to the directory the sweep runs in, so all of them move
+  /// with it.
+  ///
+  /// `<exclude><regex>` proofs are deliberately left as written: an anchored
+  /// user regex over manifest-relative paths cannot be re-rooted generically
+  /// (its anchors and alternations encode the namespace it was written in).
+  /// The contract is that such a proof is written against the manifest's
+  /// spelling: this gate maps report rows back before applying it, so grading
+  /// stays correct, while the engine sees the sweep spelling.
   ///
   /// The commands are rewritten with the files: an entry re-rooted to the
   /// repository root is resolved from there, and a `working-directory="."`
   /// left untouched would run the package's tests at the repository root.
   String translateManifest(String xml) {
     if (!translated) return xml;
-    final files = MutationScope.rewriteFileEntries(xml, translateEntry);
-    return files.replaceAllMapped(RegExp(r'<command\b[^>]*>'), (Match match) {
+    var document = MutationScope.rewriteFileEntries(xml, translateEntry);
+    // <include> globs are read by the engine relative to its working
+    // directory: a glob left in the package's spelling resolves one directory
+    // too deep from [sweepRoot], and one that itself reaches a sibling escapes
+    // the repository entirely.
+    document = MutationScope.rewriteTextElements(
+      document,
+      element: 'include',
+      rewrite: toSweep,
+    );
+    // <exclude><file>/<directory> are glob-shaped proofs the engine applies to
+    // the paths it sweeps: after re-rooting, `^lib/generated/` no longer
+    // matches `pkg/lib/generated/...`, so an equivalent-mutant proof would
+    // silently stop excluding.
+    for (final element in <String>['file', 'directory']) {
+      document = MutationScope.rewriteTextElements(
+        document,
+        container: 'exclude',
+        element: element,
+        rewrite: toSweep,
+      );
+    }
+    return document.replaceAllMapped(RegExp(r'<command\b[^>]*>'), (
+      Match match,
+    ) {
       final element = match.group(0)!;
       final attribute = RegExp(r'\bworking-directory="([^"]*)"')
           .firstMatch(element);
@@ -220,6 +264,11 @@ String _entryPath(String entry) {
       ? _absolute(trimmed)
       : MutationScope.normalizePath(trimmed);
 }
+
+/// [path] resolved against [base] for a filesystem probe: an absolute path is
+/// already rooted.
+String _under(String base, String path) =>
+    path.startsWith('/') ? path : '$base/$path';
 
 /// The non-empty segments of an absolute [path].
 List<String> _parts(String path) =>

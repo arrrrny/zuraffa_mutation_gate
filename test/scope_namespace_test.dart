@@ -139,6 +139,69 @@ void main() {
     },
   );
 
+  test('an emitted manifest re-roots its include and exclude globs', () {
+    final root = dir('pkg');
+    dir('sibling/lib');
+    Process.runSync('git', <String>[
+      'init',
+      '-q',
+    ], workingDirectory: container.path);
+    final namespace = ScopeNamespace.of(root, <String>[
+      'lib/a.dart',
+      '../sibling/lib/b.dart',
+    ]);
+    const xml =
+        '<mutations version="1.2">\n'
+        '  <files>\n'
+        '    <file>lib/a.dart</file>\n'
+        '    <include>lib/**/*.dart</include>\n'
+        '    <include>../sibling/lib/**/*.dart</include>\n'
+        '  </files>\n'
+        '  <exclude>\n'
+        '    <file>lib/generated/**</file>\n'
+        '    <directory>../sibling/build</directory>\n'
+        '    <regex pattern="^lib/gen/.*\\.dart\$"/>\n'
+        '  </exclude>\n'
+        '</mutations>\n';
+
+    final translated = namespace.translateManifest(xml);
+
+    expect(translated, contains('<include>pkg/lib/**/*.dart</include>'));
+    expect(translated, contains('<include>sibling/lib/**/*.dart</include>'));
+    expect(translated, contains('<file>pkg/lib/generated/**</file>'));
+    expect(translated, contains('<directory>sibling/build</directory>'));
+    // An anchored user regex cannot be re-rooted generically, so it is left
+    // as written; the contract is documented on translateManifest.
+    expect(translated, contains('pattern="^lib/gen/.*\\.dart\$"'));
+  });
+
+  test('an unknown report row is read in whichever spelling exists', () {
+    final root = dir('pkg');
+    dir('sibling/lib');
+    Process.runSync('git', <String>[
+      'init',
+      '-q',
+    ], workingDirectory: container.path);
+    final namespace = ScopeNamespace.of(root, <String>[
+      'lib/a.dart',
+      '../sibling/lib/b.dart',
+    ]);
+    // A report written from the package directory already carries the
+    // manifest spelling: folding it against the sweep root would name a path
+    // the scope never had.
+    File('$root/lib/existing.dart')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('// existing\n');
+    expect(namespace.toManifest('lib/existing.dart'), 'lib/existing.dart');
+    // A row only the sweep root has keeps the sweep spelling.
+    Directory('${container.path}/swept/lib').createSync(recursive: true);
+    File('${container.path}/swept/lib/s.dart').writeAsStringSync('// s\n');
+    expect(namespace.toManifest('swept/lib/s.dart'), '../swept/lib/s.dart');
+    // Neither on disk: the sweep spelling, which is what a translated sweep
+    // wrote.
+    expect(namespace.toManifest('gone/lib/g.dart'), '../gone/lib/g.dart');
+  });
+
   test('a report row maps back to its manifest entry for grading', () {
     final root = dir('pkg');
     dir('sibling/lib');

@@ -191,6 +191,7 @@ extension _GateCommandRatchet on GateCommand {
       final outDir = Directory(_rooted(root, 'mutation-out'));
       if (outDir.existsSync()) outDir.deleteSync(recursive: true);
       final int sweepExit;
+      var unrestored = const <String>[];
       try {
         sweepExit = await sweepRunner(
           batchManifest.path,
@@ -203,10 +204,34 @@ extension _GateCommandRatchet on GateCommand {
         // restored wholesale as it always was, and every batch entry outside it
         // (a sibling package) by name: `git checkout -- lib` cannot reach
         // `../<sibling>`.
-        await _ratchetRestoreTree(root, batchFiles);
+        unrestored = await _ratchetRestoreTree(root, batchFiles);
       }
 
       // 4. VERDICT.
+      if (unrestored.isNotEmpty) {
+        // The restore failed, so a mutated source may still be on disk: the
+        // batch cannot be recorded as landed clean on top of it. The registry,
+        // manifest and weights go back like a survivor run, the unrestored
+        // path is named in the survivors report, and the verdict is a failure.
+        _ratchetRestore(
+          registryBackup,
+          manifestBackup,
+          weightsBackup,
+          root,
+          registryName,
+        );
+        File(_rooted(root, _ratchetReport)).writeAsStringSync(
+          'UNRESTORED SOURCE\n'
+          'File: ${unrestored.join(', ')}\n'
+          'Mutation: the sweep mutated it and the restore failed, so the '
+          'batch cannot be graded clean\n\n',
+        );
+        stderr.writeln(
+          'mutation_ratchet: could not restore ${unrestored.join(', ')} '
+          'after the sweep — the batch is not graded',
+        );
+        return 1;
+      }
       final survivors = _ratchetSurvivors(
         outDir.path,
         sweepExit,
@@ -377,12 +402,31 @@ void _ratchetRestore(
 /// sibling package's source) cannot be reached by that pathspec, so it is
 /// restored by the name the manifest spells, resolved from [root] like every
 /// other path this command reads.
-Future<void> _ratchetRestoreTree(String root, List<String> entries) async {
-  await Process.run('git', <String>[
+///
+/// Returns the paths it could NOT restore; empty means the tree is back. A
+/// failed checkout is not a warning: the sweep writes mutants into the real
+/// sources, so this list is the difference between a verdict and a mutated
+/// sibling left on disk (the same case [_WorkingTreeGuard.restore] treats as
+/// fatal).
+Future<List<String>> _ratchetRestoreTree(
+  String root,
+  List<String> entries,
+) async {
+  final unrestored = <String>[];
+  final lib = await Process.run('git', <String>[
     'checkout',
     '--',
     'lib',
   ], workingDirectory: root);
+  // A repo without a `lib` directory has nothing that pathspec could restore,
+  // and git answers non-zero for it: only a real tree counts as a failure.
+  if (lib.exitCode != 0 && Directory(_rooted(root, 'lib')).existsSync()) {
+    unrestored.add('lib');
+    stderr.writeln(
+      'mutation_ratchet: could not restore lib after the sweep: '
+      '${(lib.stderr as String).trim()}',
+    );
+  }
   for (final entry in entries) {
     final path = MutationScope.normalizePath(entry);
     if (path.isEmpty ||
@@ -398,12 +442,19 @@ Future<void> _ratchetRestoreTree(String root, List<String> entries) async {
       path,
     ], workingDirectory: root);
     if (result.exitCode != 0) {
+      // A path that is not on disk has nothing to put back: `git checkout`
+      // fails on it ("did not match any file(s) known to git"), and that is
+      // not a mutant left behind. Only a failed checkout of an existing
+      // source means the sweep's mutation may still be there.
+      if (!File(_rooted(root, path)).existsSync()) continue;
+      unrestored.add(path);
       stderr.writeln(
         'mutation_ratchet: could not restore $path after the sweep: '
         '${(result.stderr as String).trim()}',
       );
     }
   }
+  return unrestored;
 }
 
 /// The survivors of the sweep's report, or one named finding when it cannot be

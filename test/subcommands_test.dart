@@ -1792,6 +1792,31 @@ void main() {
           expect(sibling('lib/src/other.dart'), '// other\n');
         });
       }
+
+      test('an unrestorable sibling source fails the batch', () async {
+        // An untracked sibling cannot be put back by `git checkout`: the batch
+        // must not be recorded as landed clean with a mutated source on disk.
+        _write(root, '../sibling/lib/src/untracked.dart', '// untracked\n');
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          '../sibling/lib/src/untracked.dart\tslow\n',
+        );
+
+        final (code, _, err) = await ratchet(
+          <String>['--budget', '10', '--max-files', '1'],
+          mass: <String, int>{'sibling/lib/src/untracked.dart': 1},
+          mutatePath: '../sibling/lib/src/untracked.dart',
+          sweepKillsConfig: true,
+        );
+
+        expect(code, 1);
+        expect(err, contains('could not restore'));
+        final report = File('${root.path}/mutation-ratchet-survivors.md')
+            .readAsStringSync();
+        expect(report, contains('UNRESTORED SOURCE'));
+        expect(report, contains('File: ../sibling/lib/src/untracked.dart'));
+      });
     });
   });
 
