@@ -25,6 +25,122 @@ extension _GateCommandPackages0 on GateCommand {
   }
 }
 
+extension _GateCommandPackageCommands on GateCommand {
+  /// [scope]'s subset of [files] with one test-command leg per federated
+  /// package the kept files route to.
+  ///
+  /// `mutation_test` reads only the legacy `<commands>` block: it runs every
+  /// `<command>` leg in document order and stops at the first failing one. The
+  /// root command alone runs the root package's tests, and the root suite never
+  /// imports a federated member, so every member mutant survived a sweep that
+  /// never ran its tests (0% kill rate, issue #75). The subset already carries
+  /// the owning `<package>` blocks, so the legs are derived from the same
+  /// owners: each runs its package's own command in the package's directory,
+  /// which keeps a Flutter member on the Flutter runner beside a Dart root.
+  ///
+  /// A manifest with no `<command>` is returned untouched: there is no legacy
+  /// command to complete, and a single-package subset stays byte-identical.
+  String _routedSubset(MutationScope scope, Iterable<String> files) {
+    final manifest = scope.emitSubset(files);
+    final owners = <WorkspacePackage>[];
+    for (final file in files) {
+      final owner = scope.packageFor(file);
+      if (owner == null ||
+          owner.root == '.' ||
+          owner.testCommand.trim().isEmpty) {
+        continue;
+      }
+      if (owners.any((WorkspacePackage known) => known.root == owner.root)) {
+        continue;
+      }
+      owners.add(owner);
+    }
+    if (owners.isEmpty) return manifest;
+    owners.sort(
+      (WorkspacePackage a, WorkspacePackage b) => a.root.compareTo(b.root),
+    );
+
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(manifest);
+    } on XmlException {
+      return manifest;
+    }
+    final commands = document.findAllElements('command').toList();
+    if (commands.isEmpty) return manifest;
+    // The legacy root test leg is the template: its attributes carry the
+    // scope's own group, return value, timeout and runner flags, so a package
+    // leg runs under the same contract instead of a hard-coded one. Position
+    // is not a signal (a compile or member leg may be listed first), so the
+    // leg is selected by directory, preferring the `test` group.
+    final rootLegs = commands.where((XmlElement command) {
+      final directory = WorkspacePackage.normalize(
+        command.getAttribute('working-directory') ?? '.',
+      );
+      return directory.isEmpty || directory == '.';
+    });
+    final template =
+        rootLegs
+            .where(
+              (XmlElement command) => command.getAttribute('group') == 'test',
+            )
+            .firstOrNull ??
+        rootLegs.firstOrNull;
+    // Every attribute but the directory rides along: a leg is the same test
+    // command run in another package, so retry, fail-fast,
+    // test-stall-timeout, reporter and the rest keep their meaning.
+    final attributes = <String, String>{
+      'group': 'test',
+      'expected-return': '0',
+    };
+    for (final attribute in template?.attributes ?? const <XmlAttribute>[]) {
+      final name = attribute.name.local;
+      if (name == 'working-directory') continue;
+      attributes[name] = attribute.value;
+    }
+    final legs = <String>[];
+    for (final owner in owners) {
+      final covered = commands.any(
+        (XmlElement command) =>
+            WorkspacePackage.normalize(
+                  command.getAttribute('working-directory') ?? '.',
+                ) ==
+                WorkspacePackage.normalize(owner.root) &&
+            command.innerText.trim() == owner.testCommand.trim(),
+      );
+      if (covered) continue;
+      legs.add(
+        '    <command '
+        '${attributes.entries.map((MapEntry<String, String> entry) => '${entry.key}="${_escapeAttribute(entry.value)}"').join(' ')} '
+        'working-directory="${_escapeAttribute(owner.root)}">'
+        '${MutationScope.escapeText(owner.testCommand)}</command>',
+      );
+    }
+    if (legs.isEmpty) return manifest;
+    // A comment or CDATA section may spell `</commands>` in prose, and the
+    // first textual match would then receive the legs (inert commands, or an
+    // illegal comment when a leg carries `--`). The closing tag is located in
+    // a masked copy whose offsets are preserved -- the same approach
+    // `_syncManifest` takes for `<files>` -- and the legs are spliced into the
+    // original document at that offset.
+    final masked = _maskedXml(manifest);
+    final closing = masked.indexOf('</commands>');
+    if (closing < 0) return manifest;
+    var indentStart = closing;
+    while (indentStart > 0 &&
+        (manifest[indentStart - 1] == ' ' ||
+            manifest[indentStart - 1] == '\t')) {
+      indentStart--;
+    }
+    final indent = manifest.substring(indentStart, closing);
+    return manifest.replaceRange(
+      indentStart,
+      closing,
+      '${legs.join('\n')}\n$indent',
+    );
+  }
+}
+
 extension _GateCommandPackages1 on GateCommand {
   /// Sweeps each package's files with that package's own command and grades
   /// every report, aggregating one kill rate.

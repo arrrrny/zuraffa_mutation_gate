@@ -268,7 +268,7 @@ extension _GateCommandShardPlan4 on GateCommand {
     }
     final out = File(_rooted(root, changedOut))
       ..parent.createSync(recursive: true);
-    out.writeAsStringSync(scope.emitSubset(touched));
+    out.writeAsStringSync(_routedSubset(scope, touched));
     log(
       'mutation_gate: ${touched.length}/${scopeFiles.length} scoped file(s) '
       'touched by $base..$head -> $changedOut',
