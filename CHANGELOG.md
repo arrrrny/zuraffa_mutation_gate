@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [0.18.5] - 2026-12-22
+
+### Changed
+
+- Fleet rollout: `zuraffa_mutation_test ^2.0.3`.
+
 ### Fixed
 
 - **A quoted `workspace:` member decides the certification's SDK.** The

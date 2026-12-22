@@ -437,9 +437,9 @@ packages:
     dependency: "direct dev"
     description:
       name: zuraffa_mutation_test
-      sha256: ef5c69dbc41ebe477f81cac4bb27b6ec8d5cd242d97aeee4af774c7e1dc5f5e8
+      sha256: "7bbf1a45ffb87af8cca3df1375a1f24792d1af1e200ff440a618998987a34135"
       url: "https://pub.dev"
     source: hosted
-    version: "2.0.2"
+    version: "2.0.3"
 sdks:
   dart: ">=3.14.0 <4.0.0"
