@@ -125,6 +125,25 @@ void main() {
     expect(namespace.toSweep('../sibling/lib/b.dart'), 'sibling/lib/b.dart');
   }, skip: Platform.isWindows ? 'symlinks need a privilege on Windows' : null);
 
+  test('a symlink whose target is deeper than the link names no root', () {
+    // `--show-prefix` is the root's path to the caller, so folding it back is
+    // only valid while the caller's spelling ends with it. A link whose target
+    // sits two levels below the root breaks that: the fold names an unrelated
+    // ancestor, and any ancestor -- `/` included -- contains every entry, so
+    // nothing else rejects it. The common ancestor is the honest answer.
+    final real = dir('real');
+    Directory('$real/a/b').createSync(recursive: true);
+    Directory('$real/sibling').createSync(recursive: true);
+    final link = Link('${container.path}/eq-link')..createSync('$real/a/b');
+    Process.runSync('git', <String>['init', '-q'], workingDirectory: real);
+
+    final namespace = ScopeNamespace.of(link.path, <String>[
+      '../sibling/lib/b.dart',
+    ]);
+
+    expect(namespace.sweepRoot, container.path);
+  }, skip: Platform.isWindows ? 'symlinks need a privilege on Windows' : null);
+
   test('a root that does not exist keeps its spelling', () {
     // git cannot run here at all, so the namespace is the common ancestor of
     // the spellings as given.

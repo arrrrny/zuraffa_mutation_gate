@@ -4829,6 +4829,7 @@ Future<void> main() async {
         final status = Process.runSync('git', <String>[
           'status',
           '--porcelain',
+          '--untracked-files=no',
         ], workingDirectory: root);
         if (status.exitCode == 0 &&
             (status.stdout as String).trim().isNotEmpty) {

@@ -348,10 +348,30 @@ String? _gitTopLevel(String directory) {
       '--show-prefix',
     ], workingDirectory: directory);
     if (result.exitCode != 0) return null;
+    final top = Process.runSync('git', <String>[
+      'rev-parse',
+      '--show-toplevel',
+    ], workingDirectory: directory);
+    if (top.exitCode != 0) return null;
+    final physical = _absolute((top.stdout as String).trim());
     final prefix = _parts((result.stdout as String).trim());
     final parts = _parts(_absolute(directory));
     if (prefix.length > parts.length) return null;
-    return '/${parts.sublist(0, parts.length - prefix.length).join('/')}';
+    final folded =
+        '/${parts.sublist(0, parts.length - prefix.length).join('/')}';
+    // The fold is only the root while the caller's spelling actually ends with
+    // the prefix. A symlink whose target is deeper than the link breaks that:
+    // the fold names an unrelated ancestor, and `_isUnder` accepts it because
+    // `/` contains everything. A fold that resolves elsewhere is not a root to
+    // name, so the caller falls back to the common ancestor.
+    try {
+      if (Directory(folded).resolveSymbolicLinksSync() != physical) {
+        return null;
+      }
+    } on FileSystemException {
+      return null;
+    }
+    return folded;
   } on ProcessException {
     return null;
   }
