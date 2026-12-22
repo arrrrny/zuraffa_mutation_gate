@@ -15,14 +15,18 @@ void main() {
     container.deleteSync(recursive: true);
   });
 
-  /// Creates `<container>/<path>` and returns its absolute path.
+  /// Creates `<container>/<path>` and returns its absolute, resolved path.
   String dir(String path) {
     final directory = Directory('${container.path}/$path')
       ..createSync(recursive: true);
-    return directory.absolute.path;
+    return directory.resolveSymbolicLinksSync();
   }
 
-  String repoRoot() => Directory(container.path).absolute.path;
+  /// `<container>/<path>` as the filesystem spells it (macOS `/var` is a link).
+  String abs(String path) =>
+      Directory('${container.path}/$path').resolveSymbolicLinksSync();
+
+  String repoRoot() => abs('.');
 
   test('a package-only manifest keeps its spelling', () {
     final root = dir('pkg');
@@ -64,7 +68,7 @@ void main() {
       '../sibling/lib/b.dart',
     ]);
 
-    expect(namespace.sweepRoot, Directory('${container.path}/a').absolute.path);
+    expect(namespace.sweepRoot, abs('a'));
     expect(namespace.toSweep('../sibling/lib/b.dart'), 'sibling/lib/b.dart');
   });
 
@@ -98,8 +102,38 @@ void main() {
       '../../sibling/lib/b.dart',
     ]);
 
-    expect(namespace.sweepRoot, Directory('${container.path}/a').absolute.path);
+    expect(namespace.sweepRoot, abs('a'));
     expect(namespace.toSweep('../../sibling/lib/b.dart'), 'sibling/lib/b.dart');
+  });
+
+  test('a symlinked root still names the work-tree root', () {
+    // git answers with the physical path while the caller may stand in a
+    // symlinked spelling of it: on macOS `/var` is `/private/var`, and a
+    // plain temp checkout hits exactly that. A link makes it reproducible
+    // anywhere, and the root is expected in the caller's own spelling.
+    final real = dir('real');
+    Directory('$real/pkg').createSync(recursive: true);
+    Directory('$real/sibling').createSync(recursive: true);
+    final link = Link('${container.path}/link')..createSync(real);
+    Process.runSync('git', <String>['init', '-q'], workingDirectory: real);
+
+    final namespace = ScopeNamespace.of('${link.path}/pkg', <String>[
+      '../sibling/lib/b.dart',
+    ]);
+
+    expect(namespace.sweepRoot, link.path);
+    expect(namespace.toSweep('../sibling/lib/b.dart'), 'sibling/lib/b.dart');
+  }, skip: Platform.isWindows ? 'symlinks need a privilege on Windows' : null);
+
+  test('a root that does not exist keeps its spelling', () {
+    // git cannot run here at all, so the namespace is the common ancestor of
+    // the spellings as given.
+    final namespace = ScopeNamespace.of(
+      '${container.path}/missing/pkg',
+      <String>['../sibling/lib/b.dart'],
+    );
+
+    expect(namespace.sweepRoot, '${container.path}/missing');
   });
 
   test(
