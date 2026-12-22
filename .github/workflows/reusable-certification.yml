@@ -108,22 +108,108 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
+      is_flutter: ${{ steps.sdk.outputs.is_flutter }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: mode
         name: The mode is changed, post-merge or daily
         env:
           MODE: ${{ inputs.mode }}
-          SDK: ${{ inputs.sdk }}
         run: |
           case "$MODE" in
             changed|post-merge|daily) ;;
             *) echo "unknown mode '$MODE'"; exit 2 ;;
           esac
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+      - id: sdk
+        name: Detect the caller's SDK (Flutter or Dart)
+        env:
+          FLUTTER_INPUT: ${{ inputs.flutter }}
+          SDK: ${{ inputs.sdk }}
+        run: |
+          set -euo pipefail
           case "$SDK" in
             dart|flutter) ;;
             *) echo "unknown sdk '$SDK'"; exit 2 ;;
           esac
-          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          # The same decision the sweep makes in reusable-mutation.yml: an
+          # explicit flutter: true|false wins, auto reads the manifests, and
+          # the older sdk: flutter knob still forces Flutter when the decision
+          # is automatic. unit and decide provision from this one output, so a
+          # Flutter caller can never be certified under standalone Dart.
+          case "$FLUTTER_INPUT" in
+            true) is_flutter=true ;;
+            false) is_flutter=false ;;
+            auto)
+              # A Flutter caller cannot resolve under a standalone Dart SDK
+              # ("Because <pkg> requires the Flutter SDK, version solving
+              # failed"), so every manifest the resolution reads decides: the
+              # root pubspec.yaml, each `workspace:` member and every
+              # packages/* package. In a pub workspace the members resolve
+              # from the root, so one Flutter member needs Flutter even when
+              # the root manifest is pure Dart. A manifest marks Flutter with
+              # a Flutter dependency in a dependency section, or an
+              # environment.flutter constraint; the top-level `flutter:`
+              # registration block alone is metadata.
+              detects_flutter() {
+                awk '
+                  /^[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*:/ {
+                    section = $0; sub(/[[:space:]]*:.*/, "", section); next
+                  }
+                  /^[[:space:]]+/ {
+                    line = $0; sub(/[[:space:]]*#.*/, "", line)
+                    key = line
+                    sub(/^[[:space:]]+/, "", key); sub(/[[:space:]]*:.*/, "", key)
+                    dependency = section == "dependencies" \
+                      || section == "dev_dependencies" \
+                      || section == "dependency_overrides"
+                    if ((dependency || section == "environment") && key == "flutter") { found = 1; exit }
+                    if (dependency && key ~ /^flutter_(test|driver|localizations|web_plugins)$/) { found = 1; exit }
+                    if (dependency && key == "sdk" && line ~ /:[[:space:]]*flutter[[:space:]]*$/) { found = 1; exit }
+                  }
+                  END { exit(found ? 0 : 1) }
+                ' "$1"
+              }
+              manifests=()
+              if [ -f pubspec.yaml ]; then
+                manifests+=(pubspec.yaml)
+                while IFS= read -r member; do
+                  [ -n "$member" ] || continue
+                  manifests+=("${member%/}/pubspec.yaml")
+                done < <(awk '
+                  /^workspace:[[:space:]]*$/ { in_workspace = 1; next }
+                  in_workspace && /^[[:space:]]*-[[:space:]]*/ {
+                    line = $0
+                    sub(/^[[:space:]]*-[[:space:]]*/, "", line)
+                    sub(/[[:space:]]*#.*/, "", line)
+                    sub(/[[:space:]]+$/, "", line)
+                    if (line != "") print line
+                    next
+                  }
+                  in_workspace && /^[^[:space:]#]/ { in_workspace = 0 }
+                ' pubspec.yaml)
+              fi
+              for package in packages/*/pubspec.yaml; do
+                if [ -f "$package" ]; then manifests+=("$package"); fi
+              done
+              is_flutter=false
+              for manifest in "${manifests[@]}"; do
+                [ -f "$manifest" ] || continue
+                member="$(printf '%s' "$manifest" | tr -d "\"'")"
+                if detects_flutter "$member"; then
+                  is_flutter=true
+                  break
+                fi
+              done
+              if [ "$SDK" = flutter ]; then is_flutter=true; fi
+              ;;
+            *)
+              echo "flutter must be auto, true or false, not '$FLUTTER_INPUT'" >&2
+              exit 2
+              ;;
+          esac
+          echo "is_flutter=$is_flutter" >> "$GITHUB_OUTPUT"
+          echo "SDK: $([ "$is_flutter" = true ] && echo Flutter || echo Dart)"
 
   unit:
     needs: guard
@@ -132,11 +218,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
-        if: inputs.sdk != 'flutter'
+        if: needs.guard.outputs.is_flutter != 'true'
         with:
           sdk: stable
       - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
-        if: inputs.sdk == 'flutter'
+        if: needs.guard.outputs.is_flutter == 'true'
         with:
           channel: stable
       - run: dart pub get
@@ -160,11 +246,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
-        if: inputs.sdk != 'flutter'
+        if: needs.guard.outputs.is_flutter != 'true'
         with:
           sdk: stable
       - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
-        if: inputs.sdk == 'flutter'
+        if: needs.guard.outputs.is_flutter == 'true'
         with:
           channel: stable
       - run: dart pub get

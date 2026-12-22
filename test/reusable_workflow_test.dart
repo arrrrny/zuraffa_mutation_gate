@@ -690,11 +690,141 @@ mkdir -p "$out"
             as Map<Object?, Object?>)['default'],
         24,
       );
-      final guard = stepsOf('guard').single;
+      final guard = stepsOf('guard')
+          .singleWhere((Map<Object?, Object?> step) => step['id'] == 'mode');
       final script = guard['run'] as String;
       for (final mode in <String>['changed', 'post-merge', 'daily']) {
         expect(script, contains(mode));
       }
+    });
+
+    Future<bool> detects(
+      String? manifest, {
+      String flutter = 'auto',
+      String sdk = 'dart',
+      Map<String, String> extra = const <String, String>{},
+    }) async {
+      final detect = stepsOf('guard')
+          .where((Map<Object?, Object?> step) => step['id'] == 'sdk')
+          .toList();
+      expect(detect, hasLength(1), reason: 'guard carries one detection step');
+      final script = detect.single['run'] as String;
+      final dir = await Directory.systemTemp.createTemp('certification_sdk_');
+      addTearDown(() => dir.delete(recursive: true));
+      if (manifest != null) {
+        File('${dir.path}/pubspec.yaml').writeAsStringSync(manifest);
+      }
+      for (final MapEntry<String, String> file in extra.entries) {
+        File('${dir.path}/${file.key}')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(file.value);
+      }
+      final output = File('${dir.path}/github-output')..writeAsStringSync('');
+      final result = await Process.run(
+        'bash',
+        <String>['-c', script],
+        workingDirectory: dir.path,
+        environment: <String, String>{
+          'FLUTTER_INPUT': flutter,
+          'SDK': sdk,
+          'GITHUB_OUTPUT': output.path,
+        },
+      );
+      expect(result.exitCode, 0, reason: 'detection failed: ${result.stderr}');
+      final lines = output
+          .readAsLinesSync()
+          .where((String line) => line.startsWith('is_flutter='))
+          .toList();
+      expect(lines, hasLength(1), reason: 'one is_flutter output');
+      return lines.single.substring('is_flutter='.length) == 'true';
+    }
+
+    test('the guard detects Flutter from the caller manifest', () async {
+      final guard = certificationJobs['guard'] as Map<Object?, Object?>;
+      expect(
+        (guard['outputs'] as Map<Object?, Object?>)['is_flutter'],
+        r'${{ steps.sdk.outputs.is_flutter }}',
+        reason: 'unit and decide read this output instead of inputs.sdk',
+      );
+      expect(
+        await detects('environment:\n  sdk: ^3.13.0\n'),
+        isFalse,
+        reason: 'a pure-Dart caller keeps the Dart SDK',
+      );
+      expect(
+        await detects('dependencies:\n  flutter:\n    sdk: flutter\n'),
+        isTrue,
+        reason: 'a Flutter dependency cannot resolve under standalone Dart',
+      );
+      expect(
+        await detects(
+          'environment:\n  sdk: ^3.13.0\nworkspace:\n  - packages/plugin\n',
+          extra: <String, String>{
+            'packages/plugin/pubspec.yaml':
+                'environment:\n  flutter: ">=3.50.0"\n',
+          },
+        ),
+        isTrue,
+        reason:
+            'an environment.flutter federated plugin resolves from the '
+            'root, so it needs Flutter even when the root is pure Dart',
+      );
+      expect(
+        await detects('environment:\n  sdk: ^3.13.0\n', sdk: 'flutter'),
+        isTrue,
+        reason: 'sdk: flutter stays a forcing hint for an automatic decision',
+      );
+      expect(
+        await detects(null, flutter: 'true'),
+        isTrue,
+        reason: 'an explicit true needs no manifest',
+      );
+      expect(
+        await detects(
+          'dependencies:\n  flutter:\n    sdk: flutter\n',
+          flutter: 'false',
+        ),
+        isFalse,
+        reason: 'an explicit false overrides detection',
+      );
+    });
+
+    test('the certification mirrors the mutation detection', () {
+      String detection(String script) {
+        final match = RegExp(
+          r'detects_flutter\(\) \{.*?\n\s*\}',
+          dotAll: true,
+        ).firstMatch(script);
+        expect(match, isNotNull, reason: 'no detects_flutter function');
+        return match!
+            .group(0)!
+            .split('\n')
+            .map((String line) => line.trim())
+            .join('\n');
+      }
+
+      final mutationGuard =
+          ((workflow['jobs'] as Map<Object?, Object?>)['guard']
+              as Map<Object?, Object?>);
+      final mutationSdk =
+          ((mutationGuard['steps'] as List<Object?>)
+                  .cast<Map<Object?, Object?>>()
+                  .singleWhere(
+                    (Map<Object?, Object?> step) => step['id'] == 'sdk',
+                  ))['run']
+              as String;
+      final certificationSdk =
+          stepsOf('guard').singleWhere(
+                (Map<Object?, Object?> step) => step['id'] == 'sdk',
+              )['run']
+              as String;
+      expect(
+        detection(certificationSdk),
+        detection(mutationSdk),
+        reason:
+            'two copies of the detector drift: the certification must read '
+            'the same manifests as the sweep it certifies',
+      );
     });
 
     test('the decision reads the exact HEAD and defaults to running', () {
@@ -817,20 +947,33 @@ done
       },
     );
 
-    test('decide provisions the SDK the caller certified with', () {
-      final uses = stepsOf('decide')
-          .where((Map<Object?, Object?> step) => step['uses'] != null)
-          .toList();
-      final dart = uses.singleWhere(
-        (Map<Object?, Object?> step) =>
-            '${step['uses']}'.startsWith('dart-lang/setup-dart@'),
-      );
-      final flutter = uses.singleWhere(
-        (Map<Object?, Object?> step) =>
-            '${step['uses']}'.startsWith('subosito/flutter-action@'),
-      );
-      expect(dart['if'], "inputs.sdk != 'flutter'");
-      expect(flutter['if'], "inputs.sdk == 'flutter'");
+    test('unit and decide provision the SDK the guard resolved', () {
+      for (final job in <String>['unit', 'decide']) {
+        final uses = stepsOf(job)
+            .where((Map<Object?, Object?> step) => step['uses'] != null)
+            .toList();
+        final dart = uses.singleWhere(
+          (Map<Object?, Object?> step) =>
+              '${step['uses']}'.startsWith('dart-lang/setup-dart@'),
+        );
+        final flutter = uses.singleWhere(
+          (Map<Object?, Object?> step) =>
+              '${step['uses']}'.startsWith('subosito/flutter-action@'),
+        );
+        expect(
+          dart['if'],
+          "needs.guard.outputs.is_flutter != 'true'",
+          reason: '$job: Dart runs only when the caller is not Flutter',
+        );
+        expect(
+          flutter['if'],
+          "needs.guard.outputs.is_flutter == 'true'",
+          reason: '$job: Flutter runs only when the caller is Flutter',
+        );
+        for (final action in <Map<Object?, Object?>>[dart, flutter]) {
+          expect('${action['uses']}', matches(RegExp(r'@[0-9a-f]{40}$')));
+        }
+      }
     });
 
     test('post-merge runs the full unit suite and the optional coverage', () {
