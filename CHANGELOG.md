@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- **A quoted `workspace:` member decides the certification's SDK.** The
+  member path kept its YAML quotes until after the existence check, so
+  `workspace: - "modules/plugin"` was skipped and a Flutter caller was
+  certified under standalone Dart, failing at `dart pub get`. Quotes are
+  stripped before the check in both `reusable-certification.yml` and
+  `reusable-mutation.yml`, and the drift test now compares the whole
+  `detects_flutter` function instead of its first awk rule (#84).
+
 ## [0.18.4] - 2026-12-22
 
 ### Fixed

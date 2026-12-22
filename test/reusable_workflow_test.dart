@@ -548,14 +548,16 @@ mkdir -p "$out"
       );
       expect(
         await detects(
-          'environment:\n  sdk: ^3.13.0\nworkspace:\n  - "packages/quoted"\n',
+          'environment:\n  sdk: ^3.13.0\nworkspace:\n  - "modules/quoted"\n',
           extra: <String, String>{
-            'packages/quoted/pubspec.yaml':
+            'modules/quoted/pubspec.yaml':
                 'dependencies:\n  flutter_test:\n    sdk: flutter\n',
           },
         ),
         isTrue,
-        reason: 'a quoted workspace entry names the same member',
+        reason:
+            'a quoted workspace entry names the same member, and a member '
+            'outside packages/ proves the parser, not the fallback',
       );
       expect(
         await detects(
@@ -792,7 +794,7 @@ mkdir -p "$out"
     test('the certification mirrors the mutation detection', () {
       String detection(String script) {
         final match = RegExp(
-          r'detects_flutter\(\) \{.*?\n\s*\}',
+          r'''detects_flutter\(\) \{.*?\n\s*' "\$1"\n\s*\}''',
           dotAll: true,
         ).firstMatch(script);
         expect(match, isNotNull, reason: 'no detects_flutter function');
