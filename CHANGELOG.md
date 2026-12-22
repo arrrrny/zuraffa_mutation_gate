@@ -1,7 +1,15 @@
-## Unreleased
+## [Unreleased]
+
+## [0.18.3] - 2026-12-22
 
 ### Fixed
 
+- **A federated diff runs every owning package's tests.** An emitted diff
+  subset carries one test-command leg per federated package its kept files
+  route to, each in that package's directory with that package's own command,
+  so a member mutant is no longer left alive by a sweep that only ran the root
+  suite. A manifest with no legacy `<command>` and a single-package subset stay
+  byte-identical (#75).
 - **A skipped sweep prints the zero-mutant tally.** A diff that touches no
   scoped file, a `--shard` that owns no files, or any other skip now prints
   `mutants: 0 (0 killed, 0 excluded by proof, 0 survived)` (and carries the
@@ -15,7 +23,7 @@
   repository root, moving the commands' `working-directory` with it. Report
   rows map back to the manifest spelling for grading, measured weights and
   `mutation-swept.txt` appends, and the ratchet restores sibling sources it
-  mutated on every exit path.
+  mutated on every exit path (#78).
 
 ## 0.18.2
 
