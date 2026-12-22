@@ -4821,6 +4821,20 @@ Future<void> main() async {
       'the default sweep runs zuraffa_mutation_test and echoes its output',
       () async {
         final root = await packageRoot();
+        // This test drives a REAL sweep of this checkout, and the tree guard
+        // refuses a tree that already carries changes (a leftover mutant is
+        // indistinguishable from an edit). That refusal has its own tests in
+        // the working-tree guard group; here a dirty checkout is a skip, not a
+        // red suite.
+        final status = Process.runSync('git', <String>[
+          'status',
+          '--porcelain',
+        ], workingDirectory: root);
+        if (status.exitCode == 0 &&
+            (status.stdout as String).trim().isNotEmpty) {
+          markTestSkipped('the sweep root carries uncommitted changes');
+          return;
+        }
         final probe = File('${project.path}/probe.dart')
           ..writeAsStringSync('''
 int f(int a) {
