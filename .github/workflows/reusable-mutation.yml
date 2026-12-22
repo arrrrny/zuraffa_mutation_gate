@@ -174,8 +174,8 @@ jobs:
               done
               is_flutter=false
               for manifest in "${manifests[@]}"; do
-                [ -f "$manifest" ] || continue
                 member="$(printf '%s' "$manifest" | tr -d "\"'")"
+                [ -f "$member" ] || continue
                 if detects_flutter "$member"; then
                   is_flutter=true
                   break
