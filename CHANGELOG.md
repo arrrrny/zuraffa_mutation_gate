@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Fixed
+
+- **A symlinked checkout still names its work-tree root.** `git rev-parse
+  --show-toplevel` answers with the physical path, so a manifest read through a
+  symlinked spelling of the repository (macOS `/var` is a link to
+  `/private/var`, which every temp checkout hits) looked like it stood outside
+  its own work tree and fell back to the common ancestor. The root is now
+  derived from `--show-prefix`, folded back into the caller's spelling.
+
 ## [0.18.3] - 2026-12-22
 
 ### Fixed

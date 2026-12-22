@@ -335,15 +335,43 @@ String _commonBase(String base, List<String> entries) {
 }
 
 /// The git work-tree root of [directory], or null when it is not a checkout.
+///
+/// Spelled in [directory]'s own namespace. `--show-toplevel` answers with the
+/// physical path, and a caller may stand in a symlinked spelling of it (macOS
+/// `/var` is a link to `/private/var`), which reads as outside the repository
+/// it is inside. `--show-prefix` is the root's path to the caller, so folding
+/// it back into [directory] yields the root as the caller spelled it.
 String? _gitTopLevel(String directory) {
   try {
     final result = Process.runSync('git', <String>[
       'rev-parse',
-      '--show-toplevel',
+      '--show-prefix',
     ], workingDirectory: directory);
     if (result.exitCode != 0) return null;
-    final path = (result.stdout as String).trim();
-    return path.isEmpty ? null : _absolute(path);
+    final top = Process.runSync('git', <String>[
+      'rev-parse',
+      '--show-toplevel',
+    ], workingDirectory: directory);
+    if (top.exitCode != 0) return null;
+    final physical = _absolute((top.stdout as String).trim());
+    final prefix = _parts((result.stdout as String).trim());
+    final parts = _parts(_absolute(directory));
+    if (prefix.length > parts.length) return null;
+    final folded =
+        '/${parts.sublist(0, parts.length - prefix.length).join('/')}';
+    // The fold is only the root while the caller's spelling actually ends with
+    // the prefix. A symlink whose target is deeper than the link breaks that:
+    // the fold names an unrelated ancestor, and `_isUnder` accepts it because
+    // `/` contains everything. A fold that resolves elsewhere is not a root to
+    // name, so the caller falls back to the common ancestor.
+    try {
+      if (Directory(folded).resolveSymbolicLinksSync() != physical) {
+        return null;
+      }
+    } on FileSystemException {
+      return null;
+    }
+    return folded;
   } on ProcessException {
     return null;
   }
