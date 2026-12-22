@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-22
+
 ### Fixed
 
 - **A symlinked checkout still names its work-tree root.** `git rev-parse
