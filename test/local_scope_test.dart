@@ -130,6 +130,16 @@ void main(List<String> args) {
       expect(captured.buffer.toString(), contains('--changed-since'));
     });
 
+    test('hosted CI runs the full sweep without local consent', () async {
+      final code = await run(<String>[
+        '--run',
+        'mutation-scope.xml',
+      ], command: GateCommand(log: lines.add, hostedCi: true));
+
+      expect(code, 0, reason: captured.buffer.toString());
+      expect(engineRan(), isTrue);
+    });
+
     test('--allow-local-full lets the same sweep run', () async {
       final code = await run(<String>[
         '--run',
