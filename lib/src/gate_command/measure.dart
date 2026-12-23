@@ -23,8 +23,9 @@ extension _GateCommandMeasure on GateCommand {
   Future<int> _measure(
     ArgResults command,
     ArgResults global,
-    String root,
-  ) async {
+    String root, {
+    required bool hostedCi,
+  }) async {
     final List<String> engineArgs;
     try {
       engineArgs = _engineArguments(global);
@@ -36,7 +37,7 @@ extension _GateCommandMeasure on GateCommand {
     // consent a full local sweep does. --progress only reports on an existing
     // measurement and sweeps nothing.
     if (!command.flag('progress') &&
-        !_hostedCi &&
+        !hostedCi &&
         !global.flag('allow-local-full') &&
         (engineArgs.isNotEmpty || !_injectedSweep)) {
       return _usage(_localFullRefusal);

@@ -53,6 +53,7 @@ extension _GateCommandRun4 on GateCommand {
       options,
       engineArgs: engineArgs,
       injectedSweep: _injectedSweep,
+      hostedCi: hostedCi,
     );
     final reportPath = options.option('report');
     // One runner for this invocation: forwarded engine arguments are a
