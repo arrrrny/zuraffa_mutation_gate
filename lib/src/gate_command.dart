@@ -125,6 +125,14 @@ final class GateCommand {
   /// How a probe sweeps one file, bounded by the probe's own timeout.
   final ProbeRunner probeRunner;
 
+  /// Whether this process runs as hosted CI, where a full sweep needs no
+  /// local consent.
+  ///
+  /// Derived from the environment in production ([_hostedCi], the same signal
+  /// the mutation engine reads). Injected so a test can prove the local
+  /// refusal on a hosted runner too, where the environment would exempt it.
+  final bool hostedCi;
+
   /// Whether the sweep was injected by a test instead of being the real
   /// local process.
   ///
@@ -141,6 +149,7 @@ final class GateCommand {
     SurvivorIssueBackend? issueBackend,
     Directory Function()? invocationDirectory,
     ProbeRunner? probeRunner,
+    bool? hostedCi,
   }) : sweepRunner = sweepRunner ?? _runMutationTest,
        drySweepRunner = drySweepRunner ?? _runDryMutationTest,
        pubGetRunner = pubGetRunner ?? _pubGet,
@@ -148,6 +157,7 @@ final class GateCommand {
        issueBackend = issueBackend ?? const GhSurvivorIssueBackend(),
        invocationDirectory = invocationDirectory ?? _currentDirectory,
        probeRunner = probeRunner ?? _probeSweep,
+       hostedCi = hostedCi ?? _hostedCi,
        _injectedSweep = sweepRunner != null;
 
   static Directory _currentDirectory() => Directory.current;
@@ -269,7 +279,7 @@ final class GateCommand {
       'ratchet' => _ratchet(command, root),
       'init' => _init(command, options, root),
       'sync' => _sync(command, options, root),
-      'measure' => _measure(command, options, root),
+      'measure' => _measure(command, options, root, hostedCi: hostedCi),
       'issues' => _fileIssues(command, root),
       'exclusions' => _exclusions(command, root),
       'certify' => _certify(command, root),
@@ -395,7 +405,7 @@ final class GateCommand {
     }
     if (options.flag('survey')) {
       if (options.multiOption('file').isEmpty &&
-          !_hostedCi &&
+          !hostedCi &&
           !options.flag('allow-local-full') &&
           !_injectedSweep) {
         return _usage(_localFullRefusal);

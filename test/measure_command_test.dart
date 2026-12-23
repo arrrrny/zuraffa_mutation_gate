@@ -179,7 +179,10 @@ void main() {
       'name: pkg\n'
           "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
           'dev_dependencies:\n'
-          '  zuraffa_mutation_test: 2.0.0\n',
+          // Any cached version: the fixture only needs the engine
+          // package to resolve offline, and a pinned version goes stale
+          // against the runner's pub cache on the next release.
+          '  zuraffa_mutation_test: any\n',
     );
     final resolved = await Process.run(Platform.resolvedExecutable, <String>[
       'pub',
@@ -232,7 +235,10 @@ void main() {
           "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
           'dev_dependencies:\n'
           '  test: ^1.31.1\n'
-          '  zuraffa_mutation_test: 2.0.0\n',
+          // Any cached version: the fixture only needs the engine
+          // package to resolve offline, and a pinned version goes stale
+          // against the runner's pub cache on the next release.
+          '  zuraffa_mutation_test: any\n',
     );
     _write(
       package,
@@ -267,7 +273,13 @@ void main() {
       worktreeRoot: worktreeRoot.path,
       runner: _sweep(),
       shards: 1,
-      globalExtra: <String>['--allow-local-full', '--engine-arg=--format=json'],
+      globalExtra: <String>[
+        '--allow-local-full',
+        // The real engine enforces the same local-consent guard as the gate:
+        // the fixture sweep is a full local run, so forward the consent too.
+        '--engine-arg=--allow-local-full',
+        '--engine-arg=--format=json',
+      ],
     );
 
     expect(code, 0, reason: lines.join('\n'));

@@ -110,11 +110,9 @@ void main(List<String> args) {
 
   Future<int> run(List<String> args, {GateCommand? command}) async {
     final code = await IOOverrides.runZoned(
-      () => (command ?? GateCommand(log: lines.add)).run(<String>[
-        '--root',
-        project.path,
-        ...args,
-      ]),
+      () => (command ?? GateCommand(log: lines.add, hostedCi: false)).run(
+        <String>['--root', project.path, ...args],
+      ),
       stderr: () => captured,
     );
     return code;

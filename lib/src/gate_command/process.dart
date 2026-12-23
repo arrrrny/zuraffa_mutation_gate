@@ -38,12 +38,13 @@ const String _localFullRefusal =
   ArgResults options, {
   required List<String> engineArgs,
   required bool injectedSweep,
+  required bool hostedCi,
 }) {
   final changedSlice =
       options.flag('changed-only') || options.option('changed-since') != null;
   final needsLocalConsent =
       !changedSlice &&
-      !_hostedCi &&
+      !hostedCi &&
       !options.flag('allow-local-full') &&
       (engineArgs.isNotEmpty || !injectedSweep);
   return (changedSlice, needsLocalConsent);
