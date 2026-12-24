@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [0.18.8] - 2026-12-24
+
+### Changed
+
+- Fleet rollout: `zuraffa_mutation_test ^2.0.6`.
+
 ## [0.18.7] - 2026-12-23
 
 ### Changed
