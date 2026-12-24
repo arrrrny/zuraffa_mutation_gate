@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
@@ -48,6 +49,16 @@ String _manifest({
     '    <command group="test" expected-return="0">$command</command>\n'
     '  </commands>\n'
     '</mutations>\n';
+
+/// The package root, resolved from the package URI rather than the process
+/// working directory — the subprocess tests run the gate with cwd = a temp
+/// package dir, never the checkout.
+Future<String> _packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart'),
+  );
+  return Directory(resolved!.toFilePath()).parent.parent.path;
+}
 
 void main() {
   group('zmutation_gate delta', () {
@@ -1975,6 +1986,204 @@ void main() {
       // The command directory moves with the files: the shard is swept from
       // the repository root, and `.` there is not the package.
       expect(emitted, contains('working-directory="pkg"'));
+    });
+  });
+
+  group('zmutation_gate ratchet multi-package report location', () {
+    // Issue #86: for a batch that escapes into a sibling package (a `../` entry),
+    // the sweep engine runs with cwd = the git top-level (sweepRoot) while the
+    // ratchet built its out dir from the package root. With no --root the out dir
+    // is relative, so the engine writes <sweepRoot>/mutation-out and the gate reads
+    // <cwd>/mutation-out (the package dir) -> MISSING REPORT. This runs the REAL
+    // gate as a subprocess with cwd = the package dir and NO --root (root = '.'),
+    // faking the engine with its real cwd-relative `-o` behavior (writes the report
+    // to <cwd>/<out>, where cwd is the directory the gate hands it). The fixture is
+    // a monorepo: pkg (the cwd / package) and sibling (inside the git top-level),
+    // so sweepRoot != cwd. Unfixed: the sweep gets a relative out and the gate
+    // reads a different one -> MISSING REPORT. Fixed: the sweep gets
+    // <sweepRoot>/mutation-out absolute and the gate reads the same path.
+    late Directory
+    repo; // git top-level == sweepRoot; also a package (fake engine)
+    late Directory pkg; // the gate cwd / package root (root = '.')
+    late String fakeEngine; // path to the fake zuraffa_mutation_test package
+    late String gateScript; // <checkout>/bin/zmutation_gate.dart
+
+    /// The fake zuraffa_mutation_test: writes a report to -o, resolving a
+    /// relative -o against the process cwd (like the real engine, which runs with
+    /// cwd = the gate's packageDir). -d (dry/census) emits a mass report (one
+    /// undetected failure per <file>); otherwise a clean report (one passing
+    /// testcase per <file>).
+    final String fakeEngineSource = '''
+      import 'dart:io';
+      void main(List<String> args) {
+        var out = '';
+        var config = '';
+        var dry = false;
+        for (var i = 0; i < args.length; i++) {
+          final a = args[i];
+          if (a == '-o' || a == '--output') { out = args[++i]; }
+          else if (a == '-d') { dry = true; }
+          else if (a == '-f' || a == '--format') { i++; }
+          else if (!a.startsWith('-')) { config = a; }
+        }
+        final dest = out.startsWith('/') ? out : '\${Directory.current.path}/\$out';
+        Directory(dest).createSync(recursive: true);
+        final survivor = Platform.environment['FAKE_SURVIVOR'];
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(File(config).readAsStringSync())
+            .map((m) => m.group(1)!)
+            .toList();
+        final buf = StringBuffer('<testsuites><testsuite>');
+        for (final f in files) {
+          if (dry) {
+            buf.write('<testcase classname="\$f:1" name="builtin.op.leq">'
+                '<failure type="undetected">Original line: int x = 1;\\nMutation: int x = 2;</failure></testcase>');
+          } else if (f == survivor) {
+            buf.write('<testcase classname="\$f:1" name="builtin.op.leq">'
+                '<failure type="undetected">survived</failure></testcase>');
+          } else {
+            buf.write('<testcase classname="\$f:1" name="builtin.op.leq"/>');
+          }
+        }
+        buf.write('</testsuite></testsuites>');
+        File('\$dest/mutation-test.xunit.xml').writeAsStringSync(buf.toString());
+        exit(0);
+      }
+    ''';
+
+    void writeFakeEngine() {
+      Directory(fakeEngine).createSync();
+      File('$fakeEngine/pubspec.yaml').writeAsStringSync('''
+        name: zuraffa_mutation_test
+        environment:
+          sdk: ^3.13.0
+        executables:
+          zuraffa_mutation_test: bin/zuraffa_mutation_test.dart
+      ''');
+      File('$fakeEngine/bin/zuraffa_mutation_test.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(fakeEngineSource);
+    }
+
+    void writeFixturePackage(String path, String enginePath) {
+      File('$path/pubspec.yaml').writeAsStringSync('''
+        name: ${path.split('/').last}
+        environment:
+          sdk: ^3.13.0
+        dependencies:
+          zuraffa_mutation_test:
+            path: $enginePath
+      ''');
+    }
+
+    Future<ProcessResult> runGate(List<String> extra, {String? fakeSurvivor}) =>
+        Process.run(
+          Platform.resolvedExecutable,
+          ['run', gateScript, 'ratchet', ...extra],
+          workingDirectory: pkg.path,
+          environment: fakeSurvivor == null
+              ? null
+              : {...Platform.environment, 'FAKE_SURVIVOR': fakeSurvivor},
+        );
+
+    setUp(() async {
+      final root = Directory.systemTemp.createTempSync('fix86_mp_');
+      repo = Directory('${root.path}/repo')..createSync();
+      pkg = Directory('${repo.path}/pkg')..createSync();
+      fakeEngine = '${repo.path}/fake_engine';
+      Directory(fakeEngine).createSync();
+      // Derive the gate from the checkout, never a scratch path: a hardcoded
+      // /var/tmp path does not exist in a clean checkout (the merge gate), and
+      // the gate runs with cwd = a temp package dir, so the root comes from
+      // the package URI, not the cwd.
+      gateScript = '${await _packageRoot()}/bin/zmutation_gate.dart';
+      writeFakeEngine();
+      writeFixturePackage(repo.path, 'fake_engine');
+      writeFixturePackage(pkg.path, '../fake_engine');
+      _write(pkg, 'lib/src/kept.dart', '// kept\n');
+      _write(repo, 'sibling/lib/src/shared.dart', '// shared\n');
+      _write(
+        pkg,
+        'mutation-scope.xml',
+        _manifest(
+          files: ['lib/src/kept.dart', '../sibling/lib/src/shared.dart'],
+        ),
+      );
+      // The backlog is only the sibling, so the promoted batch is the multi-package
+      // file and the sweep root is the repo top-level (not the package dir).
+      _write(
+        pkg,
+        'mutation-sweep-backlog.txt',
+        '../sibling/lib/src/shared.dart\tslow\n',
+      );
+      _write(
+        pkg,
+        'mutation-weights.txt',
+        'lib/src/kept.dart 1\n../sibling/lib/src/shared.dart 1\n',
+      );
+      _write(
+        pkg,
+        'test/mutation_scope_inventory_test.dart',
+        'const int mutationBacklogBudget = 2;\n',
+      );
+      _git(repo, ['init', '-q']);
+      _git(repo, ['config', 'user.email', 't@t']);
+      _git(repo, ['config', 'user.name', 't']);
+      _git(repo, ['add', '-A']);
+      _git(repo, ['commit', '-qm', 'fixture']);
+      // Resolve the fake engine from both the sweep cwd (repo root) and the dry
+      // cwd (pkg) via their path dependency, offline.
+      Process.runSync('dart', [
+        'pub',
+        'get',
+        '--offline',
+      ], workingDirectory: repo.path);
+      Process.runSync('dart', [
+        'pub',
+        'get',
+        '--offline',
+      ], workingDirectory: pkg.path);
+    });
+
+    tearDown(() {
+      if (repo.existsSync()) repo.deleteSync(recursive: true);
+    });
+
+    test('a multi-package batch finds the sweep report under sweepRoot (no --root)', () async {
+      final result = await runGate(['--budget', '5', '--max-files', '1']);
+      // Unfixed: exit 1 with MISSING REPORT (the gate read <pkg>/mutation-out but
+      // the engine wrote <repo>/mutation-out). Fixed: exit 0, no MISSING REPORT.
+      expect(
+        result.stderr,
+        isNot(contains('MISSING REPORT')),
+        reason: 'stderr: ${result.stderr}',
+      );
+      expect(result.exitCode, 0, reason: 'stderr: ${result.stderr}');
+      // The report the engine wrote sits next to the sweep root, and the gate read it.
+      expect(
+        File('${repo.path}/mutation-out/mutation-test.xunit.xml').existsSync(),
+        isTrue,
+      );
+    });
+
+    test('a multi-package batch with a survivor lists it from the sweepRoot report', () async {
+      final result = await runGate([
+        '--budget',
+        '5',
+        '--max-files',
+        '1',
+      ], fakeSurvivor: 'sibling/lib/src/shared.dart');
+      // The sweep report was found and read (not MISSING REPORT) and the survivor
+      // is listed in the manifest spelling.
+      expect(
+        result.stderr,
+        isNot(contains('MISSING REPORT')),
+        reason: 'stderr: ${result.stderr}',
+      );
+      expect(result.exitCode, 1, reason: 'stderr: ${result.stderr}');
+      final report = File('${pkg.path}/mutation-ratchet-survivors.md')
+          .readAsStringSync();
+      expect(report, contains('File: ../sibling/lib/src/shared.dart'));
     });
   });
 }
