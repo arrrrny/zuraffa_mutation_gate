@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
@@ -48,6 +49,16 @@ String _manifest({
     '    <command group="test" expected-return="0">$command</command>\n'
     '  </commands>\n'
     '</mutations>\n';
+
+/// The package root, resolved from the package URI rather than the process
+/// working directory — the subprocess tests run the gate with cwd = a temp
+/// package dir, never the checkout.
+Future<String> _packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart'),
+  );
+  return Directory(resolved!.toFilePath()).parent.parent.path;
+}
 
 void main() {
   group('zmutation_gate delta', () {
@@ -2075,13 +2086,17 @@ void main() {
               : {...Platform.environment, 'FAKE_SURVIVOR': fakeSurvivor},
         );
 
-    setUp(() {
+    setUp(() async {
       final root = Directory.systemTemp.createTempSync('fix86_mp_');
       repo = Directory('${root.path}/repo')..createSync();
       pkg = Directory('${repo.path}/pkg')..createSync();
       fakeEngine = '${repo.path}/fake_engine';
       Directory(fakeEngine).createSync();
-      gateScript = '/var/tmp/issue-86-19ff214e-725a-4d09-9e93-85c28ee0ad2a/bin/zmutation_gate.dart';
+      // Derive the gate from the checkout, never a scratch path: a hardcoded
+      // /var/tmp path does not exist in a clean checkout (the merge gate), and
+      // the gate runs with cwd = a temp package dir, so the root comes from
+      // the package URI, not the cwd.
+      gateScript = '${await _packageRoot()}/bin/zmutation_gate.dart';
       writeFakeEngine();
       writeFixturePackage(repo.path, 'fake_engine');
       writeFixturePackage(pkg.path, '../fake_engine');
