@@ -188,7 +188,14 @@ extension _GateCommandRatchet on GateCommand {
       // The out dir is emptied first: a report from an earlier run must be
       // impossible to mistake for this one's, or a sweep that dies before
       // writing a report is graded against the stale one and lands green.
-      final outDir = Directory(_rooted(root, 'mutation-out'));
+      //
+      // It is rooted at sweepRoot and absolute, not at [root] relative to the
+      // gate cwd: the sweep engine runs with cwd = sweepRoot, so a relative out
+      // dir would be written under sweepRoot while the gate reads it under the
+      // package root — the multi-package MISSING REPORT (issue #86). One absolute
+      // path, handed to the engine as `-o` and read back by _findReport, keeps
+      // single- and multi-package batches on the same report location.
+      final outDir = Directory('${batchNamespace.sweepRoot}/mutation-out');
       if (outDir.existsSync()) outDir.deleteSync(recursive: true);
       final int sweepExit;
       var unrestored = const <String>[];
