@@ -1,4 +1,21 @@
-## [Unreleased]
+## [0.19.0] - 2026-12-25
+
+### Added
+
+- `coverage-floor.txt` and a fail-closed coverage floor in `verify.yml` (#88);
+  a missing or non-numeric floor now fails closed instead of silently passing.
+- Standardized `zuraffa_ci` integration: dependency bump, `local_ci.sh`,
+  `zci_engine.sh` and the reusable-dart workflow pin (#89).
+
+### Fixed
+
+- `verify.yml` exits 2 with a parse message when `coverage-floor.txt` has no
+  numeric line.
+- Pinned the reusable-dart workflow to the v1.5.7 commit sha.
+
+### Changed
+
+- `zuraffa_mutation_test ^2.0.7`.
 
 ## [0.18.8] - 2026-12-24
 
