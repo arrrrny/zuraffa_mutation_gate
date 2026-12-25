@@ -1,0 +1,32 @@
+name: CI
+
+# The standardized Dart gate (issue #89): the zuraffa_ci reusable workflow,
+# pinned to the v1.5.7 commit so a zuraffa_ci release cannot change this
+# repo's gate unnoticed. analyze / format / test / manifest-check come from
+# the shared engine. The repo-specific verify job and the six-shard
+# self-mutation sweep live in verify.yml alongside it and are untouched.
+#
+# The reusable workflow is a called workflow: the job below has no steps or
+# runs-on of its own, only `uses:` plus the inputs the workflow declares.
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: the gate only reads the repository. No job needs a write
+# scope, so none is granted.
+permissions:
+  contents: read
+
+jobs:
+  dart:
+    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@a68af37bfcf93916996238deb67941c7a66b7800 # v1.5.7
+    with:
+      manifest-profile: kernel
+      test-concurrency: 2
