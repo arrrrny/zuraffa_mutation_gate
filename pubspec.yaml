@@ -19,6 +19,10 @@ dev_dependencies:
   # The reusable workflow is a shipped artifact: the test parses it instead of
   # trusting that a YAML edit kept it valid.
   yaml: ^3.1.0
+  # The standardized CI contract (issue #89): scripts/local_ci.sh and
+  # scripts/zci_engine.sh wrap this engine, and ci.yml calls the reusable
+  # workflow published by it.
+  zuraffa_ci: ^1.5.7
   # The gate's own gate: the package that grades every other repository's
   # mutants is graded by the same engine it drives, so a mutant in the
   # partition, the scope resolver or the grader cannot ship silently.
