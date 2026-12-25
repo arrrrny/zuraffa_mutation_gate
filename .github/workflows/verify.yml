@@ -84,7 +84,7 @@ jobs:
             echo "coverage: lcov.info has total == 0 executable lines" >&2
             exit 2
           fi
-          FLOOR="$(grep -vE '^[[:space:]]*(#|$)' coverage-floor.txt | tail -1 | tr -d '[:space:]')"
+          FLOOR="$(grep -vE '^[[:space:]]*(#|$)' coverage-floor.txt | tail -1 | tr -d '[:space:]' || true)"
           if ! awk -v f="$FLOOR" 'BEGIN { exit !(f ~ /^[0-9]+(\.[0-9]+)?$/) }'; then
             echo "coverage: could not parse a numeric floor from coverage-floor.txt (got '$FLOOR')" >&2
             exit 2
