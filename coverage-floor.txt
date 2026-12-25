@@ -1,0 +1,12 @@
+# The line-coverage floor for this package's own lib/, read by the
+# "Coverage floor" step in .github/workflows/verify.yml (verify job, right
+# after Test). Ratchet-only: this floor only ever moves up.
+#
+# Measured 2026-12-25 via `dart test --coverage=coverage` +
+# `coverage:format_coverage --report-on=lib` on the Linux build host at commit
+# 478d2cd (the verify workflow targets ubuntu-latest): 672 / 3886 executable
+# lines = 17.29 %. Note: the suite invokes the gate as a subprocess (see
+# subcommands_test.dart), so subprocess-executed lib/ code is not in the
+# parent runner's coverage; the floor is the exact value the workflow's
+# `dart test --coverage` step measures, and CI re-measures the same way.
+17.29
