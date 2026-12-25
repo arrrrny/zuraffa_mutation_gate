@@ -54,6 +54,48 @@ jobs:
         run: dart run api_summary --check
       - name: Test
         run: dart test
+
+      - name: Coverage floor
+        run: |
+          set -euo pipefail
+          # Collect line coverage of lib/ and render it as lcov. A broken suite
+          # or formatter fails the step; the floor check below treats a
+          # missing/empty lcov as exit 2, never a silent pass.
+          dart test --coverage=coverage
+          dart run coverage:format_coverage \
+            --lcov \
+            --in=coverage \
+            --out=coverage/lcov.info \
+            --report-on=lib \
+            --packages=.dart_tool/package_config.json \
+            --check-ignore
+          # --- coverage floor check (fail closed) ---
+          LCOV="coverage/lcov.info"
+          if [ ! -r "$LCOV" ]; then
+            echo "coverage: lcov.info missing or unreadable: $LCOV" >&2
+            exit 2
+          fi
+          read -r TOTAL COVERED < <(awk '
+            /^LF:/ { total += substr($0, 4) }
+            /^LH:/ { covered += substr($0, 4) }
+            END { printf "%d %d\n", total, covered }
+          ' "$LCOV")
+          if [ "${TOTAL:-0}" -eq 0 ]; then
+            echo "coverage: lcov.info has total == 0 executable lines" >&2
+            exit 2
+          fi
+          FLOOR="$(grep -vE '^[[:space:]]*(#|$)' coverage-floor.txt | tail -1 | tr -d '[:space:]')"
+          if ! awk -v f="$FLOOR" 'BEGIN { exit !(f ~ /^[0-9]+(\.[0-9]+)?$/) }'; then
+            echo "coverage: could not parse a numeric floor from coverage-floor.txt (got '$FLOOR')" >&2
+            exit 2
+          fi
+          if awk -v c="$COVERED" -v t="$TOTAL" -v f="$FLOOR" 'BEGIN { exit !(c * 100 / t < f) }'; then
+            PCT=$(awk -v c="$COVERED" -v t="$TOTAL" 'BEGIN { printf "%.2f", c * 100 / t }')
+            echo "coverage: zuraffa_mutation_gate $COVERED / $TOTAL executable lines ($PCT%) < floor $FLOOR%" >&2
+            exit 1
+          fi
+          PCT=$(awk -v c="$COVERED" -v t="$TOTAL" 'BEGIN { printf "%.2f", c * 100 / t }')
+          echo "coverage: zuraffa_mutation_gate $COVERED / $TOTAL executable lines ($PCT%) >= $FLOOR%"
       - name: Publish dry run
         run: dart pub publish --dry-run
 
