@@ -274,6 +274,7 @@ fi
               'ENGINE_ARGS': example.input,
               'MIN_KILL_RATE': '100',
               'SHARD': '0',
+              'WEIGHTS': 'mutation-weights.txt',
             };
             final swept = await Process.run(
               'bash',

@@ -15,6 +15,7 @@ extension _GateCommandAggregate1 on GateCommand {
     ArgResults options,
     List<String> scopeFiles,
     String checkoutRoot,
+    MutationWeights? weights,
   ) async {
     final directory = Directory(_rooted(checkoutRoot, shardDir));
     if (!directory.existsSync()) {
@@ -57,12 +58,7 @@ extension _GateCommandAggregate1 on GateCommand {
       final name = path.split(Platform.pathSeparator).last;
       final jsonReport = _findJsonReport(path);
       final report = jsonReport ?? _findReport(path);
-      if (report == null) {
-        stderr.writeln(
-          'mutation_gate: FAIL — $name carries no xunit or JSON report',
-        );
-        return 1;
-      }
+      if (report == null) continue; // no report — the aggregate verdict decides
       final source = report.readAsStringSync();
       final EvidenceGrade grade;
       final MutationGrade? structured;
@@ -141,6 +137,10 @@ extension _GateCommandAggregate1 on GateCommand {
     final totals =
         '${aggregate.mutants} mutants, ${aggregate.undetected} undetected, '
         '${aggregate.blocked} blocked';
+    // Issue #93: INCOMPLETE (exit 3) when shards short the plan or left no report.
+    final plannedAgg = plannedMutants(scopeFiles, weights);
+    final code = aggregateIncomplete(entries, plannedAgg, aggregate);
+    if (code != 0) return code;
     final problems = aggregate.problems(
       expectedShards: expectedShards,
       expectedHead: expectedHead,
@@ -289,6 +289,7 @@ extension _GateCommandStructured1 on GateCommand {
     List<String> scopeFiles,
     int minKillRate,
     String root,
+    int? planned,
   ) {
     final missing = <String>[
       for (final file in scopeFiles)
@@ -298,6 +299,9 @@ extension _GateCommandStructured1 on GateCommand {
       mutants: report.grade.mutants,
       zeroMutantFiles: missing,
     );
+    // Issue #93: a structured report short of planned is INCOMPLETE (exit 3).
+    final incomplete = structuredGate(planned, graded);
+    if (incomplete != 0) return incomplete;
     if (options.flag('allow-zero-mutants') && graded.mutants.isEmpty) {
       if (graded.zeroMutantFiles.isEmpty) {
         log(

@@ -38,6 +38,7 @@ part 'gate_command/measure_tee.dart';
 part 'gate_command/process.dart';
 part 'gate_command/issues.dart';
 part 'gate_command/exclusions.dart';
+part 'gate_command/incomplete.dart';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
@@ -371,9 +372,16 @@ final class GateCommand {
       return _inertExclusions(options, scope, scopeFiles, root);
     }
 
+    // The census is read once, before the aggregate branch, so both the shard
+    // aggregate and a swept/reported grade can compute the planned mutant
+    // count (issue #93: planned != completed is INCOMPLETE, not a kill-rate
+    // failure). An absent or partial table yields an empty/partial weights
+    // object and plannedMutants then returns null — no verdict invented.
+    final weights = _weights(options.option('weights'), root);
+
     final aggregateDir = options.option('aggregate-shards');
     if (aggregateDir != null) {
-      return _aggregateShards(aggregateDir, options, scopeFiles, root);
+      return _aggregateShards(aggregateDir, options, scopeFiles, root, weights);
     }
 
     final changedOut = options.option('emit-changed-config');
@@ -433,7 +441,6 @@ final class GateCommand {
       );
     }
 
-    final weights = _weights(options.option('weights'), root);
     final shardSpec = options.option('shard');
     final shardIndexCount = shardSpec == null ? null : _tryShardSpec(shardSpec);
     if (shardSpec != null && shardIndexCount == null) {
@@ -494,6 +501,7 @@ final class GateCommand {
       commandTimeout,
       root,
       engineArgs,
+      weights,
     );
   }
 

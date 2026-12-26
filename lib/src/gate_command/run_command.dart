@@ -44,6 +44,7 @@ extension _GateCommandRun4 on GateCommand {
     int? commandTimeout,
     String root,
     List<String> engineArgs,
+    MutationWeights? weights,
   ) async {
     // Local automation is changed-scope by default (see _localScope): the
     // refusal is checked immediately before a sweep starts, never before an
@@ -366,6 +367,11 @@ extension _GateCommandRun4 on GateCommand {
       }
     }
 
+    // Issue #93: planned != completed is INCOMPLETE (exit 3), never a
+    // kill-rate failure; null planned (no census) cannot be decided here, so
+    // the normal verdict applies.
+    final planned = plannedMutants(shardFiles, weights);
+
     if (structured != null) {
       // The report is written in the sweep's spelling; the scope and the
       // verdict are read in the manifest's.
@@ -375,6 +381,7 @@ extension _GateCommandRun4 on GateCommand {
         shardFiles,
         minKillRate,
         root,
+        planned,
       );
     }
 
@@ -408,6 +415,8 @@ extension _GateCommandRun4 on GateCommand {
     }
 
     if (evidence != null) {
+      final incomplete = incompleteExit(planned, evidence.tests, 'the sweep');
+      if (incomplete != 0) return incomplete;
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
         final rawEvidence = options.option('zero-mutant-evidence');
         final evidencePath = rawEvidence == null
@@ -524,6 +533,10 @@ extension _GateCommandRun4 on GateCommand {
       return 2;
     }
     final graded = namespace.mapGrade(parsedGrade).withScope(shardFiles);
+    // No suite totals: the fixture row-grading path. A real engine report
+    // carries totals (evidence path above) or is JSON (structured path in
+    // _gradeStructured), both of which enforce INCOMPLETE; this fixture path
+    // keeps the original row verdict.
     if (options.flag('json')) {
       log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
     } else {
