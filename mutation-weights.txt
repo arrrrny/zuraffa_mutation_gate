@@ -2,11 +2,11 @@
 # <repo-relative path> <mutant count>
 lib/src/evidence_grade.dart 31
 lib/src/gate_command.dart 156
-lib/src/gate_command/aggregate.dart 184
+lib/src/gate_command/aggregate.dart 183
 lib/src/gate_command/auto_scope.dart 13
 lib/src/gate_command/delta.dart 46
 lib/src/gate_command/exclusions.dart 75
-lib/src/gate_command/incomplete.dart 35
+lib/src/gate_command/incomplete.dart 33
 lib/src/gate_command/init.dart 61
 lib/src/gate_command/issues.dart 50
 lib/src/gate_command/measure.dart 123
@@ -17,7 +17,7 @@ lib/src/gate_command/packages.dart 135
 lib/src/gate_command/parser.dart 155
 lib/src/gate_command/process.dart 95
 lib/src/gate_command/ratchet.dart 165
-lib/src/gate_command/run_command.dart 194
+lib/src/gate_command/run_command.dart 196
 lib/src/gate_command/shard_plan.dart 140
 lib/src/gate_command/survey.dart 19
 lib/src/gate_command/sync.dart 65
@@ -143,7 +143,7 @@ lib/src/workspace.dart 89
 # mutant-line lib/src/gate_command/aggregate.dart 100 3
 # mutant-line lib/src/gate_command/aggregate.dart 101 1
 # mutant-line lib/src/gate_command/aggregate.dart 141 1
-# mutant-line lib/src/gate_command/aggregate.dart 142 3
+# mutant-line lib/src/gate_command/aggregate.dart 142 2
 # mutant-line lib/src/gate_command/aggregate.dart 143 2
 # mutant-line lib/src/gate_command/aggregate.dart 196 1
 # mutant-line lib/src/gate_command/aggregate.dart 197 1
@@ -291,16 +291,15 @@ lib/src/workspace.dart 89
 # mutant-line lib/src/gate_command/incomplete.dart 21 2
 # mutant-line lib/src/gate_command/incomplete.dart 25 2
 # mutant-line lib/src/gate_command/incomplete.dart 26 1
-# mutant-line lib/src/gate_command/incomplete.dart 45 8
-# mutant-line lib/src/gate_command/incomplete.dart 49 3
-# mutant-line lib/src/gate_command/incomplete.dart 50 1
-# mutant-line lib/src/gate_command/incomplete.dart 65 3
-# mutant-line lib/src/gate_command/incomplete.dart 73 3
-# mutant-line lib/src/gate_command/incomplete.dart 101 1
-# mutant-line lib/src/gate_command/incomplete.dart 103 1
-# mutant-line lib/src/gate_command/incomplete.dart 109 6
-# mutant-line lib/src/gate_command/incomplete.dart 114 3
-# mutant-line lib/src/gate_command/incomplete.dart 115 1
+# mutant-line lib/src/gate_command/incomplete.dart 42 8
+# mutant-line lib/src/gate_command/incomplete.dart 46 3
+# mutant-line lib/src/gate_command/incomplete.dart 47 1
+# mutant-line lib/src/gate_command/incomplete.dart 58 2
+# mutant-line lib/src/gate_command/incomplete.dart 63 2
+# mutant-line lib/src/gate_command/incomplete.dart 92 2
+# mutant-line lib/src/gate_command/incomplete.dart 100 6
+# mutant-line lib/src/gate_command/incomplete.dart 105 3
+# mutant-line lib/src/gate_command/incomplete.dart 106 1
 # mutant-line lib/src/gate_command/init.dart 14 4
 # mutant-line lib/src/gate_command/init.dart 15 1
 # mutant-line lib/src/gate_command/init.dart 18 1
@@ -866,35 +865,36 @@ lib/src/workspace.dart 89
 # mutant-line lib/src/gate_command/run_command.dart 391 3
 # mutant-line lib/src/gate_command/run_command.dart 410 2
 # mutant-line lib/src/gate_command/run_command.dart 417 2
-# mutant-line lib/src/gate_command/run_command.dart 424 2
-# mutant-line lib/src/gate_command/run_command.dart 425 6
-# mutant-line lib/src/gate_command/run_command.dart 426 2
-# mutant-line lib/src/gate_command/run_command.dart 427 1
-# mutant-line lib/src/gate_command/run_command.dart 435 2
-# mutant-line lib/src/gate_command/run_command.dart 437 1
-# mutant-line lib/src/gate_command/run_command.dart 441 1
-# mutant-line lib/src/gate_command/run_command.dart 451 2
-# mutant-line lib/src/gate_command/run_command.dart 452 2
-# mutant-line lib/src/gate_command/run_command.dart 456 1
-# mutant-line lib/src/gate_command/run_command.dart 459 1
-# mutant-line lib/src/gate_command/run_command.dart 463 2
-# mutant-line lib/src/gate_command/run_command.dart 474 2
-# mutant-line lib/src/gate_command/run_command.dart 481 1
-# mutant-line lib/src/gate_command/run_command.dart 483 1
-# mutant-line lib/src/gate_command/run_command.dart 484 2
-# mutant-line lib/src/gate_command/run_command.dart 491 2
-# mutant-line lib/src/gate_command/run_command.dart 509 3
-# mutant-line lib/src/gate_command/run_command.dart 511 2
-# mutant-line lib/src/gate_command/run_command.dart 518 2
-# mutant-line lib/src/gate_command/run_command.dart 521 1
-# mutant-line lib/src/gate_command/run_command.dart 522 2
-# mutant-line lib/src/gate_command/run_command.dart 525 2
-# mutant-line lib/src/gate_command/run_command.dart 533 3
-# mutant-line lib/src/gate_command/run_command.dart 535 1
-# mutant-line lib/src/gate_command/run_command.dart 545 2
-# mutant-line lib/src/gate_command/run_command.dart 589 2
-# mutant-line lib/src/gate_command/run_command.dart 595 1
-# mutant-line lib/src/gate_command/run_command.dart 596 1
+# mutant-line lib/src/gate_command/run_command.dart 418 2
+# mutant-line lib/src/gate_command/run_command.dart 419 2
+# mutant-line lib/src/gate_command/run_command.dart 420 6
+# mutant-line lib/src/gate_command/run_command.dart 421 2
+# mutant-line lib/src/gate_command/run_command.dart 422 1
+# mutant-line lib/src/gate_command/run_command.dart 430 2
+# mutant-line lib/src/gate_command/run_command.dart 432 1
+# mutant-line lib/src/gate_command/run_command.dart 436 1
+# mutant-line lib/src/gate_command/run_command.dart 446 2
+# mutant-line lib/src/gate_command/run_command.dart 447 2
+# mutant-line lib/src/gate_command/run_command.dart 451 1
+# mutant-line lib/src/gate_command/run_command.dart 454 1
+# mutant-line lib/src/gate_command/run_command.dart 458 2
+# mutant-line lib/src/gate_command/run_command.dart 469 2
+# mutant-line lib/src/gate_command/run_command.dart 476 1
+# mutant-line lib/src/gate_command/run_command.dart 478 1
+# mutant-line lib/src/gate_command/run_command.dart 479 2
+# mutant-line lib/src/gate_command/run_command.dart 486 2
+# mutant-line lib/src/gate_command/run_command.dart 504 3
+# mutant-line lib/src/gate_command/run_command.dart 506 2
+# mutant-line lib/src/gate_command/run_command.dart 513 2
+# mutant-line lib/src/gate_command/run_command.dart 516 1
+# mutant-line lib/src/gate_command/run_command.dart 517 2
+# mutant-line lib/src/gate_command/run_command.dart 520 2
+# mutant-line lib/src/gate_command/run_command.dart 528 3
+# mutant-line lib/src/gate_command/run_command.dart 530 1
+# mutant-line lib/src/gate_command/run_command.dart 540 2
+# mutant-line lib/src/gate_command/run_command.dart 584 2
+# mutant-line lib/src/gate_command/run_command.dart 590 1
+# mutant-line lib/src/gate_command/run_command.dart 591 1
 # mutant-line lib/src/gate_command/shard_plan.dart 7 1
 # mutant-line lib/src/gate_command/shard_plan.dart 22 2
 # mutant-line lib/src/gate_command/shard_plan.dart 23 2
@@ -1748,18 +1748,17 @@ lib/src/workspace.dart 89
 # mutant-span lib/src/gate_command/exclusions.dart 331 332
 # mutant-span lib/src/gate_command/exclusions.dart 334 334
 # mutant-span lib/src/gate_command/incomplete.dart 21 23
-# mutant-span lib/src/gate_command/incomplete.dart 25 44
+# mutant-span lib/src/gate_command/incomplete.dart 25 41
 # mutant-span lib/src/gate_command/incomplete.dart 26 26
-# mutant-span lib/src/gate_command/incomplete.dart 45 93
-# mutant-span lib/src/gate_command/incomplete.dart 49 49
-# mutant-span lib/src/gate_command/incomplete.dart 50 50
-# mutant-span lib/src/gate_command/incomplete.dart 65 65
-# mutant-span lib/src/gate_command/incomplete.dart 73 73
-# mutant-span lib/src/gate_command/incomplete.dart 101 106
-# mutant-span lib/src/gate_command/incomplete.dart 103 106
-# mutant-span lib/src/gate_command/incomplete.dart 109 109
-# mutant-span lib/src/gate_command/incomplete.dart 114 114
-# mutant-span lib/src/gate_command/incomplete.dart 115 115
+# mutant-span lib/src/gate_command/incomplete.dart 42 82
+# mutant-span lib/src/gate_command/incomplete.dart 46 46
+# mutant-span lib/src/gate_command/incomplete.dart 47 47
+# mutant-span lib/src/gate_command/incomplete.dart 58 58
+# mutant-span lib/src/gate_command/incomplete.dart 63 63
+# mutant-span lib/src/gate_command/incomplete.dart 92 97
+# mutant-span lib/src/gate_command/incomplete.dart 100 100
+# mutant-span lib/src/gate_command/incomplete.dart 105 105
+# mutant-span lib/src/gate_command/incomplete.dart 106 106
 # mutant-span lib/src/gate_command/init.dart 14 14
 # mutant-span lib/src/gate_command/init.dart 15 15
 # mutant-span lib/src/gate_command/init.dart 18 18
@@ -2325,35 +2324,36 @@ lib/src/workspace.dart 89
 # mutant-span lib/src/gate_command/run_command.dart 391 392
 # mutant-span lib/src/gate_command/run_command.dart 410 411
 # mutant-span lib/src/gate_command/run_command.dart 417 417
-# mutant-span lib/src/gate_command/run_command.dart 424 425
-# mutant-span lib/src/gate_command/run_command.dart 425 425
-# mutant-span lib/src/gate_command/run_command.dart 426 426
-# mutant-span lib/src/gate_command/run_command.dart 427 427
-# mutant-span lib/src/gate_command/run_command.dart 435 439
-# mutant-span lib/src/gate_command/run_command.dart 437 437
-# mutant-span lib/src/gate_command/run_command.dart 441 445
+# mutant-span lib/src/gate_command/run_command.dart 418 418
+# mutant-span lib/src/gate_command/run_command.dart 419 420
+# mutant-span lib/src/gate_command/run_command.dart 420 420
+# mutant-span lib/src/gate_command/run_command.dart 421 421
+# mutant-span lib/src/gate_command/run_command.dart 422 422
+# mutant-span lib/src/gate_command/run_command.dart 430 434
+# mutant-span lib/src/gate_command/run_command.dart 432 432
+# mutant-span lib/src/gate_command/run_command.dart 436 440
+# mutant-span lib/src/gate_command/run_command.dart 446 446
+# mutant-span lib/src/gate_command/run_command.dart 447 447
 # mutant-span lib/src/gate_command/run_command.dart 451 451
-# mutant-span lib/src/gate_command/run_command.dart 452 452
-# mutant-span lib/src/gate_command/run_command.dart 456 456
-# mutant-span lib/src/gate_command/run_command.dart 459 459
-# mutant-span lib/src/gate_command/run_command.dart 463 467
-# mutant-span lib/src/gate_command/run_command.dart 474 475
-# mutant-span lib/src/gate_command/run_command.dart 481 481
-# mutant-span lib/src/gate_command/run_command.dart 483 483
-# mutant-span lib/src/gate_command/run_command.dart 484 484
-# mutant-span lib/src/gate_command/run_command.dart 491 491
-# mutant-span lib/src/gate_command/run_command.dart 509 513
-# mutant-span lib/src/gate_command/run_command.dart 511 511
-# mutant-span lib/src/gate_command/run_command.dart 518 518
-# mutant-span lib/src/gate_command/run_command.dart 521 521
-# mutant-span lib/src/gate_command/run_command.dart 522 526
-# mutant-span lib/src/gate_command/run_command.dart 525 525
-# mutant-span lib/src/gate_command/run_command.dart 533 537
-# mutant-span lib/src/gate_command/run_command.dart 535 537
-# mutant-span lib/src/gate_command/run_command.dart 545 546
-# mutant-span lib/src/gate_command/run_command.dart 589 594
-# mutant-span lib/src/gate_command/run_command.dart 595 596
-# mutant-span lib/src/gate_command/run_command.dart 596 597
+# mutant-span lib/src/gate_command/run_command.dart 454 454
+# mutant-span lib/src/gate_command/run_command.dart 458 462
+# mutant-span lib/src/gate_command/run_command.dart 469 470
+# mutant-span lib/src/gate_command/run_command.dart 476 476
+# mutant-span lib/src/gate_command/run_command.dart 478 478
+# mutant-span lib/src/gate_command/run_command.dart 479 479
+# mutant-span lib/src/gate_command/run_command.dart 486 486
+# mutant-span lib/src/gate_command/run_command.dart 504 508
+# mutant-span lib/src/gate_command/run_command.dart 506 506
+# mutant-span lib/src/gate_command/run_command.dart 513 513
+# mutant-span lib/src/gate_command/run_command.dart 516 516
+# mutant-span lib/src/gate_command/run_command.dart 517 521
+# mutant-span lib/src/gate_command/run_command.dart 520 520
+# mutant-span lib/src/gate_command/run_command.dart 528 532
+# mutant-span lib/src/gate_command/run_command.dart 530 532
+# mutant-span lib/src/gate_command/run_command.dart 540 541
+# mutant-span lib/src/gate_command/run_command.dart 584 589
+# mutant-span lib/src/gate_command/run_command.dart 590 591
+# mutant-span lib/src/gate_command/run_command.dart 591 592
 # mutant-span lib/src/gate_command/shard_plan.dart 7 7
 # mutant-span lib/src/gate_command/shard_plan.dart 22 76
 # mutant-span lib/src/gate_command/shard_plan.dart 23 23
