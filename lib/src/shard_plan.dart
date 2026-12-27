@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'mutation_scope.dart';
 
 /// One unit of a shard: a file, or a line range of one.
@@ -276,14 +278,17 @@ final class ShardPlan {
     for (final line in lines) {
       prefix.add(prefix.last + lineMass[line]!);
     }
-    // A cut after lines[j] is safe only when every span that started at or
-    // before it has ended, so no mutant straddles the boundary.
-    final safe = List<bool>.filled(lines.length, false);
+    // cumReach[j] is the furthest any mutant starting at or before lines[j]
+    // reaches. A boundary after lines[j] is clean only when that reach is
+    // before the next census line lines[j + 1]; when it lands strictly
+    // between lines[j] and lines[j + 1] the range still closes, at
+    // end == max(lines[j], reach), so no mutant straddles the cut.
+    final cumReach = List<int>.filled(lines.length, 0);
     var reach = 0;
     for (var j = 0; j < lines.length; j++) {
       final end = lineSpans[lines[j]] ?? lines[j];
       if (end > reach) reach = end;
-      safe[j] = reach <= lines[j];
+      cumReach[j] = reach;
     }
     // reachable[j]: lines[0..j-1] segment into valid ranges. The window of
     // starts that fit the budget only moves forward, so one pass suffices,
@@ -302,7 +307,10 @@ final class ShardPlan {
       while (head < starts.length && starts[head] < lowest) {
         head++;
       }
-      final canEnd = j == lines.length || safe[j - 1];
+      // Close the range after lines[j - 1] only when nothing reaches past
+      // lines[j] (the next census line); the range then ends at the last
+      // census line or the furthest reach, never mid-mutant.
+      final canEnd = j == lines.length || cumReach[j - 1] < lines[j];
       if (canEnd && head < starts.length) {
         reachable[j] = true;
         // The earliest start: the longest range, so the fewest units. Any
@@ -316,6 +324,12 @@ final class ShardPlan {
         'cutting a multi-line mutant: raise --shard-budget or the shard count',
       );
     }
+    // A mutant on the last census line can reach past it: the last range
+    // carries that tail, or the whitelist would reject the mutant.
+    var tail = lines.last;
+    for (final end in lineSpans.values) {
+      if (end > tail) tail = end;
+    }
     final units = <ShardUnit>[];
     var j = lines.length;
     while (j > 0) {
@@ -325,27 +339,12 @@ final class ShardPlan {
           file,
           prefix[j] - prefix[i],
           begin: lines[i],
-          end: lines[j - 1],
+          end: j == lines.length ? tail : max(lines[j - 1], cumReach[j - 1]),
         ),
       );
       j = i;
     }
-    final ordered = units.reversed.toList();
-    // A mutant on the last census line can reach past it: the last range
-    // carries that tail, or the whitelist would reject the mutant.
-    var tail = ordered.last.end!;
-    for (final end in lineSpans.values) {
-      if (end > tail) tail = end;
-    }
-    if (tail > ordered.last.end!) {
-      ordered[ordered.length - 1] = ShardUnit(
-        file,
-        ordered.last.mass,
-        begin: ordered.last.begin,
-        end: tail,
-      );
-    }
-    return ordered;
+    return units.reversed.toList();
   }
 
   static List<List<ShardUnit>> _sorted(List<List<ShardUnit>> shards) {

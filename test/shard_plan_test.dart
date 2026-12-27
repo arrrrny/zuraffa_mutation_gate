@@ -860,6 +860,59 @@ void main() {
       );
     });
 
+    test('a span ending strictly between census lines splits at its reach', () {
+      // Issue #97 verbatim: the mutant at 10 reaches 15, which lands between
+      // the census lines 12 and 18, so the boundary after 12 is clean at
+      // end == reach (15) and the range [10..15] is emitted instead of the
+      // whole file being refused.
+      final plan = ShardPlan.partition(
+        files: const <String>['lib/big.dart', 'lib/small.dart'],
+        count: 3,
+        weights: const <String, int>{'lib/big.dart': 20, 'lib/small.dart': 4},
+        lineWeights: const <String, Map<int, int>>{
+          'lib/big.dart': <int, int>{5: 6, 10: 4, 12: 4, 18: 6},
+          'lib/small.dart': <int, int>{1: 4},
+        },
+        lineSpans: const <String, Map<int, int>>{
+          'lib/big.dart': <int, int>{5: 5, 10: 15, 12: 12, 18: 18},
+          'lib/small.dart': <int, int>{1: 1},
+        },
+        budget: 10,
+      );
+
+      final big =
+          plan.units
+              .expand((List<ShardUnit> shard) => shard)
+              .where((ShardUnit unit) => unit.file == 'lib/big.dart')
+              .toList()
+            ..sort((ShardUnit a, ShardUnit b) => a.begin!.compareTo(b.begin!));
+      expect(
+        big.map((ShardUnit unit) => (unit.begin, unit.end, unit.mass)).toList(),
+        <(int?, int?, int)>[(5, 5, 6), (10, 15, 8), (18, 18, 6)],
+      );
+    });
+
+    test('a span reaching past lines[j+1] keeps the range open, not a cut', () {
+      // The mutant at 10 reaches 35, past the census line 20 and 30, so the
+      // range holding line 10 must extend to 35; cutting after 10, 20 or 30
+      // would straddle that mutant and stays forbidden. (Current code throws
+      // here; the fix extends the range instead.)
+      final split = plan(
+        count: 3,
+        budget: 100,
+        lines: <int, int>{10: 30, 20: 30, 30: 30, 40: 30},
+        spans: <int, int>{10: 35},
+      );
+
+      expect(
+        unitsOf(
+          split,
+          'lib/heavy.dart',
+        ).map((ShardUnit unit) => (unit.begin, unit.end, unit.mass)).toList(),
+        <(int?, int?, int)>[(10, 35, 90), (40, 40, 30)],
+      );
+    });
+
     test('a span no range can hold is refused, never cut', () {
       expect(
         () => plan(
