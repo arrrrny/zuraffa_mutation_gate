@@ -1,3 +1,15 @@
+## [0.20.0] - 2026-12-27
+
+### Added
+
+- A partial sweep now exits 3 `INCOMPLETE` instead of failing, and the sharded
+  aggregate reports honestly with or without a census (#93); 8 regression
+  tests in `test/gate_command_test.dart` force a partial sweep to exit 3.
+
+### Fixed
+
+- Review fixes on #94.
+
 ## [0.19.0] - 2026-12-25
 
 ### Added
