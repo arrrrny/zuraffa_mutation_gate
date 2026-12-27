@@ -5,6 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: arrrrny
   source: bug:commands/speckit.bug.fix.md
+  version: 1.1.0
 ---
 
 # Fix Bug

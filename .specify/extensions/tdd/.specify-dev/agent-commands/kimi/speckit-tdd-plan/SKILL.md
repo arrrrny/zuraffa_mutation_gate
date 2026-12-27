@@ -5,6 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: d0whc3r
   source: tdd:commands/speckit.tdd.plan.md
+  version: 2.0.2
 ---
 
 # TDD Plan

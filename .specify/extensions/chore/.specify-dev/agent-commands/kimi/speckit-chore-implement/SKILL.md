@@ -5,6 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: arrrrny
   source: chore:commands/speckit.chore.implement.md
+  version: 1.0.0
 ---
 
 # Implement Chore

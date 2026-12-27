@@ -5,6 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: arrrrny
   source: chore:commands/speckit.chore.pr.md
+  version: 1.0.0
 ---
 
 # Open Chore Pull Request
