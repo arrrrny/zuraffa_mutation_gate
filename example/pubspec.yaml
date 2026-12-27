@@ -1,0 +1,13 @@
+name: zuraffa_mutation_gate_example
+description: Runnable self-verifying example for zuraffa_mutation_gate.
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  zuraffa_mutation_gate:
+    path: ../
+
+dev_dependencies:
+  lints: ^6.0.0
