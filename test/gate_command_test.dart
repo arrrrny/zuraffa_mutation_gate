@@ -2036,6 +2036,277 @@ Mutation: if (a || b) return 1;
     });
   });
 
+  group('INCOMPLETE — planned != completed (issue #93)', () {
+    /// A census for the default scope: lib/a.dart 3 mutants, lib/src/b.dart 1.
+    void writeWeights() {
+      File('${project.path}/weights.txt')
+          .writeAsStringSync('# test census\nlib/a.dart 3\nlib/src/b.dart 1\n');
+    }
+
+    /// A mutation_test xunit report: [tests] completed mutants, [undetected]
+    /// of them survivors, spread over the default scope's two files.
+    String xunitReport({required int tests, int undetected = 0}) {
+      final rows = <String>[
+        for (var i = 0; i < tests; i++)
+          '  <testcase classname="${i.isEven ? 'lib/a.dart' : 'lib/src/b.dart'}:'
+              '${i + 1}" name="builtin.op.leq"'
+              '${i >= tests - undetected ? '><failure/></testcase>' : '/>'}',
+      ];
+      return '''
+<testsuites><testsuite tests="$tests" failures="$undetected" errors="0">
+${rows.join('\n')}
+</testsuite></testsuites>
+''';
+    }
+
+    /// One shard artifact: a totals report, the files it swept, and the head.
+    void writeShard(
+      Directory parent,
+      String name, {
+      required int tests,
+      int undetected = 0,
+      required List<String> files,
+    }) {
+      final dir = Directory('${parent.path}/$name')
+        ..createSync(recursive: true);
+      File('${dir.path}/mutation-test.xunit.xml').writeAsStringSync(
+        '<testsuites><testsuite tests="$tests" failures="$undetected" '
+        'errors="0"/></testsuites>',
+      );
+      File('${dir.path}/mutation-shard-files')
+          .writeAsStringSync('${files.join('\n')}\n');
+      File('${dir.path}/mutation-run.head').writeAsStringSync('abc123\n');
+    }
+
+    test('a partial sweep (completed 3 of planned 4) is INCOMPLETE, not a '
+        'kill-rate failure', () async {
+      writeWeights();
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync(xunitReport(tests: 3));
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--weights', 'weights.txt'],
+      );
+      expect(code, 3, reason: err);
+      expect(err, contains('INCOMPLETE'));
+      expect(err, contains('planned 4'));
+      expect(err, contains('completed 3'));
+      expect(
+        err,
+        isNot(contains('kill rate')),
+        reason: 'a partial sweep is not scored as a kill-rate failure',
+      );
+    });
+
+    test(
+      'a complete sweep (completed 4 == planned 4, all killed) passes',
+      () async {
+        writeWeights();
+        final report = File('${project.path}/report.xml')
+          ..writeAsStringSync(xunitReport(tests: 4));
+        final code = await GateCommand(log: (_) {})
+            .run(<String>['--report', report.path, '--weights', 'weights.txt']);
+        expect(code, 0);
+      },
+    );
+
+    test('a complete sweep with a survivor (completed 4 == planned 4) still '
+        'fails as a survivor, not INCOMPLETE', () async {
+      writeWeights();
+      final report = File('${project.path}/report.xml')
+        ..writeAsStringSync(xunitReport(tests: 4, undetected: 1));
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--report', report.path, '--weights', 'weights.txt']);
+      expect(code, 1);
+      expect(lines.join('\n'), isNot(contains('INCOMPLETE')));
+      expect(lines.join('\n'), contains('survived'));
+    });
+
+    test('a partial structured (JSON) report is INCOMPLETE', () async {
+      writeWeights();
+      final report = File('${project.path}/report.json')
+        ..writeAsStringSync('''
+{
+  "schemaVersion": 1,
+  "files": [
+    {"path": "lib/a.dart", "mutations": [
+      {"line": 1, "mutator": "builtin.op.leq", "status": "detected"},
+      {"line": 2, "mutator": "builtin.op.leq", "status": "detected"}
+    ]},
+    {"path": "lib/src/b.dart", "mutations": [
+      {"line": 1, "mutator": "builtin.op.leq", "status": "detected"}
+    ]}
+  ]
+}
+''');
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>['--report', report.path, '--weights', 'weights.txt'],
+      );
+      expect(code, 3, reason: err);
+      expect(err, contains('INCOMPLETE'));
+      expect(err, contains('planned 4'));
+      expect(err, contains('completed 3'));
+    });
+
+    test(
+      'an aggregate with one short shard is INCOMPLETE, not a failure',
+      () async {
+        writeWeights();
+        final reports = Directory('${project.path}/shards')..createSync();
+        writeShard(
+          reports,
+          'mutation-shard-0',
+          tests: 2,
+          files: ['lib/a.dart'],
+        );
+        writeShard(
+          reports,
+          'mutation-shard-1',
+          tests: 1,
+          files: ['lib/src/b.dart'],
+        );
+        final (code, err) = await _runCapturingStderr(
+          GateCommand(log: (_) {}),
+          <String>[
+            '--aggregate-shards',
+            '${project.path}/shards',
+            '--shards',
+            '2',
+            '--expect-head',
+            'abc123',
+            '--weights',
+            'weights.txt',
+          ],
+        );
+        expect(code, 3, reason: err);
+        expect(err, contains('INCOMPLETE'));
+        expect(err, contains('planned 4'));
+        expect(err, contains('completed 3'));
+        expect(err, isNot(contains('kill rate')));
+      },
+    );
+
+    test(
+      'a complete aggregate (completed 4 == planned 4) passes with weights',
+      () async {
+        writeWeights();
+        final reports = Directory('${project.path}/shards')..createSync();
+        writeShard(
+          reports,
+          'mutation-shard-0',
+          tests: 3,
+          files: ['lib/a.dart'],
+        );
+        writeShard(
+          reports,
+          'mutation-shard-1',
+          tests: 1,
+          files: ['lib/src/b.dart'],
+        );
+        final lines = <String>[];
+        final code = await GateCommand(log: lines.add).run(<String>[
+          '--aggregate-shards',
+          '${project.path}/shards',
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--weights',
+          'weights.txt',
+        ]);
+        expect(code, 0, reason: lines.join('\n'));
+        expect(lines.join('\n'), contains('pass — 2 shard reports, 4 mutants'));
+      },
+    );
+
+    test('a complete aggregate with a survivor (completed 4 == planned 4) '
+        'fails as a survivor, not INCOMPLETE', () async {
+      writeWeights();
+      final reports = Directory('${project.path}/shards')..createSync();
+      writeShard(
+        reports,
+        'mutation-shard-0',
+        tests: 3,
+        undetected: 1,
+        files: ['lib/a.dart'],
+      );
+      writeShard(
+        reports,
+        'mutation-shard-1',
+        tests: 1,
+        files: ['lib/src/b.dart'],
+      );
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--aggregate-shards',
+        '${project.path}/shards',
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+        '--weights',
+        'weights.txt',
+      ]);
+      expect(code, 1);
+      expect(lines.join('\n'), isNot(contains('INCOMPLETE')));
+    });
+
+    test('a shard that left no report is INCOMPLETE when the census covers the '
+        'scope, and a plain failure when it cannot be planned', () async {
+      writeWeights();
+      final reports = Directory('${project.path}/shards')..createSync();
+      // shard-0 has files and a head but no report (killed before writing one);
+      // shard-1 is complete. Planned 4, completed 1 -> INCOMPLETE.
+      final zero = Directory('${reports.path}/mutation-shard-0')
+        ..createSync(recursive: true);
+      File('${zero.path}/mutation-shard-files')
+          .writeAsStringSync('lib/a.dart\n');
+      File('${zero.path}/mutation-run.head').writeAsStringSync('abc123\n');
+      writeShard(
+        reports,
+        'mutation-shard-1',
+        tests: 1,
+        files: ['lib/src/b.dart'],
+      );
+
+      final (code, err) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>[
+          '--aggregate-shards',
+          '${project.path}/shards',
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--weights',
+          'weights.txt',
+        ],
+      );
+      expect(code, 3, reason: err);
+      expect(err, contains('INCOMPLETE'));
+      expect(err, contains('no report from mutation-shard-0'));
+
+      // Without a census the gate cannot plan, so a missing report is the
+      // plain artifact failure it always was, not an invented INCOMPLETE.
+      final (code2, err2) = await _runCapturingStderr(
+        GateCommand(log: (_) {}),
+        <String>[
+          '--aggregate-shards',
+          '${project.path}/shards',
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+        ],
+      );
+      expect(code2, 1);
+      expect(err2, isNot(contains('INCOMPLETE')));
+      expect(err2, contains('carries no xunit or JSON report'));
+    });
+  });
+
   group('--min-kill-rate', () {
     String rowsReport() => '''
 <testsuites><testsuite>

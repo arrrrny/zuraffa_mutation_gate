@@ -274,6 +274,7 @@ fi
               'ENGINE_ARGS': example.input,
               'MIN_KILL_RATE': '100',
               'SHARD': '0',
+              'WEIGHTS': 'mutation-weights.txt',
             };
             final swept = await Process.run(
               'bash',
@@ -303,6 +304,13 @@ fi
               (line) => line.contains('zuraffa_mutation_test'),
             );
             expect(calls.last, contains('--report $out/${example.report}'));
+            expect(
+              calls.last,
+              contains('--weights mutation-weights.txt'),
+              reason:
+                  'the grade step must receive the weights census, '
+                  'or the INCOMPLETE check has nothing to read',
+            );
             expect(swept.stderr, isNot(contains('INJECTED')));
             if (example.input.contains(';')) {
               expect(sweepCall, contains('--fail-fast-tests; printf INJECTED'));

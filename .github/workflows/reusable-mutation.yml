@@ -293,17 +293,22 @@ jobs:
         if: always() && steps.changed.outputs.run == 'true'
         env:
           MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
+          WEIGHTS: ${{ inputs.weights }}
         run: |
           set -euo pipefail
           REPORT=mutation-out/mutation-test.xunit.xml
           if [ ! -f "$REPORT" ] && [ -f mutation-out/mutation-test-report.json ]; then
             REPORT=mutation-out/mutation-test-report.json
           fi
+          # --weights is the census the INCOMPLETE check reads: a sweep that
+          # completed fewer mutants than the changed scope planned is INCOMPLETE
+          # (exit 3), not a kill-rate failure (issue #93).
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config changed-scope.xml \
             --report "$REPORT" \
             --require-report \
-            --min-kill-rate "$MIN_KILL_RATE"
+            --min-kill-rate "$MIN_KILL_RATE" \
+            --weights "$WEIGHTS"
       - name: Restore the tree the sweep mutated
         if: always()
         run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
@@ -422,17 +427,22 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
+          WEIGHTS: ${{ inputs.weights }}
         run: |
           set -euo pipefail
           REPORT=shard-out/mutation-test.xunit.xml
           if [ ! -f "$REPORT" ] && [ -f shard-out/mutation-test-report.json ]; then
             REPORT=shard-out/mutation-test-report.json
           fi
+          # --weights is the census the INCOMPLETE check reads: a shard that
+          # completed fewer mutants than its slice planned is INCOMPLETE
+          # (exit 3), not a kill-rate failure (issue #93).
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config "shard-$SHARD.xml" \
             --report "$REPORT" \
             --require-report \
-            --min-kill-rate "$MIN_KILL_RATE"
+            --min-kill-rate "$MIN_KILL_RATE" \
+            --weights "$WEIGHTS"
       - name: Restore the tree the sweep mutated
         if: always()
         run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
@@ -472,15 +482,21 @@ jobs:
           AUTO_SCOPE: ${{ inputs.auto-scope }}
           AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
           SCOPE: ${{ inputs.scope }}
+          WEIGHTS: ${{ inputs.weights }}
         run: |
           set -euo pipefail
           args=()
           if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
           if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
+          # --weights is the census the INCOMPLETE check reads: an aggregate
+          # whose shards completed fewer mutants than the scope planned (a
+          # shard killed before writing a report) is INCOMPLETE (exit 3), not
+          # a kill-rate failure (issue #93).
           dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
             --aggregate-shards mutation-out \
             --shards "$COUNT" \
-            --expect-head "$GITHUB_SHA"
+            --expect-head "$GITHUB_SHA" \
+            --weights "$WEIGHTS"
       # The grade is the evidence: the status is posted only after the
       # aggregate above passed, for the exact commit its shard markers were
       # checked against. A canceled or failed run posts nothing, so the daily
