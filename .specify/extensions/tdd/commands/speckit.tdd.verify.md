@@ -93,6 +93,21 @@ compared to the standard that produced it.
 
 ### Phase 0: Preflight
 
+- **Deterministic gate (`zfa tdd verify` — Dart/Flutter repos)**: if `pubspec.yaml`
+  exists at the repository root AND either `scripts/tdd_verify_ci.sh` exists or
+  `zfa` is on `PATH`, run the deterministic test-first evidence auditor:
+  - When the `branch` modifier is given:
+    `zfa tdd verify --branch` (forward `--no-tasks` if given; pass `--base` when
+    specified by the user).
+  - Otherwise: check `zfa tdd verify --help` — if the installed CLI accepts a
+    feature directory argument, run `zfa tdd verify "$FEATURE_DIR"` (forwarding
+    `--no-tasks` if given); otherwise run `zfa tdd verify --branch` (matching the
+    fleet CI gate `scripts/tdd_verify_ci.sh`).
+  - Record the exact command, exit code, and stdout/stderr verbatim for the
+    `## Deterministic Gate (zfa tdd verify)` section of `verification.md`.
+  - If `pubspec.yaml` is absent or `zfa` is not installed, record
+    `zfa tdd verify: not applicable` and proceed with the pure upstream LLM-guided
+    audit below.
 - Read `.specify/memory/tdd-profile.md` for the suite, coverage, and mutation
   commands and the test layout. Read its conventions section, the exemplar
   recorded for each test kind, and the paths under `helpers` as well: four items
@@ -229,8 +244,14 @@ Build the mapping from `spec.md` to tests, per the rubric's "Traceability" secti
 Assign one verdict from the rubric's table: `PASS`, `PASS_WITH_GAPS`, `FAIL`, or
 `BLOCKED`. State the single most decisive reason on the same line as the verdict.
 
+Fail closed on the deterministic gate: if `zfa tdd verify` ran in Phase 0 and
+exited non-zero without a recorded waiver (`.zfa/tdd-waiver.txt` or an explicit
+`test-after waiver:` line), the overall verdict MUST be `FAIL`.
+
 Write `FEATURE_DIR/tdd/verification.md` in the rubric's report format:
-frontmatter with the countable facts, the verdict paragraph, the test-first evidence
+frontmatter with the countable facts, the verdict paragraph, a
+`## Deterministic Gate (zfa tdd verify)` section (verbatim output + exit code,
+or `not applicable`), the test-first evidence
 table, findings ordered by severity with evidence, mutation results with judgments,
 the traceability table, and an explicit "What was not audited" section. Overwrite
 the previous report; git history keeps the old ones.

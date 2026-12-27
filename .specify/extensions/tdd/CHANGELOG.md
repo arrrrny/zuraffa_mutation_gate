@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.2] (2026-12-27)
+
+### Features
+
+* **verify:** run `zfa tdd verify` deterministically on Dart/Flutter repos when `zfa` is available (fail closed unless waived via `.zfa/tdd-waiver.txt`). `setup`, `plan`, `run`, and `templates/*` remain pure upstream `d0whc3r/spec-kit-tdd` v2.0.1.
+
 ## [2.0.1](https://github.com/d0whc3r/spec-kit-tdd/compare/v2.0.0...v2.0.1) (2026-10-24)
 
 

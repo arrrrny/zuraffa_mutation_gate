@@ -5,6 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: arrrrny
   source: bug:commands/speckit.bug.fetch.md
+  version: 1.1.0
 ---
 
 # Fetch Bug (Load Existing Issue)
