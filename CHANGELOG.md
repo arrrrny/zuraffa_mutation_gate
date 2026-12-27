@@ -1,3 +1,16 @@
+## [0.20.1]
+
+### Added
+
+- `#97` — a shard boundary is honored at a multi-line span's reach, so shards
+  split at the correct edge instead of over- or under-shooting it.
+- A self-verifying example package for `EXAMPLE_PLAN.md`.
+
+### Changed
+
+- Spec-kit sync: pruned extensions and added workaround tracking plus
+  `EXAMPLE_PLAN.md`.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added
