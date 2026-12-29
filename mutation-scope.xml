@@ -28,6 +28,7 @@
     <file>lib/src/gate_command.dart</file>
     <file>lib/src/gate_command/aggregate.dart</file>
     <file>lib/src/gate_command/auto_scope.dart</file>
+    <file>lib/src/gate_command/certify.dart</file>
     <file>lib/src/gate_command/delta.dart</file>
     <file>lib/src/gate_command/init.dart</file>
     <file>lib/src/gate_command/issues.dart</file>
