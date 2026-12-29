@@ -132,10 +132,6 @@
     <regex pattern="depth &lt;= 0"/>
     <regex pattern="int minKillRate = 100,"/>
     <regex pattern="root == '\.' \|\|"/>
-    <!-- `'</files>'.length` is 8 whatever the bytes, for the same reason: the
-         mutation rewrites the literal to `'<*files>'`, which is the SAME
-         length, so the inner span of the block is unchanged. -->
-    <regex pattern="'&lt;/files&gt;'\.length"/>
     <!-- `_maskedXml`'s CDATA search starts after the nine-character opener.
          The mutation starts nine characters BEFORE it: when an earlier `]]>`
          exists, `indexOf` returns it, `stop` lands behind `index`, the padding
