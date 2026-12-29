@@ -446,7 +446,12 @@ final class MutationScope {
     return resolved;
   }
 
-  /// The explicit `<file>` entries that exist on disk, sorted.
+  /// The explicit `<file>` entries that exist on disk and that [admits]
+  /// accepts, sorted.
+  ///
+  /// A generated entry (`.g.dart`, `.freezed.dart`, etc.) is dropped here when
+  /// `includeGenerated` is false (the default), even when it exists on disk:
+  /// a sweep never mutates builder output.
   ///
   /// Resolved against the filesystem rather than against a `lib/` scan, because
   /// a repo-root manifest names paths from the repo root (`zorphy/lib/...`)
