@@ -992,4 +992,71 @@ void main() {
       );
     });
   });
+
+  group('XML masking (issue #115)', () {
+    test('emitConfig leaves comment/CDATA <mutations> intact and keeps the root pinned', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/b.dart</file></files>
+  <!-- <mutations> </mutations> -->
+  <![CDATA[ <mutations> </mutations> ]]>
+</mutations>
+''');
+      const comment = '<!-- <mutations> </mutations> -->';
+      const cdata = '<![CDATA[ <mutations> </mutations> ]]>';
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', 'lib/b.dart'],
+        count: 2,
+      );
+
+      final manifest = plan.emitConfig(scope: scope, shardIndex: 0);
+
+      expect(
+        manifest,
+        contains(comment),
+        reason: 'the commented <mutations> must be byte-identical',
+      );
+      expect(
+        manifest,
+        contains(cdata),
+        reason: 'the CDATA <mutations> must be byte-identical',
+      );
+      expect(manifest, contains('<mutations version="1.2">'));
+    });
+
+    test(
+      'withCommandTimeout leaves a <command> in a comment/CDATA untouched',
+      () {
+        const xml = '''
+<mutations>
+  <commands>
+    <command group="test">dart test</command>
+    <!-- <command working-directory="ghost">kept</command> -->
+    <![CDATA[ <command>cdata</command> ]]>
+  </commands>
+</mutations>
+''';
+        const comment =
+            '<!-- <command working-directory="ghost">kept</command> -->';
+        const cdata = '<![CDATA[ <command>cdata</command> ]]>';
+
+        final out = ShardPlan.withCommandTimeout(xml, 30);
+
+        expect(
+          out,
+          contains(comment),
+          reason: 'the commented <command> must be untouched',
+        );
+        expect(
+          out,
+          contains(cdata),
+          reason: 'the CDATA <command> must be untouched',
+        );
+        expect(
+          out,
+          contains('<command timeout="30" group="test">dart test</command>'),
+        );
+      },
+    );
+  });
 }

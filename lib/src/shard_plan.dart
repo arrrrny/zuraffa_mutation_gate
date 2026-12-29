@@ -414,13 +414,22 @@ final class ShardPlan {
       });
       // A manifest that predates the schema attribute still sweeps, but the
       // emitted copy declares what it is: the same document, pinned to 1.2.
-      final pinned = filtered.replaceFirstMapped(
+      // The pin runs on the masked view and splices the original, so a
+      // `<mutations>` inside a comment or CDATA is not re-pinned; the first
+      // real element only, via the shared helper.
+      var pinned = false;
+      final withPin = replaceMasked(
+        filtered,
         RegExp(r'<mutations(?![^>]*\bversion=)'),
-        (Match _) => '<mutations version="1.2"',
+        (Match match) {
+          if (pinned) return match.group(0)!;
+          pinned = true;
+          return '<mutations version="1.2"';
+        },
       );
       final emitted = commandTimeout == null
-          ? pinned
-          : withCommandTimeout(pinned, commandTimeout);
+          ? withPin
+          : withCommandTimeout(withPin, commandTimeout);
       return wellFormedComments(emitted);
     }
     final buffer = StringBuffer()
@@ -465,16 +474,18 @@ final class ShardPlan {
   /// when a caller asks for a different bound, which a machine running several
   /// sweeps at once needs because one mutant under contention is not one mutant
   /// on an idle box. `<commands>` is not matched: `d` and `s` are both word
-  /// characters, so `<command\b` cannot reach the container element.
-  static String withCommandTimeout(String xml, int seconds) =>
-      xml.replaceAllMapped(RegExp(r'<command\b[^>]*>'), (Match match) {
-        final element = match.group(0)!;
-        final existing = RegExp(r'\btimeout="[^"]*"');
-        if (existing.hasMatch(element)) {
-          return element.replaceFirst(existing, 'timeout="$seconds"');
-        }
-        return element.replaceFirst('<command', '<command timeout="$seconds"');
-      });
+  /// characters, so `<command\b` cannot reach the container element. The
+  /// rewrite splices the original at the masked offsets through the shared
+  /// helper, so comments/CDATA are never rewritten.
+  static String withCommandTimeout(String xml, int seconds) {
+    return replaceMasked(xml, RegExp(r'<command\b[^>]*>'), (Match match) {
+      final element = match.group(0)!;
+      final existing = RegExp(r'\btimeout="[^"]*"');
+      return existing.hasMatch(element)
+          ? element.replaceFirst(existing, 'timeout="$seconds"')
+          : element.replaceFirst('<command', '<command timeout="$seconds"');
+    });
+  }
 
   static String _escapeXml(String value) => value
       .replaceAll('&', '&amp;')
