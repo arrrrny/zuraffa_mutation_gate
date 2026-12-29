@@ -35,9 +35,33 @@ void main() {
   const engine = r'''
 import 'dart:io';
 
+/// Enforces GitMutationScopePolicy 2.x the way the real engine does: a local
+/// full-scope run needs --allow-local-full, a --changed-since run needs only
+/// the slice, and the two are mutually exclusive. Hosted CI needs neither.
+/// The gate must therefore authorise a changed slice itself, or the engine
+/// exits 2 and the sweep fails.
 void main(List<String> args) {
   final outAt = args.indexOf('-o');
   final out = outAt >= 0 ? args[outAt + 1] : 'mutation-out';
+  final allowLocalFull = args.contains('--allow-local-full');
+  final changedSince = args.any(
+    (String arg) => arg == '--changed-since' || arg.startsWith('--changed-since='),
+  );
+  final hosted = Platform.environment['GITHUB_ACTIONS'] == 'true';
+  if (allowLocalFull && changedSince) {
+    stderr.writeln(
+      '--allow-local-full and --changed-since select different scopes; pass one',
+    );
+    exit(2);
+  }
+  if (!hosted && !allowLocalFull && !changedSince) {
+    stderr.writeln(
+      'Local mutation is changed-scope by default. Pass --changed-since <ref> '
+      'for a Git-proven changed slice, or --allow-local-full to explicitly '
+      'permit this full local run. Hosted CI needs neither option.',
+    );
+    exit(2);
+  }
   Directory(out).createSync(recursive: true);
   File('engine-ran').writeAsStringSync(args.join(' '));
   File('$out/mutation-test.xunit.xml').writeAsStringSync(
@@ -120,6 +144,99 @@ void main(List<String> args) {
 
   bool engineRan() => File('${project.path}/engine-ran').existsSync();
 
+  /// The engine the hosted tests run against. Hosted CI runs a full sweep with
+  /// no consent flag, and the gate-under-test must not add one; the engine's
+  /// own hosted decision comes from `GITHUB_ACTIONS` in a real hosted run, which
+  /// an in-process test cannot set in the child env, so this double assumes
+  /// hosted (authorized) and simply records the argv it was given.
+  const enginePermissive = r'''
+import 'dart:io';
+
+void main(List<String> args) {
+  final outAt = args.indexOf('-o');
+  final out = outAt >= 0 ? args[outAt + 1] : 'mutation-out';
+  Directory(out).createSync(recursive: true);
+  File('engine-ran').writeAsStringSync(args.join(' '));
+  File('$out/mutation-test.xunit.xml').writeAsStringSync(
+    '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+  );
+}
+''';
+
+  /// Builds a fixture whose engine records the argv but does not enforce the
+  /// scope policy (used by the hosted tests, which run the gate with
+  /// `hostedCi: true`). Returns the project directory.
+  String permissiveFixture() {
+    final dir = Directory.systemTemp.createTempSync('local_hosted_');
+    void write(String path, String content) => File('${dir.path}/$path')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(content);
+    write(
+      'pubspec.yaml',
+      'name: fixture\nenvironment:\n  sdk: ^3.13.0\n'
+          'dependencies:\n  zuraffa_mutation_test:\n    path: fake_engine\n',
+    );
+    write(
+      'fake_engine/pubspec.yaml',
+      'name: zuraffa_mutation_test\nenvironment:\n  sdk: ^3.13.0\n',
+    );
+    write('fake_engine/bin/zuraffa_mutation_test.dart', enginePermissive);
+    write('lib/src/a.dart', 'int a() => 1;\n');
+    write(
+      'mutation-scope.xml',
+      '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/src/a.dart</file>\n'
+          '  </files>\n'
+          '  <commands>\n'
+          '    <command group="test" expected-return="0">dart test -j 2</command>\n'
+          '  </commands>\n'
+          '</mutations>\n',
+    );
+    Process.runSync('git', ['init', '-q'], workingDirectory: dir.path);
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir.path);
+    Process.runSync('git', [
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      'commit',
+      '-qm',
+      'fixture',
+    ], workingDirectory: dir.path);
+    final resolved = Process.runSync('dart', [
+      'pub',
+      'get',
+    ], workingDirectory: dir.path);
+    if (resolved.exitCode != 0) {
+      throw StateError('permissive fixture pub get: ${resolved.stderr}');
+    }
+    addTearDown(() => dir.deleteSync(recursive: true));
+    return dir.path;
+  }
+
+  /// Runs the gate in-process with hosted CI set against the given permissive
+  /// fixture, returning the exit code and the argv the child engine received
+  /// ('' when the engine did not run). Asserts the gate does not add
+  /// `--allow-local-full` when hosted.
+  Future<({int exitCode, String argv})> runHostedOn(
+    String root,
+    List<String> args,
+  ) async {
+    final code = await IOOverrides.runZoned(
+      () => GateCommand(
+        log: lines.add,
+        hostedCi: true,
+      ).run(<String>['--root', root, ...args]),
+      stderr: () => _CapturedStdout(),
+    );
+    final ran = File('$root/engine-ran');
+    return (
+      exitCode: code,
+      argv: code == 0 && ran.existsSync() ? ran.readAsStringSync() : '',
+    );
+  }
+
   group('local full-scope mutation needs explicit consent', () {
     test('a full sweep is refused before the engine starts', () async {
       final code = await run(<String>['--run', 'mutation-scope.xml']);
@@ -131,13 +248,19 @@ void main(List<String> args) {
     });
 
     test('hosted CI runs the full sweep without local consent', () async {
-      final code = await run(<String>[
+      // In-process with hostedCi:true on a permissive-engine fixture: the
+      // gate-under-test must not add --allow-local-full for a hosted full
+      // sweep (hosted needs no consent). The engine's own GITHUB_ACTIONS
+      // decision is the engine's, not the gate's.
+      final root = permissiveFixture();
+      final r = await runHostedOn(root, <String>[
         '--run',
         'mutation-scope.xml',
-      ], command: GateCommand(log: lines.add, hostedCi: true));
+      ]);
 
-      expect(code, 0, reason: captured.buffer.toString());
-      expect(engineRan(), isTrue);
+      expect(r.exitCode, 0, reason: 'hosted full sweep should pass');
+      expect(r.argv, isNotEmpty, reason: 'the engine should have run');
+      expect(r.argv, isNot(contains('--allow-local-full')));
     });
 
     test('--allow-local-full lets the same sweep run', () async {
@@ -175,6 +298,12 @@ void main(List<String> args) {
         File('${project.path}/engine-ran').readAsStringSync(),
         contains('changed-scope.xml'),
       );
+      // The gate must authorise the changed slice for the child engine, or the
+      // engine exits 2 with localFullRefusal (issue #104).
+      expect(
+        File('${project.path}/engine-ran').readAsStringSync(),
+        contains('--allow-local-full'),
+      );
     });
 
     test(
@@ -202,6 +331,14 @@ void main(List<String> args) {
 
         expect(code, 0, reason: captured.buffer.toString());
         expect(engineRan(), isTrue);
+        expect(
+          File('${project.path}/engine-ran').readAsStringSync(),
+          contains('--allow-local-full'),
+        );
+        expect(
+          File('${project.path}/engine-ran').readAsStringSync(),
+          contains('changed-scope.xml'),
+        );
       },
     );
 
@@ -267,6 +404,73 @@ void main(List<String> args) {
 
       expect(code, 2);
       expect(captured.buffer.toString(), contains('pass one'));
+    });
+
+    test('hosted changed-slice does not add --allow-local-full', () async {
+      final root = permissiveFixture();
+      // base is the pre-change commit: --changed-since must have a diff.
+      final base = Process.runSync('git', [
+        'rev-parse',
+        'HEAD',
+      ], workingDirectory: root).stdout.toString().trim();
+      File('$root/lib/src/a.dart').writeAsStringSync('int a() => 4;\n');
+      Process.runSync('git', ['add', '-A'], workingDirectory: root);
+      Process.runSync('git', [
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'user.name=t',
+        'commit',
+        '-qm',
+        'change',
+      ], workingDirectory: root);
+
+      // Hosted + changed slice: the gate must not append --allow-local-full
+      // (it would conflict with the slice, and hosted needs no consent).
+      final r = await runHostedOn(root, [
+        '--changed-since',
+        base,
+        '--run',
+        'mutation-scope.xml',
+      ]);
+
+      expect(r.exitCode, 0, reason: 'hosted changed-slice sweep should pass');
+      expect(r.argv, isNotEmpty, reason: 'the engine should have run');
+      expect(r.argv, isNot(contains('--allow-local-full')));
+    });
+
+    test('--changed-since with --engine-arg=--changed-since does not append --allow-local-full', () async {
+      write('lib/src/a.dart', 'int a() => 5;\n');
+      final base =
+          Process.runSync('git', <String>[
+                'rev-parse',
+                'HEAD',
+              ], workingDirectory: project.path).stdout
+              as String;
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'change']);
+
+      final code = await run(<String>[
+        '--changed-since',
+        base.trim(),
+        '--engine-arg=--changed-since=HEAD~1',
+        '--run',
+        'mutation-scope.xml',
+      ]);
+
+      expect(code, 0, reason: captured.buffer.toString());
+      expect(engineRan(), isTrue);
+      final child = File('${project.path}/engine-ran').readAsStringSync();
+      expect(child, contains('--changed-since=HEAD~1'));
+      expect(child, isNot(contains('--allow-local-full')));
+    });
+
+    test('negative control: full local without --allow-local-full exits 2 and never starts the engine', () async {
+      final code = await run(<String>['--run', 'mutation-scope.xml']);
+
+      expect(code, 2);
+      expect(engineRan(), isFalse);
+      expect(captured.buffer.toString(), contains('--allow-local-full'));
     });
   });
 }

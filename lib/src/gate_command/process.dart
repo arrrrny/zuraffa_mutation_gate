@@ -50,6 +50,33 @@ const String _localFullRefusal =
   return (changedSlice, needsLocalConsent);
 }
 
+/// Authorizes a child sweep over a gate-emitted changed-slice manifest.
+///
+/// The gate already computed the Git-proven slice into `changed-scope.xml`
+/// (or a shard of it); the child engine only sees that manifest and cannot
+/// distinguish it from a full local scope without explicit authorization.
+/// Without this, a local `--changed-since` / `--changed-only` sweep spawns the
+/// engine against the slice with neither consent flag and the engine refuses
+/// with `localFullRefusal` (exit 2) — the gate handed the child a slice it
+/// could not prove. Hosted CI is exempt and needs no flag; an invocation that
+/// already carries an authorization (`--allow-local-full` or `--changed-since`)
+/// is left untouched, because the engine treats the two as mutually exclusive.
+List<String> _changedSliceEngineArgs(
+  List<String> engineArgs, {
+  required bool changedSlice,
+  required bool hostedCi,
+}) {
+  if (!changedSlice || hostedCi) return engineArgs;
+  final alreadyAuthorized = engineArgs.any(
+    (String arg) =>
+        arg == '--allow-local-full' ||
+        arg == '--changed-since' ||
+        arg.startsWith('--changed-since='),
+  );
+  if (alreadyAuthorized) return engineArgs;
+  return <String>[...engineArgs, '--allow-local-full'];
+}
+
 Future<int> _sweep(
   String configPath,
   String outputDir,
