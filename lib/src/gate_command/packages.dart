@@ -230,7 +230,8 @@ extension _GateCommandPackages1 on GateCommand {
             packageFiles,
             exclusions: scope.exclusions,
             commandTimeout: commandTimeout,
-            manifestTimeout: manifestTimeouts[package.root],
+            manifestTimeout:
+                manifestTimeouts[WorkspacePackage.normalize(package.root)],
           ),
         );
       final exit = await runner(
@@ -238,8 +239,11 @@ extension _GateCommandPackages1 on GateCommand {
         dir,
         root == '.' ? checkoutRoot : _rooted(checkoutRoot, root),
       );
-      // The JSON report names every swept file (zero-mutant ones included), so
-      // --strict and INCOMPLETE see the whole scope; else grade the xunit rows.
+      // The JSON report names every swept file, so INCOMPLETE sees the whole
+      // scope; but JSON --strict trusts the files list — only UNLISTED scoped
+      // files land in zeroMutantFiles, so a listed file with zero mutants
+      // passes --strict (unlike the xunit path, which flags them via
+      // withScope).
       final jsonReport = _findJsonReport(dir);
       final report = jsonReport ?? _findReport(dir);
       if (report == null) {
@@ -328,8 +332,10 @@ extension _GateCommandPackages1 on GateCommand {
         if (failFast) return settle(1);
         continue;
       }
-      // --strict fails a scoped file that produced no mutant; the JSON path
-      // carries them in zeroMutantFiles, the XML path via withScope.
+      // --strict fails a scoped file that produced no mutant; on the JSON path
+      // only unlisted files reach zeroMutantFiles (the files list is trusted),
+      // while the xunit path flags them via withScope — the JSON leniency is
+      // the tested, intended behavior.
       if (strict && graded.zeroMutantFiles.isNotEmpty) {
         if (worst < 1) worst = 1;
         stderr.writeln(
@@ -397,7 +403,8 @@ String _packageArtifactDir(String root) {
 /// keyed by working-directory (the package root; missing attribute = root).
 /// `_packageManifest` synthesizes one command per package and would otherwise
 /// substitute the 900 default, dropping the manifest's own bound (#123); an
-/// unparseable manifest yields no timeouts and fails closed at the sweep.
+/// unparseable manifest yields no timeouts and the per-package manifests
+/// fall back to the 900 default, and the run continues.
 Map<String, int> _manifestCommandTimeouts(String source) {
   final timeouts = <String, int>{};
   try {
@@ -413,8 +420,8 @@ Map<String, int> _manifestCommandTimeouts(String source) {
       timeouts[directory] = timeout;
     }
   } on XmlException {
-    // Fail closed at the sweep itself; the per-package manifests carry the 900
-    // default exactly as before.
+    // Unparseable manifest: no timeouts; the per-package manifests carry the
+    // 900 default exactly as before and the run continues.
   }
   return timeouts;
 }
