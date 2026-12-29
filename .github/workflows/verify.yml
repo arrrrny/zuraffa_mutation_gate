@@ -34,7 +34,7 @@ env:
   scope: mutation-scope.xml
   # Six: every hand-written source is scoped now, and the mass-weighted
   # partition spreads them across the shards. Mutant mass is spread across
-  # run_command.dart (196), aggregate.dart (183), parser.dart (174),
+  # run_command.dart (196), aggregate.dart (105), parser.dart (174),
   # ratchet.dart (165), gate_command.dart (156), shard_plan.dart (141), and
   # siblings — no single file dominates, so six shards cover the mass.
   shard_count: "6"
