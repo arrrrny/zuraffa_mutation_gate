@@ -25,7 +25,8 @@ String _callerWorkflow({required bool workspace}) =>
 /// superseded run on the same ref (a canceled run is never success evidence),
 /// and the reusable workflow decides from the exact HEAD's statuses whether a
 /// full sweep is still owed.
-String _certificationCallerWorkflow() => r'''name: mutation certification
+String _certificationCallerWorkflow({required bool workspace}) =>
+    r'''name: mutation certification
 on:
   push:
     branches: [master]
@@ -44,7 +45,8 @@ jobs:
     with:
       mode: ${{ github.event_name == 'push' && 'post-merge' || 'daily' }}
       auto-scope: true
-''';
+'''
+    '${workspace ? '      auto-workspace: true\n' : ''}';
 
 extension _GateCommandInit on GateCommand {
   /// `zmutation_gate init`: scaffold the zero-config scope.
@@ -115,7 +117,9 @@ extension _GateCommandInit on GateCommand {
       workflow.writeAsStringSync(_callerWorkflow(workspace: workspace));
       log('mutation_gate: init wrote .github/workflows/mutation.yml');
       certification.parent.createSync(recursive: true);
-      certification.writeAsStringSync(_certificationCallerWorkflow());
+      certification.writeAsStringSync(
+        _certificationCallerWorkflow(workspace: workspace),
+      );
       log(
         'mutation_gate: init wrote '
         '.github/workflows/mutation-certification.yml',

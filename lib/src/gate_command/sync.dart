@@ -11,13 +11,9 @@ extension _GateCommandSync on GateCommand {
   /// else in the document -- comments, commands, package blocks -- is carried
   /// through byte for byte, and a manifest already in sync is not rewritten.
   Future<int> _sync(ArgResults command, ArgResults global, String root) async {
-    if (command.flag('workflow')) {
-      _syncCallerWorkflows(
-        root: root,
-        workspace: command.flag('workspace'),
-        dryRun: command.flag('dry-run'),
-      );
-    }
+    // The manifest is checked and parsed BEFORE any caller workflow is
+    // rewritten: `sync --workflow` without a manifest is a usage error (exit
+    // 2) and must leave no workflow behind.
     final configPath = global.option('config')!;
     final manifestFile = File(_rooted(root, configPath));
     if (!manifestFile.existsSync()) {
@@ -29,6 +25,14 @@ extension _GateCommandSync on GateCommand {
       scope = MutationScope.parse(source);
     } on FormatException catch (error) {
       return _usage('$configPath: ${error.message}');
+    }
+
+    if (command.flag('workflow')) {
+      _syncCallerWorkflows(
+        root: root,
+        workspace: command.flag('workspace'),
+        dryRun: command.flag('dry-run'),
+      );
     }
 
     final discovered = _autoScopeFiles(
@@ -119,7 +123,7 @@ extension _GateCommandSyncWorkflows on GateCommand {
     final expected = <String, String>{
       '.github/workflows/mutation.yml': _callerWorkflow(workspace: workspace),
       '.github/workflows/mutation-certification.yml':
-          _certificationCallerWorkflow(),
+          _certificationCallerWorkflow(workspace: workspace),
     };
     for (final MapEntry<String, String> entry in expected.entries) {
       final file = File(_rooted(root, entry.key));
@@ -138,60 +142,92 @@ extension _GateCommandSyncWorkflows on GateCommand {
   }
 }
 
-/// [source] with [ghosts] removed from `<files>` and [added] inserted sorted.
+/// [source] with [ghosts] removed from every `<files>` block and [added]
+/// inserted sorted at the end of the last one.
 ///
-/// Only the `<files>` block is rewritten: a manifest is a document with
-/// comments, commands and package routing in it, and a re-render would lose
-/// every one of them. Non-file lines inside the block are kept above the
-/// entries.
+/// Ghost removal goes through `MutationScope.rewriteFileEntries`, which
+/// rewrites every `<files>` element (not just the first), matches entries as
+/// whole elements so `<lines/>` children ride along, skips comments/CDATA, and
+/// drops an entry while keeping a comment that rides on its line. Insertion
+/// then appends only the entries the tree truly lacks -- the parser reads every
+/// block, so nothing the manifest already names is duplicated -- sorted, at the
+/// end of the last real block (located in the masked copy so a comment that
+/// spells `<files>` cannot shadow it).
 String _syncManifest(
   String source, {
   required List<String> added,
   required List<String> ghosts,
 }) {
-  // The document's comments may spell XML tags (this package's own manifest
-  // explains `<files>` in prose), so the block is located in a masked copy:
-  // the first literal `<files>` in the raw text was inside a comment, and
-  // rewriting from there swallowed the real block.
-  final masked = _maskedXml(source);
-  final block = RegExp(r'<files>[\s\S]*?</files>').firstMatch(masked);
-  if (block == null) {
+  final updated = MutationScope.rewriteFileEntries(source, (
+    String path,
+    String entry,
+  ) {
+    if (ghosts.contains(path)) return null;
+    // Re-emit canonically (path escaped) but carry any child elements such
+    // as `<lines/>` over verbatim, so they are never dropped.
+    return _canonicalEntry(path, entry);
+  });
+
+  final existing = <String>{
+    for (final file in MutationScope.parse(source).explicitFiles)
+      MutationScope.normalizePath(file),
+  };
+  final missing = <String>[
+    for (final file in added)
+      if (!existing.contains(MutationScope.normalizePath(file))) file,
+  ]..sort();
+  if (missing.isEmpty) return updated;
+
+  final masked = _maskedXml(updated);
+  final opens = RegExp(r'<files\b[^>]*>')
+      .allMatches(masked)
+      .where((Match m) => !m.group(0)!.endsWith('/>'))
+      .toList();
+  if (opens.isEmpty) {
     throw const FormatException('no <files> block to sync');
   }
-  // The group offsets are not exposed by Match, but the block's delimiters are
-  // fixed, so the inner span is arithmetic on the whole match.
-  final inner = source.substring(
-    block.start + '<files>'.length,
-    block.end - '</files>'.length,
-  );
-  final ghostSet = ghosts.toSet();
-  final kept = <String>[];
-  final entries = <String>{};
-  var indent = '    ';
-  for (final line in inner.split('\n')) {
-    final trimmed = line.trim();
-    if (trimmed.isEmpty) continue;
-    final file = RegExp(r'^\s*<file>([^<]*)</file>\s*$').firstMatch(line);
-    if (file == null) {
-      kept.add(line);
-      continue;
-    }
-    final entry = MutationScope.decodeText(file.group(1)!.trim());
-    if (ghostSet.contains(entry)) continue;
-    entries.add(entry);
-    final at = line.indexOf('<file>');
-    if (at > 0) indent = line.substring(0, at);
+  final last = opens.last;
+  final close = masked.indexOf('</files>', last.end);
+  if (close < 0) {
+    throw const FormatException('no <files> block to sync');
   }
-  entries.addAll(added);
-  final sorted = entries.toList()..sort();
-  final rebuilt = <String>[
-    '<files>',
-    ...kept,
-    for (final entry in sorted)
-      '$indent<file>${MutationScope.escapeText(entry)}</file>',
-    '  </files>',
-  ].join('\n');
-  return source.replaceRange(block.start, block.end, rebuilt);
+
+  final innerStart = last.end;
+  final inner = updated.substring(innerStart, close);
+  final indent = _entryIndent(masked.substring(innerStart, close)) ?? '    ';
+  final entries = missing
+      .map(
+        (String file) =>
+            '$indent<file>${MutationScope.escapeText(file)}</file>',
+      )
+      .join('\n');
+  final trimmed = inner.trimRight();
+  final appended = trimmed.isEmpty
+      ? '\n$entries\n  '
+      : '$trimmed\n$entries${inner.substring(trimmed.length)}';
+  return updated.replaceRange(innerStart, close, appended);
+}
+
+/// The indentation of the first `<file>` entry in [maskedInner], else null.
+String? _entryIndent(String maskedInner) {
+  final match = RegExp(
+    r'^([ \t]*)<file>',
+    multiLine: true,
+  ).firstMatch(maskedInner);
+  return match?.group(1);
+}
+
+/// [entry] re-emitted canonically: the path escaped, any child elements
+/// (e.g. `<lines/>`) carried over verbatim so they are never dropped.
+String _canonicalEntry(String path, String entry) {
+  const open = '<file>';
+  const close = '</file>';
+  final innerStart = entry.indexOf(open) + open.length;
+  final innerEnd = entry.lastIndexOf(close);
+  final inner = entry.substring(innerStart, innerEnd);
+  final childStart = inner.indexOf('<');
+  final children = childStart < 0 ? '' : inner.substring(childStart);
+  return '<file>${MutationScope.escapeText(path)}$children</file>';
 }
 
 /// [source] with every comment and CDATA section blanked to spaces.
