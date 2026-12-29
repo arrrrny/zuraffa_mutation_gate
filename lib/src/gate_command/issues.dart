@@ -56,40 +56,29 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
 
   /// The open issues carrying [label], paginated and pull-request free.
   ///
-  /// A repo-scoped backend reads `repos/{repo}/issues` with `gh api
-  /// --paginate --slurp` — that feed carries pull requests, so they are skipped.
-  /// A cwd-scoped one uses `gh issue list`, which already excludes PRs, with
-  /// `--paginate` and `--label`. Neither path truncates at 1000.
+  /// Both scopes read the same way: `gh api --paginate --slurp` over
+  /// `repos/<repo>/issues` — the repo-placeholder form, which gh expands from
+  /// the working directory when the backend is not scoped — with the label as
+  /// a query and one item per page. The `/issues` feed carries pull requests,
+  /// so they are skipped by [_flattenIssues]. The argv uses only flags real
+  /// `gh` accepts (`gh issue list` has no `--paginate`; this never did).
   Future<List<Map<String, Object?>>> _openIssues(String? label) async {
     final scoped = repo != null && repo!.isNotEmpty;
-    if (scoped) {
-      final query =
-          'repos/${repo!}/issues?state=open'
-          '${label == null ? '' : '&labels=${Uri.encodeComponent(label)}'}'
-          '&per_page=100';
-      final result = await runner('gh', <String>[
-        'api',
-        '--paginate',
-        '--slurp',
-        query,
-      ]);
-      if (result.exitCode != 0) {
-        throw StateError('gh api failed: ${result.stderr}'.trim());
-      }
-      return _flattenIssues(jsonDecode(result.stdout as String));
-    }
-    final args = <String>['issue', 'list'];
-    if (label != null) {
-      args.addAll(['--label', label]);
-    }
-    args.addAll(['--state', 'open', '--paginate', '--json', 'number,body']);
-    final result = await runner('gh', args);
+    final target = scoped ? repo! : '{owner}/{repo}';
+    final query =
+        'repos/$target/issues?state=open'
+        '${label == null ? '' : '&labels=${Uri.encodeComponent(label)}'}'
+        '&per_page=100';
+    final result = await runner('gh', <String>[
+      'api',
+      '--paginate',
+      '--slurp',
+      query,
+    ]);
     if (result.exitCode != 0) {
-      throw StateError('gh issue list failed: ${result.stderr}'.trim());
+      throw StateError('gh api failed: ${result.stderr}'.trim());
     }
-    return (jsonDecode(result.stdout as String) as List<Object?>)
-        .map((e) => e as Map<String, Object?>)
-        .toList();
+    return _flattenIssues(jsonDecode(result.stdout as String));
   }
 
   /// Flattens a slurped `gh api --paginate` payload (an array of pages) into
@@ -215,9 +204,12 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
 /// The configured backend, scoped to [root]'s repository and [label] when it
 /// is the `gh` one; a custom backend (a test double) passes through untouched.
 ///
-/// `--root .` keeps the cwd scoping (gh resolves the repo) but still stamps
-/// [label] so `comment` filters by it; any other `--root` resolves `owner/name`
-/// from `git -C <root> remote get-url origin` so the filing happens there.
+/// With no `--root` the backend stays cwd-scoped (`root` is the `.` sentinel —
+/// gh resolves the repository from the working directory, and the listing uses
+/// the `{owner}/{repo}` placeholder form). Any explicit `--root` must resolve
+/// to a GitHub origin — the root is absolutized, so the sentinel means only
+/// "not passed" — and filing a root that resolves to nothing throws
+/// [_UnresolvableRoot] (exit 2) instead of falling back to the cwd repo.
 SurvivorIssueBackend _scopedIssueBackend(
   SurvivorIssueBackend configured,
   String root,
@@ -225,27 +217,51 @@ SurvivorIssueBackend _scopedIssueBackend(
 ) {
   if (configured is! GhSurvivorIssueBackend) return configured;
   final current = configured.repo;
-  var repo = current;
   if (root != '.' && (current == null || current.isEmpty)) {
-    repo = _githubRepoFromRoot(root);
+    final resolved = _githubRepoFromRoot(root);
+    if (resolved == null) throw _UnresolvableRoot(root);
+    return GhSurvivorIssueBackend(
+      runner: configured.runner,
+      repo: resolved,
+      label: label,
+    );
   }
   return GhSurvivorIssueBackend(
     runner: configured.runner,
-    repo: repo,
+    repo: current,
     label: label,
   );
 }
 
+/// The root could not be resolved to a GitHub repository.
+class _UnresolvableRoot implements Exception {
+  const _UnresolvableRoot(this.root);
+
+  /// The `--root` value that failed to resolve.
+  final String root;
+
+  @override
+  String toString() => 'cannot resolve a GitHub repository from --root $root';
+}
+
 /// `owner/name` from `git -C [root] remote get-url origin`, or null when the
-/// remote is absent or not a GitHub URL (the caller then falls back to the cwd).
+/// remote is absent or not a GitHub URL, or when git cannot run (absent binary,
+/// non-git directory). The caller rejects such a root instead of falling back
+/// to the cwd.
 String? _githubRepoFromRoot(String root) {
-  final result = Process.runSync('git', [
-    '-C',
-    root,
-    'remote',
-    'get-url',
-    'origin',
-  ]);
+  final ProcessResult result;
+  try {
+    result = Process.runSync('git', [
+      '-C',
+      root,
+      'remote',
+      'get-url',
+      'origin',
+    ]);
+  } on ProcessException {
+    // git not on PATH: an unresolvable root, not an uncaught crash.
+    return null;
+  }
   if (result.exitCode != 0) return null;
   final url = (result.stdout as String).trim();
   final https = RegExp(
@@ -293,7 +309,6 @@ extension _GateCommandIssues on GateCommand {
     }
 
     final label = command.option('label')!;
-    final backend = _scopedIssueBackend(issueBackend, root, label);
     final issues = survivorIssues(grade, label: label);
     final dryRun = command.flag('dry-run');
     if (command.flag('json')) {
@@ -327,6 +342,15 @@ extension _GateCommandIssues on GateCommand {
     if (issues.isEmpty) {
       log('mutation_issues: no survivors — nothing to file');
       return 0;
+    }
+    // Resolve the backend only when filing, so --json/--dry-run previews and a
+    // no-survivor run never need the repository; a root that does not resolve
+    // is a configuration error (exit 2), not a silent cwd fallback.
+    final SurvivorIssueBackend backend;
+    try {
+      backend = _scopedIssueBackend(issueBackend, root, label);
+    } on _UnresolvableRoot {
+      return _usage('cannot resolve a GitHub repository from --root $root');
     }
 
     final Set<String> existing;

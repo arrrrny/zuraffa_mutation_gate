@@ -7,6 +7,7 @@
 /// pass".
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -20,6 +21,7 @@ class FakeFiler implements SurvivorIssueBackend {
   final Set<String> existing;
 
   final List<String> created = <String>[];
+  final List<String> bodies = <String>[];
   final List<String> commented = <String>[];
   final List<String> labels = <String>[];
 
@@ -33,6 +35,7 @@ class FakeFiler implements SurvivorIssueBackend {
     required String label,
   }) async {
     created.add(title);
+    bodies.add(body);
     labels.add(label);
   }
 
@@ -382,5 +385,95 @@ void main() {
       isTrue,
       reason: 'create should pass --repo acme/widget',
     );
+  });
+
+  test('U14: the same mutant filed from a JSON and an xunit report shares one marker', () async {
+    // The xunit spelling carries the line prefix and the ordinal; the JSON
+    // spelling is bare. One mutant, one detail, one marker — the canonical
+    // mutator is what makes the two report shapes converge.
+    final xunitReport = report(<String>[
+      survived('lib/a.dart', 12, 'builtin.op.leq'),
+    ]);
+    final detail = MutationGrade.parse(xunitReport).mutants.single.detail;
+    final jsonReport = jsonEncode(<String, Object?>{
+      'files': <Object?>[
+        <String, Object?>{
+          'path': 'lib/a.dart',
+          'mutations': <Object?>[
+            <String, Object?>{
+              'status': 'survived',
+              'line': 12,
+              'mutator': 'builtin.op.leq',
+              'detail': detail,
+            },
+          ],
+        },
+      ],
+    });
+
+    Future<Map<String, String>> filed(String name, String contents) async {
+      File('${root.path}/$name').writeAsStringSync(contents);
+      final filer = FakeFiler();
+      final code = await GateCommand(
+        log: (_) {},
+        issueBackend: filer,
+      ).run(<String>['--root', root.path, 'issues', '--report', name]);
+      expect(code, 0);
+      expect(filer.created, hasLength(1));
+      return <String, String>{
+        'marker': RegExp(r'<!-- mutation-survivor: ([0-9a-f]{16}) -->')
+            .firstMatch(filer.bodies.single)!
+            .group(1)!,
+        'title': filer.created.single,
+      };
+    }
+
+    final fromXunit = await filed('mutation-test.xunit.xml', xunitReport);
+    final fromJson = await filed('mutation-test-report.json', jsonReport);
+    expect(fromJson['marker'], fromXunit['marker']);
+    expect(fromJson['title'], fromXunit['title']);
+  });
+
+  test('U15: --root with no GitHub origin is a configuration error, not a silent fallback', () async {
+    // A git root whose origin is not GitHub: filing must exit 2 and never
+    // call gh, instead of falling back to the cwd repository.
+    final foreign = Directory.systemTemp.createTempSync('gate_issues_foreign');
+    addTearDown(() => foreign.deleteSync(recursive: true));
+    Process.runSync('git', ['-C', foreign.path, 'init', '-q']);
+    Process.runSync('git', [
+      '-C',
+      foreign.path,
+      'remote',
+      'add',
+      'origin',
+      'https://example.com/acme/widget.git',
+    ]);
+    File('${foreign.path}/mutation-test.xunit.xml').writeAsStringSync(
+      report(<String>[survived('lib/a.dart', 12, 'builtin.op.leq')]),
+    );
+
+    final calls = <List<String>>[];
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> arguments,
+    ) async {
+      calls.add(<String>[executable, ...arguments]);
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final code =
+        await GateCommand(
+          log: (_) {},
+          issueBackend: GhSurvivorIssueBackend(runner: runner),
+        ).run(<String>[
+          '--root',
+          foreign.path,
+          'issues',
+          '--report',
+          'mutation-test.xunit.xml',
+        ]);
+
+    expect(code, 2);
+    expect(calls, isEmpty, reason: 'no gh call before the root is rejected');
   });
 }

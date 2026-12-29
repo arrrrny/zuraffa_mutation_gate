@@ -52,6 +52,17 @@ const List<String> _apiListing = <String>[
   'repos/owner/repo/issues?state=open&labels=mutation-survivor&per_page=100',
 ];
 
+/// The cwd-scoped listing argv: the repo-placeholder form, which gh expands
+/// from the working directory. `gh issue list` has no `--paginate`, so the
+/// placeholder api form is the only real-gh-valid listing.
+const List<String> _cwdApiListing = <String>[
+  'gh',
+  'api',
+  '--paginate',
+  '--slurp',
+  'repos/{owner}/{repo}/issues?state=open&labels=mutation-survivor&per_page=100',
+];
+
 void main() {
   test('B1: openMarkers asks for the label\'s open bodies, paginated, and reads markers', () async {
     final gh = ScriptedGh(<ProcessResult>[
@@ -62,19 +73,9 @@ void main() {
         .openMarkers('mutation-survivor');
 
     // Paginated (--paginate, no --limit 1000), label-filtered, and the cwd
-    // path asks for number+body so the comment path shares one shape.
-    expect(gh.calls.single, <String>[
-      'gh',
-      'issue',
-      'list',
-      '--label',
-      'mutation-survivor',
-      '--state',
-      'open',
-      '--paginate',
-      '--json',
-      'number,body',
-    ]);
+    // path uses the repo-placeholder api form (gh issue list has no
+    // --paginate), with the label in the query.
+    expect(gh.calls.single, _cwdApiListing);
     expect(markers, <String>{_marker});
   });
 
@@ -87,7 +88,7 @@ void main() {
         isA<StateError>().having(
           (StateError e) => e.message,
           'message',
-          allOf(contains('gh issue list failed'), contains('no auth')),
+          allOf(contains('gh api failed'), contains('no auth')),
         ),
       ),
     );
@@ -187,20 +188,10 @@ void main() {
     ).comment(_marker, body: 'still alive');
 
     expect(gh.calls, hasLength(2));
-    // The listing carries --label (bug: it used to list every open issue,
-    // unfiltered) and --paginate (no --limit 1000).
-    expect(gh.calls.first, <String>[
-      'gh',
-      'issue',
-      'list',
-      '--label',
-      'mutation-survivor',
-      '--state',
-      'open',
-      '--paginate',
-      '--json',
-      'number,body',
-    ]);
+    // The listing carries the label in the query (bug: it used to list every
+    // open issue, unfiltered) and paginates via --slurp (no --limit 1000),
+    // through the repo-placeholder api form real gh accepts.
+    expect(gh.calls.first, _cwdApiListing);
     final comment = gh.calls.last;
     expect(comment.take(4), <String>['gh', 'issue', 'comment', '42']);
     expect(comment[4], '--body-file');
@@ -222,8 +213,7 @@ void main() {
     ).comment(_marker, body: 'still alive');
 
     expect(gh.calls, hasLength(1));
-    expect(gh.calls.single, contains('--label'));
-    expect(gh.calls.single, contains('mutation-survivor'));
+    expect(gh.calls.single, _cwdApiListing);
     expect(gh.calls.single.contains('comment'), isFalse);
   });
 
@@ -319,4 +309,25 @@ void main() {
       'owner/repo',
     ]);
   });
+
+  test(
+    'B11: the cwd listing argv parses under the real gh (no unknown flag)',
+    () async {
+      // The review's regression: `gh issue list --paginate` exits 1 with
+      // `unknown flag: --paginate`. The shipped cwd argv must parse under real
+      // gh. Only a flag-parse error fails; an auth/network error is not a flag
+      // error, and gh being absent skips the check.
+      if (Process.runSync('bash', ['-c', 'command -v gh']).exitCode != 0)
+        return;
+      final result = await Process.run('gh', _cwdApiListing.sublist(1)).timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => ProcessResult(0, 124, '', 'timeout'),
+      );
+      if (result.exitCode == 124)
+        return; // offline/unreachable: not a flag error
+      final err = '${result.stderr}';
+      expect(err.contains('unknown flag'), isFalse, reason: err);
+      expect(err.contains('unknown command'), isFalse, reason: err);
+    },
+  );
 }
