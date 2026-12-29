@@ -393,6 +393,7 @@ final class GateCommand {
         configPath,
         scope,
         scopeFiles,
+        commandTimeout,
         root,
       );
     }
@@ -484,6 +485,7 @@ final class GateCommand {
         scopeFiles,
         weights,
         commandTimeout,
+        configPath,
         root,
       );
     }

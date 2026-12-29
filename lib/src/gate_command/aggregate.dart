@@ -304,10 +304,23 @@ extension _GateCommandStructured1 on GateCommand {
     if (incomplete != 0) return incomplete;
     if (options.flag('allow-zero-mutants') && graded.mutants.isEmpty) {
       if (graded.zeroMutantFiles.isEmpty) {
-        log(
-          'mutation_gate: pass — the scope owns only zero-mutant files, with '
-          'completeness evidence for each',
-        );
+        if (options.flag('json')) {
+          _logJson(<String, Object?>{
+            'passed': true,
+            'total': 0,
+            'killed': 0,
+            'excluded': 0,
+            'survived': 0,
+            'zeroMutantFiles': const <String>[],
+            'survivors': const <Object?>[],
+            'allowZeroMutants': true,
+          });
+        } else {
+          log(
+            'mutation_gate: pass — the scope owns only zero-mutant files, with '
+            'completeness evidence for each',
+          );
+        }
         return 0;
       }
       stderr.writeln(
@@ -336,7 +349,10 @@ extension _GateCommandStructured1 on GateCommand {
         log(line);
       }
     }
-    if (!graded.passed) {
+    // A pass under the floor writes no artifact: a stale
+    // mutation-survivors.json reads as a failure to scripts even though the
+    // gate exited 0.
+    if (!graded.passed && GateCommand.gradeKillRate(graded) < minKillRate) {
       final artifact =
           File(
               _rooted(
