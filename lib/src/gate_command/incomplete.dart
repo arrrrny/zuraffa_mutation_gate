@@ -111,23 +111,26 @@ String _incompleteJsonDocument(
 /// [completed] is below [planned]; returns 0 when [completed] reaches
 /// [planned] or [planned] is null (cannot tell), so the caller applies the
 /// normal verdict. More completed than planned is complete, not incomplete.
-/// [what] names the scope (a shard, the aggregate) and defaults to
-/// 'the sweep' for the single-report path.
+/// [what] names the scope (a shard, the aggregate). The trailing parameters
+/// are positional together and default exactly as before the #120 fix, so
+/// external callers using `incompleteExit(planned, completed, 'what')` still
+/// compile; the single-report and aggregate call sites pass
+/// 'the sweep'/'the report' explicitly. (The trailing parameters are positional
+/// as a whole — Dart does not allow a named clause alongside an optional
+/// positional list — so the #120 json/log options ride along positionally
+/// with their defaults.)
 ///
-/// The call site stays one line (`incompleteExit(planned, completed,
-/// json: ..., log: ...)`, with [what] defaulted), which keeps the grading
-/// modules inside the 600-line module ceiling. With [json] and a
-/// [log], the exit-3 verdict also emits one JSON document on the log stream
-/// before returning, so a `--json` consumer gets a parseable verdict instead
-/// of zero stdout bytes. The prose still goes to stderr — it is a
-/// failure-class exit (3), like every other gate FAIL line.
+/// With [json] and [log] both set, the exit-3 verdict also emits one JSON
+/// document on the log stream before returning, so a `--json` consumer gets a
+/// parseable verdict instead of zero stdout bytes. The prose still goes to
+/// stderr — it is a failure-class exit (3), like every other gate FAIL line.
 int incompleteExit(
   int? planned,
-  int completed, {
-  String what = 'the sweep',
+  int completed, [
+  String what = '',
   bool json = false,
   void Function(String)? log,
-}) {
+]) {
   if (planned == null || completed >= planned) return 0;
   final message =
       'planned $planned mutant(s), completed $completed'
@@ -141,13 +144,25 @@ int incompleteExit(
   return exitIncomplete;
 }
 
+/// The named-options INCOMPLETE gate the CLI call sites use: the same verdict
+/// and JSON emission as [incompleteExit], with named [what]/[json]/[log] so a
+/// call site stays one line under the 600-line module ceiling. Private to the
+/// library; delegates to the positional [incompleteExit].
+int _exitOptions(
+  int? planned,
+  int completed, {
+  String what = 'the sweep',
+  bool json = false,
+  void Function(String)? log,
+}) => incompleteExit(planned, completed, what, json, log);
+
 /// The INCOMPLETE gate for one grading point: the exit code to return, or 0
 /// when the report is complete or completeness cannot be decided. A thin
 /// positional wrapper so the call site stays one line
 /// (`incompleteGate(planned, completed, 'the report')`), which keeps the
 /// grading modules inside the 600-line module ceiling.
 int incompleteGate(int? planned, int completed, [String what = '']) =>
-    incompleteExit(planned, completed, what: what);
+    incompleteExit(planned, completed, what);
 
 /// The structured-report INCOMPLETE gate: the exit code to return, or 0.
 /// Takes the parsed grade so the call site stays one line. [json]/[log] make
@@ -157,7 +172,7 @@ int structuredGate(
   MutationGrade graded, {
   bool json = false,
   void Function(String)? log,
-}) => incompleteExit(
+}) => _exitOptions(
   planned,
   graded.mutants.length,
   what: 'the report',

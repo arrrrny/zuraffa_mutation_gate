@@ -420,7 +420,7 @@ extension _GateCommandRun4 on GateCommand {
 
     if (evidence != null) {
       final json = options.flag('json');
-      final inc = incompleteExit(planned, evidence.tests, json: json, log: log);
+      final inc = _exitOptions(planned, evidence.tests, json: json, log: log);
       if (inc != 0) return inc;
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
         final rawEvidence = options.option('zero-mutant-evidence');

@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+// The direct source library, so the compat test can call `incompleteExit`
+// exactly as an external caller does (prefixed: the barrel exports its own
+// GateCommand etc. unprefixed).
+import 'package:zuraffa_mutation_gate/src/gate_command.dart' as gate;
 
 /// Regression tests for issue #120: the INCOMPLETE (exit 3) contract.
 ///
@@ -304,5 +308,142 @@ lib/big.dart 20
       expect(err, isNot(contains('INCOMPLETE')));
       expect(err, contains('carries no xunit or JSON report'));
     });
+  });
+
+  group(
+    'incompleteExit positional-compat (review finding: public signature)',
+    () {
+      test('three positional args (old external API) still compile and name the scope', () async {
+        final err = _CapturedStdout();
+        final code = IOOverrides.runZoned(
+          () => gate.incompleteExit(10, 5, 'the shard'),
+          stderr: () => err,
+        );
+        await err.close();
+        expect(code, 3);
+        expect(err.buffer.toString(), contains('(the shard)'));
+      });
+
+      test(
+        'two positional args use the old default and still exit 3',
+        () async {
+          final err = _CapturedStdout();
+          final code = IOOverrides.runZoned(
+            () => gate.incompleteExit(10, 5),
+            stderr: () => err,
+          );
+          await err.close();
+          expect(code, 3);
+          expect(err.buffer.toString(), contains('completed 5'));
+        },
+      );
+
+      test('completed >= planned is not incomplete', () {
+        expect(gate.incompleteExit(10, 12), 0);
+        expect(gate.incompleteExit(10, 10), 0);
+      });
+    },
+  );
+
+  group('aggregate split-manifest planned mass (issue #120 aggregate gap)', () {
+    // Two shards, each scoped by its own shard-scope.xml to lines 1..10 of a
+    // 20-mutant file (5 in-range). Each completes its 5 in-range mutants, so
+    // the aggregate completed 10 of a planned 10 and must exit 0. The old
+    // whole-file sum planned 40 and false-INCOMPLETEed this complete sweep.
+    const weights = '''
+lib/a.dart 20
+# mutant-line lib/a.dart 1 1
+# mutant-line lib/a.dart 2 1
+# mutant-line lib/a.dart 3 1
+# mutant-line lib/a.dart 4 1
+# mutant-line lib/a.dart 5 1
+lib/src/b.dart 20
+# mutant-line lib/src/b.dart 1 1
+# mutant-line lib/src/b.dart 2 1
+# mutant-line lib/src/b.dart 3 1
+# mutant-line lib/src/b.dart 4 1
+# mutant-line lib/src/b.dart 5 1
+''';
+    const scope = '''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+</mutations>
+''';
+    const shardAManifest = '''
+<mutations version="1.2">
+  <files><file>lib/a.dart<lines begin="1" end="10"/></file></files>
+</mutations>
+''';
+    const shardBManifest = '''
+<mutations version="1.2">
+  <files><file>lib/src/b.dart<lines begin="1" end="10"/></file></files>
+</mutations>
+''';
+
+    void writePlantedShards({
+      required int shard0Tests,
+      required int shard1Tests,
+    }) {
+      wsWrite('weights.txt', weights);
+      wsWrite('scope.xml', scope);
+      final shards = Directory('${project.path}/shards')..createSync();
+      writeShard(
+        shards,
+        'mutation-shard-0',
+        tests: shard0Tests,
+        files: ['lib/a.dart'],
+      );
+      writeShard(
+        shards,
+        'mutation-shard-1',
+        tests: shard1Tests,
+        files: ['lib/src/b.dart'],
+      );
+      File('${shards.path}/mutation-shard-0/shard-scope.xml')
+          .writeAsStringSync(shardAManifest);
+      File('${shards.path}/mutation-shard-1/shard-scope.xml')
+          .writeAsStringSync(shardBManifest);
+    }
+
+    test('two line-planned shards completing 5/5 each exit 0', () async {
+      writePlantedShards(shard0Tests: 5, shard1Tests: 5);
+      final (code, err, _) = await _run([
+        '--config',
+        'scope.xml',
+        '--weights',
+        'weights.txt',
+        '--aggregate-shards',
+        '${project.path}/shards',
+        '--shards',
+        '2',
+        '--expect-head',
+        'abc123',
+      ]);
+      expect(code, 0, reason: err);
+    });
+
+    test(
+      'two line-planned shards 4/5 each exit 3 with planned 10, not 40',
+      () async {
+        writePlantedShards(shard0Tests: 4, shard1Tests: 4);
+        final (code, err, _) = await _run([
+          '--config',
+          'scope.xml',
+          '--weights',
+          'weights.txt',
+          '--aggregate-shards',
+          '${project.path}/shards',
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+        ]);
+        expect(code, 3, reason: err);
+        expect(err, contains('INCOMPLETE'));
+        expect(err, contains('planned 10'));
+        expect(err, contains('completed 8'));
+        expect(err, isNot(contains('planned 40')));
+      },
+    );
   });
 }

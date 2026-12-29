@@ -1,5 +1,50 @@
 part of '../gate_command.dart';
 
+/// The aggregate's planned mass: the sum of the per-shard manifest plans, each
+/// shard's own `shard-scope.xml` honoring its `<lines begin end/>` whitelists
+/// (issue #120's aggregate gap — the aggregate must not plan whole-file mass).
+///
+/// A shard without a manifest plans whole-file over its swept files, the
+/// pre-aggregate behavior. When the census cannot decide any shard's plan, or
+/// the weights are absent, the total is null and the caller grades normally
+/// instead of inventing a verdict; a shard manifest that exists but is
+/// undecidable falls back to the whole-scope total rather than a partial sum.
+int? _aggregatePlannedMass(
+  List<String> entries,
+  List<String> scopeFiles,
+  MutationWeights? weights,
+) {
+  if (weights == null) return null;
+  final allManifest = entries.every(
+    (entry) => File('$entry/shard-scope.xml').existsSync(),
+  );
+  if (!allManifest) {
+    // Not every shard carries a shard manifest: fall back to the whole-scope
+    // plan (the pre-#120 aggregate behavior) so shards without a manifest keep
+    // the old verdict. The per-shard sum below is what fixes the over-plan.
+    return plannedMutants(scopeFiles, weights);
+  }
+  var total = 0;
+  for (final entry in entries) {
+    final plan = plannedMutantsForManifest(
+      'shard-scope.xml',
+      entry,
+      _shardFiles(entry),
+      weights,
+    );
+    if (plan == null) return plannedMutants(scopeFiles, weights);
+    total += plan;
+  }
+  return total;
+}
+
+/// The files a shard directory swept, as its `mutation-shard-files` lists them;
+/// empty when the shard carries none.
+List<String> _shardFiles(String entry) {
+  final files = File('$entry/mutation-shard-files');
+  return files.existsSync() ? files.readAsLinesSync() : const <String>[];
+}
+
 extension _GateCommandAggregate1 on GateCommand {
   /// Grades a sharded sweep from the artifacts it left on disk.
   ///
@@ -138,7 +183,9 @@ extension _GateCommandAggregate1 on GateCommand {
         '${aggregate.mutants} mutants, ${aggregate.undetected} undetected, '
         '${aggregate.blocked} blocked';
     // Issue #93: INCOMPLETE (exit 3) when shards short the plan or left no report.
-    final plannedAgg = plannedMutants(scopeFiles, weights);
+    // The plan is the sum of the per-shard manifest plans so a line-planned
+    // shard is not over-planned as whole-file mass (issue #120, aggregate path).
+    final plannedAgg = _aggregatePlannedMass(entries, scopeFiles, weights);
     final code = aggregateIncomplete(
       entries,
       plannedAgg,
