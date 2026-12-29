@@ -7240,4 +7240,343 @@ Future<void> main() async {
       },
     );
   });
+
+  group('issue 128 — the four edge-case fixes', () {
+    void git(List<String> args) => Process.runSync('git', <String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      ...args,
+    ], workingDirectory: project.path);
+
+    void commitAll(String message) {
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', message]);
+    }
+
+    setUp(() {
+      git(<String>['init', '-q']);
+      commitAll('base');
+    });
+
+    test(
+      'issue 128: --emit-changed-config --command-timeout stamps the commands',
+      () async {
+        // The slice is emitted from the current manifest, which carries a
+        // command; the fix applies the caller's bound to the emitted subset.
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+  <commands>
+    <command group="test" expected-return="0">dart test</command>
+  </commands>
+</mutations>
+''');
+        commitAll('manifest with a command');
+        File('${project.path}/lib/a.dart').writeAsStringSync('// changed\n');
+        commitAll('change a');
+
+        final code = await GateCommand(log: (_) {}).run(<String>[
+          '--base',
+          'HEAD~1',
+          '--emit-changed-config',
+          'changed-scope.xml',
+          '--command-timeout',
+          '120',
+        ]);
+
+        expect(code, 0);
+        final emitted = File('${project.path}/changed-scope.xml')
+            .readAsStringSync();
+        expect(
+          emitted,
+          contains('timeout="120"'),
+          reason:
+              'the changed-config slice must carry the command-timeout '
+              'bound:\n$emitted',
+        );
+      },
+    );
+
+    test(
+      'issue 128: --emit-shard-config and a --shard run agree on the manifest '
+      'directory and the scope',
+      () async {
+        // The manifest lives in pkg/ and reaches a sibling outside it, so the
+        // namespace root matters: a shard holding the package-relative
+        // `lib/a.dart` must be re-rooted under pkg/, not under the repository
+        // root (which turns it into a doubly-prefixed path to a file that is
+        // not the one the manifest names).
+        Directory('${project.path}/pkg/lib').createSync(recursive: true);
+        Directory('${project.path}/other/lib').createSync(recursive: true);
+        File('${project.path}/pkg/lib/a.dart').writeAsStringSync('// a\n');
+        File('${project.path}/other/lib/x.dart').writeAsStringSync('// x\n');
+        File('${project.path}/pkg/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>../other/lib/x.dart</file>
+  </files>
+  <commands><command group="test" expected-return="0">true</command></commands>
+</mutations>
+''');
+        commitAll('package manifest with a sibling entry');
+
+        final out = Directory('${project.path}/out')
+          ..createSync(recursive: true);
+        final emitted = <String, String>{};
+        for (final index in <int>[0, 1]) {
+          final code = await GateCommand(log: (_) {}).run(<String>[
+            '--config',
+            'pkg/mutation-scope.xml',
+            '--emit-shard-config',
+            '$index/2',
+            '--emit-out',
+            '${out.path}/emitted-$index.xml',
+          ]);
+          expect(code, 0);
+          emitted['$index'] = File('${out.path}/emitted-$index.xml')
+              .readAsStringSync();
+        }
+
+        // Every emitted file entry is re-rooted under the repository root with
+        // its package prefix: no bare package-relative entry, no stray `..`.
+        final emittedFiles = <String>{
+          for (final xml in emitted.values)
+            for (final match in RegExp(r'<file>(.*?)</file>').allMatches(xml))
+              match.group(1)!,
+        };
+        expect(
+          emittedFiles,
+          <String>{'pkg/lib/a.dart', 'other/lib/x.dart'},
+          reason:
+              'the shards must be re-rooted at pkg/, not the repository '
+              'root:\n${emitted.values.join('\n---\n')}',
+        );
+
+        // The run path sweeps the same manifest it emits, shard for shard.
+        for (final index in <int>[0, 1]) {
+          String? runConfig;
+          final code =
+              await GateCommand(
+                log: (_) {},
+                sweepRunner: (String config, String outDir, String package) async {
+                  runConfig = File(config).readAsStringSync();
+                  Directory(outDir).createSync(recursive: true);
+                  File('$outDir/mutation-test.xunit.xml').writeAsStringSync(
+                    '<testsuites><testsuite tests="1" failures="0" errors="0"/>'
+                    '</testsuites>',
+                  );
+                  return 0;
+                },
+              ).run(<String>[
+                '--config',
+                'pkg/mutation-scope.xml',
+                '--shard',
+                '$index/2',
+                '--out',
+                '${out.path}/run-$index',
+              ]);
+          expect(code, 0);
+          expect(
+            runConfig,
+            emitted['$index'],
+            reason: 'the run shard $index must equal the emitted shard $index',
+          );
+        }
+      },
+    );
+
+    test('issue 128: --allow-zero-mutants --json on the xunit path prints JSON only', () async {
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+      final report = File('${project.path}/r.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="0" failures="0" errors="0"/>'
+          '</testsuites>',
+        );
+      final evidence = File('${project.path}/evidence.html')
+        ..writeAsStringSync(
+          '<table><tr><td class="FileLink">'
+          '<a href="x">lib/a.dart</a>0 / 0</td></tr></table>',
+        );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--report',
+        report.path,
+        '--allow-zero-mutants',
+        '--zero-mutant-evidence',
+        evidence.path,
+        '--json',
+      ]);
+
+      expect(code, 0);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['passed'], true);
+      expect(document['total'], 0);
+      expect(document['allowZeroMutants'], true);
+      expect(
+        lines.where((line) => line.contains('mutation_gate:')),
+        isEmpty,
+        reason: 'zero prose beside the JSON document:\n${lines.join('\n')}',
+      );
+    });
+
+    test('issue 128: --allow-zero-mutants --json on the structured path prints '
+        'JSON only', () async {
+      final report = File('${project.path}/structured.json')
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'files': <Object?>[
+              <String, Object?>{'path': 'lib/a.dart', 'mutations': <Object?>[]},
+              <String, Object?>{
+                'path': 'lib/src/b.dart',
+                'mutations': <Object?>[],
+              },
+            ],
+          }),
+        );
+      final lines = <String>[];
+
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--report',
+        report.path,
+        '--allow-zero-mutants',
+        '--json',
+      ]);
+
+      expect(code, 0);
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['passed'], true);
+      expect(document['total'], 0);
+      expect(document['allowZeroMutants'], true);
+      expect(document['zeroMutantFiles'], <Object?>[]);
+      expect(
+        lines.where((line) => line.contains('mutation_gate:')),
+        isEmpty,
+        reason: 'zero prose beside the JSON document:\n${lines.join('\n')}',
+      );
+    });
+
+    test('issue 128: a pass under --min-kill-rate 90 writes no survivors artifact; '
+        'a failure at 100 does (xunit path)', () async {
+      // 19 killed, 1 survivor = 95%.
+      final cases = <String>[
+        for (var i = 0; i < 19; i++)
+          '<testcase classname="lib/a.dart:${i + 1}" name="m$i"/>',
+        '<testcase classname="lib/a.dart:20" name="m19"><failure/></testcase>',
+      ].join();
+      final report = File('${project.path}/r.xml')
+        ..writeAsStringSync(
+          '<testsuites><testsuite tests="20" failures="1" errors="0">'
+          '$cases</testsuite></testsuites>',
+        );
+
+      final passOut = '${project.path}/out-pass';
+      expect(
+        await GateCommand(log: (_) {}).run(<String>[
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '90',
+          '--out',
+          passOut,
+        ]),
+        0,
+        reason: '95% meets a 90% floor',
+      );
+      expect(
+        File('$passOut/mutation-survivors.json').existsSync(),
+        isFalse,
+        reason: 'a pass under the floor leaves no survivors artifact',
+      );
+
+      final failOut = '${project.path}/out-fail';
+      expect(
+        await GateCommand(log: (_) {}).run(<String>[
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '100',
+          '--out',
+          failOut,
+        ]),
+        1,
+        reason: '95% misses a 100% floor',
+      );
+      expect(
+        File('$failOut/mutation-survivors.json').existsSync(),
+        isTrue,
+        reason: 'a failure below the floor writes the survivors artifact',
+      );
+    });
+
+    test('issue 128: a pass under --min-kill-rate 90 writes no survivors artifact; '
+        'a failure at 100 does (structured path)', () async {
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file></files>
+</mutations>
+''');
+      // 20 mutants, 1 survivor = 95%.
+      final mutations = <Object?>[
+        for (var i = 0; i < 19; i++)
+          <String, Object?>{
+            'line': i + 1,
+            'mutator': 'm$i',
+            'status': 'killed',
+          },
+        <String, Object?>{'line': 500, 'mutator': 's0', 'status': 'survived'},
+      ];
+      final report = File('${project.path}/structured.json')
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'files': <Object?>[
+              <String, Object?>{'path': 'lib/a.dart', 'mutations': mutations},
+            ],
+          }),
+        );
+
+      final passOut = '${project.path}/out-pass';
+      expect(
+        await GateCommand(log: (_) {}).run(<String>[
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '90',
+          '--out',
+          passOut,
+        ]),
+        0,
+      );
+      expect(
+        File('$passOut/mutation-survivors.json').existsSync(),
+        isFalse,
+        reason: 'a pass under the floor leaves no survivors artifact',
+      );
+
+      final failOut = '${project.path}/out-fail';
+      expect(
+        await GateCommand(log: (_) {}).run(<String>[
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '100',
+          '--out',
+          failOut,
+        ]),
+        1,
+      );
+      expect(
+        File('$failOut/mutation-survivors.json').existsSync(),
+        isTrue,
+        reason: 'a failure below the floor writes the survivors artifact',
+      );
+    });
+  });
 }

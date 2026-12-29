@@ -57,6 +57,44 @@ int incompleteExit(int? planned, int completed, [String what = '']) {
 int incompleteGate(int? planned, int completed, [String what = '']) =>
     incompleteExit(planned, completed, what);
 
+/// Writes `<root>/<out>/mutation-survivors.json` for [survivors] and prints
+/// the short excerpt unless [json] is set (the machine document carries the
+/// full list). Returns the artifact path.
+///
+/// The caller gates the call on the kill-rate floor: a sweep that passes under
+/// a `--min-kill-rate` below 100 leaves no artifact, so a stale
+/// `mutation-survivors.json` cannot read as a failure.
+String writeSurvivorsArtifact({
+  required String root,
+  required String out,
+  required int total,
+  required int notKilled,
+  required List<MutantResult> survivors,
+  required void Function(String line) log,
+  required bool json,
+}) {
+  final artifact = File(_rooted(root, '$out/mutation-survivors.json'))
+    ..parent.createSync(recursive: true)
+    ..writeAsStringSync(
+      const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+        'total': total,
+        'notKilled': notKilled,
+        'survivors': <Map<String, Object?>>[
+          for (final survivor in survivors) _mutantJson(survivor),
+        ],
+      }),
+    );
+  if (!json) {
+    for (final survivor in survivors.take(20)) {
+      log('survived  $survivor');
+    }
+    if (survivors.length > 20) {
+      log('... ${survivors.length - 20} more survivor(s) in ${artifact.path}');
+    }
+  }
+  return artifact.path;
+}
+
 /// The structured-report INCOMPLETE gate: the exit code to return, or 0.
 /// Takes the parsed grade so the call site stays one line.
 int structuredGate(int? planned, MutationGrade graded) =>
