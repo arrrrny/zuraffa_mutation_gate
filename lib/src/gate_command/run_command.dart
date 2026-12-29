@@ -367,10 +367,14 @@ extension _GateCommandRun4 on GateCommand {
       }
     }
 
-    // Issue #93: planned != completed is INCOMPLETE (exit 3), never a
-    // kill-rate failure; null planned (no census) cannot be decided here, so
-    // the normal verdict applies.
-    final planned = plannedMutants(shardFiles, weights);
+    // Issue #93/#120: completed < planned is INCOMPLETE (exit 3); planned mass
+    // honors <lines> whitelists and completed > planned counts as complete.
+    final planned = plannedMutantsForManifest(
+      reportPath != null ? configPath : effectiveConfig,
+      root,
+      shardFiles,
+      weights,
+    );
 
     if (structured != null) {
       // The report is written in the sweep's spelling; the scope and the
@@ -415,8 +419,9 @@ extension _GateCommandRun4 on GateCommand {
     }
 
     if (evidence != null) {
-      final incomplete = incompleteExit(planned, evidence.tests, 'the sweep');
-      if (incomplete != 0) return incomplete;
+      final json = options.flag('json');
+      final inc = incompleteExit(planned, evidence.tests, json: json, log: log);
+      if (inc != 0) return inc;
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
         final rawEvidence = options.option('zero-mutant-evidence');
         final evidencePath = rawEvidence == null

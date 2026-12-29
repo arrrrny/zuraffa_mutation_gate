@@ -139,7 +139,13 @@ extension _GateCommandAggregate1 on GateCommand {
         '${aggregate.blocked} blocked';
     // Issue #93: INCOMPLETE (exit 3) when shards short the plan or left no report.
     final plannedAgg = plannedMutants(scopeFiles, weights);
-    final code = aggregateIncomplete(entries, plannedAgg, aggregate);
+    final code = aggregateIncomplete(
+      entries,
+      plannedAgg,
+      aggregate,
+      json: json,
+      log: log,
+    );
     if (code != 0) return code;
     final problems = aggregate.problems(
       expectedShards: expectedShards,
@@ -300,7 +306,12 @@ extension _GateCommandStructured1 on GateCommand {
       zeroMutantFiles: missing,
     );
     // Issue #93: a structured report short of planned is INCOMPLETE (exit 3).
-    final incomplete = structuredGate(planned, graded);
+    final incomplete = structuredGate(
+      planned,
+      graded,
+      json: options.flag('json'),
+      log: log,
+    );
     if (incomplete != 0) return incomplete;
     if (options.flag('allow-zero-mutants') && graded.mutants.isEmpty) {
       if (graded.zeroMutantFiles.isEmpty) {

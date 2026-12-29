@@ -1,7 +1,7 @@
 part of '../gate_command.dart';
 
-/// Issue #93: exit code for a sweep that did not finish (planned !=
-/// completed).
+/// Issue #93: exit code for a sweep that did not finish (completed <
+/// planned).
 ///
 /// Distinct from 1 (a survivor or a kill-rate floor) and 2 (a configuration
 /// error) so a consumer can tell "the sweep did not finish" from "the sweep
@@ -28,24 +28,116 @@ int? plannedMutants(List<String> files, MutationWeights? weights) {
   return total;
 }
 
-/// Prints an INCOMPLETE verdict to stderr and returns [exitIncomplete] when
-/// [planned] and [completed] differ; returns 0 when they match or [planned]
-/// is null (cannot tell), so the caller applies the normal verdict. [what]
-/// optionally names the scope (a shard, the aggregate).
+/// The planned mutant count for sweeping [files] under [weights], honoring
+/// the `<lines begin end/>` whitelists a manifest carries per `<file>`.
 ///
-/// Positional on purpose: the call sites are one-liners
-/// (`incompleteExit(planned, completed, 'the sweep')`), which keeps the
-/// grading modules inside the 600-line module ceiling. The verdict goes to
-/// stderr, not stdout — it is a failure-class exit (3), like every other
-/// gate FAIL line — so a consumer sees it on the error stream.
-int incompleteExit(int? planned, int completed, [String what = '']) {
-  if (planned == null || planned == completed) return 0;
-  stderr.writeln(
-    'mutation_gate: INCOMPLETE — planned $planned mutant(s), completed '
-    '$completed${what.isEmpty ? '' : ' ($what)'}: the sweep did not finish '
-    '(cap/timeout/kill). A partial sweep is not a kill-rate failure and not '
-    'a pass; re-run it or shard it to completion before it is graded.',
-  );
+/// When [weights] is null, or a manifest entry names a file the census does
+/// not cover, completeness cannot be decided and the result is null — the
+/// caller grades normally instead of inventing a verdict from a partial sum.
+/// A manifest that cannot be read falls back to [plannedMutants] over
+/// [files]. The whitelist is the point: a shard manifest scoping a file to
+/// `<lines begin="1" end="10"/>` plans the lines in that range, not the
+/// file's whole mass, so a split shard is not flagged incomplete for the
+/// mutants outside its slice.
+int? plannedMutantsForManifest(
+  String manifestXml,
+  String root,
+  List<String> files,
+  MutationWeights? weights,
+) {
+  if (weights == null) return null;
+  final manifest = File(_rooted(root, manifestXml));
+  if (!manifest.existsSync()) return plannedMutants(files, weights);
+  try {
+    final document = XmlDocument.parse(manifest.readAsStringSync());
+    final filesElements = document.rootElement.findElements('files');
+    if (filesElements.isEmpty) return plannedMutants(files, weights);
+    var total = 0;
+    for (final entry in filesElements.first.findElements('file')) {
+      final path = MutationScope.normalizePath(entry.innerText.trim());
+      final ranges = <MapEntry<int, int>>[];
+      var malformed = false;
+      for (final lines in entry.findElements('lines')) {
+        final begin = lines.getAttribute('begin');
+        final end = lines.getAttribute('end');
+        final start = begin == null ? null : int.tryParse(begin);
+        final stop = end == null ? null : int.tryParse(end);
+        if (start == null || stop == null) {
+          malformed = true;
+          break;
+        }
+        ranges.add(MapEntry(start, stop));
+      }
+      if (malformed) return plannedMutants(files, weights);
+      if (ranges.isEmpty) {
+        final mass = weights.byPath[path];
+        if (mass == null) return null;
+        total += mass;
+      } else {
+        final perLine = weights.linesByPath[path];
+        if (perLine == null) return null;
+        for (final range in ranges) {
+          for (var line = range.key; line <= range.value; line++) {
+            total += perLine[line] ?? 0;
+          }
+        }
+      }
+    }
+    return total;
+  } on Exception {
+    return plannedMutants(files, weights);
+  }
+}
+
+/// The one INCOMPLETE JSON document the `--json` exit-3 paths print: a single
+/// machine-readable verdict on the log stream, with the human prose kept in
+/// [reason] and the missing-shard list in [missingReports] (empty for the
+/// single-report path).
+String _incompleteJsonDocument(
+  int? planned,
+  int completed,
+  List<String> missingReports,
+  String message,
+) => const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+  'passed': false,
+  'incomplete': true,
+  'planned': planned,
+  'completed': completed,
+  'missingReports': missingReports,
+  'reason': message,
+});
+
+/// Prints an INCOMPLETE verdict to stderr and returns [exitIncomplete] when
+/// [completed] is below [planned]; returns 0 when [completed] reaches
+/// [planned] or [planned] is null (cannot tell), so the caller applies the
+/// normal verdict. More completed than planned is complete, not incomplete.
+/// [what] names the scope (a shard, the aggregate) and defaults to
+/// 'the sweep' for the single-report path.
+///
+/// The call site stays one line (`incompleteExit(planned, completed,
+/// json: ..., log: ...)`, with [what] defaulted), which keeps the grading
+/// modules inside the 600-line module ceiling. With [json] and a
+/// [log], the exit-3 verdict also emits one JSON document on the log stream
+/// before returning, so a `--json` consumer gets a parseable verdict instead
+/// of zero stdout bytes. The prose still goes to stderr — it is a
+/// failure-class exit (3), like every other gate FAIL line.
+int incompleteExit(
+  int? planned,
+  int completed, {
+  String what = 'the sweep',
+  bool json = false,
+  void Function(String)? log,
+}) {
+  if (planned == null || completed >= planned) return 0;
+  final message =
+      'planned $planned mutant(s), completed $completed'
+      '${what.isEmpty ? '' : ' ($what)'}: the sweep did not finish '
+      '(cap/timeout/kill). A partial sweep is not a kill-rate failure and not '
+      'a pass; re-run it or shard it to completion before it is graded.';
+  stderr.writeln('mutation_gate: INCOMPLETE — $message');
+  if (json && log != null) {
+    log(_incompleteJsonDocument(planned, completed, const <String>[], message));
+  }
   return exitIncomplete;
 }
 
@@ -55,18 +147,30 @@ int incompleteExit(int? planned, int completed, [String what = '']) {
 /// (`incompleteGate(planned, completed, 'the report')`), which keeps the
 /// grading modules inside the 600-line module ceiling.
 int incompleteGate(int? planned, int completed, [String what = '']) =>
-    incompleteExit(planned, completed, what);
+    incompleteExit(planned, completed, what: what);
 
 /// The structured-report INCOMPLETE gate: the exit code to return, or 0.
-/// Takes the parsed grade so the call site stays one line.
-int structuredGate(int? planned, MutationGrade graded) =>
-    incompleteExit(planned, graded.mutants.length, 'the report');
+/// Takes the parsed grade so the call site stays one line. [json]/[log] make
+/// the exit-3 path emit the JSON document before returning.
+int structuredGate(
+  int? planned,
+  MutationGrade graded, {
+  bool json = false,
+  void Function(String)? log,
+}) => incompleteExit(
+  planned,
+  graded.mutants.length,
+  what: 'the report',
+  json: json,
+  log: log,
+);
 
 /// The sharded-aggregate verdict (issue #93).
 ///
 /// A shard that left no report (a cap/kill before the engine wrote one) or a
 /// total below the planned count is INCOMPLETE — exit 3, never a kill-rate
-/// failure and never a pass. Without a census that covers the scope
+/// failure and never a pass. A total AT OR ABOVE the planned count with every
+/// shard reporting is complete. Without a census that covers the scope
 /// ([planned] == null) a shard left without a report is the plain artifact
 /// failure it always was (exit 1), because incompleteness cannot be told from
 /// a missing artifact; a complete aggregate under no census falls through to
@@ -74,12 +178,16 @@ int structuredGate(int? planned, MutationGrade graded) =>
 ///
 /// [entries] are the shard directories and [aggregate] the parsed shards (its
 /// `mutants` is the completed total). The verdict is prose on stderr and the
-/// exit code (3 incomplete / 1 plain failure / 0 complete) is the contract.
+/// exit code (3 incomplete / 1 plain failure / 0 complete) is the contract;
+/// with [json] and a [log], the exit-3 verdict also emits one JSON document
+/// on the log stream before returning.
 int aggregateIncomplete(
   Iterable<String> entries,
   int? planned,
-  ShardAggregate aggregate,
-) {
+  ShardAggregate aggregate, {
+  bool json = false,
+  void Function(String)? log,
+}) {
   final completed = aggregate.mutants;
   final noReport = <String>[
     for (final path in entries)
@@ -97,13 +205,16 @@ int aggregateIncomplete(
     );
     return 1;
   }
-  if (planned == completed && noReport.isEmpty) return 0;
-  stderr.writeln(
-    'mutation_gate: INCOMPLETE — planned $planned mutant(s), completed '
-    '$completed${noReport.isEmpty ? '' : ' (no report from '
-              '${noReport.join(', ')})'}: the sharded sweep did not finish '
-    '(cap/timeout/kill). A partial sweep is not a kill-rate failure and '
-    'not a pass; re-run or shard it to completion before it is graded.',
-  );
+  if (completed >= planned && noReport.isEmpty) return 0;
+  final message =
+      'planned $planned mutant(s), completed $completed'
+      '${noReport.isEmpty ? '' : ' (no report from ${noReport.join(', ')})'}: '
+      'the sharded sweep did not finish (cap/timeout/kill). A partial sweep '
+      'is not a kill-rate failure and not a pass; re-run or shard it to '
+      'completion before it is graded.';
+  stderr.writeln('mutation_gate: INCOMPLETE — $message');
+  if (json && log != null) {
+    log(_incompleteJsonDocument(planned, completed, noReport, message));
+  }
   return exitIncomplete;
 }
