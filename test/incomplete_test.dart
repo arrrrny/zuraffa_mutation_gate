@@ -39,13 +39,21 @@ class _CapturedStdout implements Stdout {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Runs [arguments] with stderr captured and the log stream (stdout) collected.
-/// Returns the exit code, the stderr text and the log lines.
-Future<(int, String, List<String>)> _run(List<String> arguments) async {
+/// Runs [arguments] rooted at [root] with stderr captured and the log stream
+/// (stdout) collected. Returns the exit code, the stderr text and the log
+/// lines. `--root` re-roots every path explicitly; it never moves the
+/// process-wide working directory (`Directory.current`) the concurrent suites
+/// in this process share (see `root_isolation_test.dart`).
+Future<(int, String, List<String>)> _run(
+  String root,
+  List<String> arguments,
+) async {
   final captured = _CapturedStdout();
   final logLines = <String>[];
   final code = await IOOverrides.runZoned(
-    () => GateCommand(log: logLines.add).run(arguments),
+    () =>
+        GateCommand(log: logLines.add)
+            .run(<String>['--root', root, ...arguments]),
     stderr: () => captured,
   );
   final output = captured.buffer.toString();
@@ -129,11 +137,9 @@ ${rows.join('\n')}
   <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
 </mutations>
 ''');
-    Directory.current = project.path;
   });
 
   tearDown(() {
-    Directory.current = Directory.systemTemp.path;
     project.deleteSync(recursive: true);
   });
 
@@ -146,7 +152,7 @@ ${rows.join('\n')}
         writeWeights(a: 6, b: 4);
         final report = File('${project.path}/report.xml')
           ..writeAsStringSync(xunitReportFor('lib/a.dart', tests: 12));
-        final (code, err, _) = await _run([
+        final (code, err, _) = await _run(project.path, [
           '--report',
           report.path,
           '--weights',
@@ -173,7 +179,7 @@ ${rows.join('\n')}
           tests: 5,
           files: ['lib/src/b.dart'],
         );
-        final (code, err, _) = await _run([
+        final (code, err, _) = await _run(project.path, [
           '--aggregate-shards',
           '${project.path}/shards',
           '--shards',
@@ -193,7 +199,7 @@ ${rows.join('\n')}
       writeWeights();
       final report = File('${project.path}/report.xml')
         ..writeAsStringSync(xunitReportFor('lib/a.dart', tests: 2));
-      final (code, err, log) = await _run([
+      final (code, err, log) = await _run(project.path, [
         '--report',
         report.path,
         '--weights',
@@ -250,7 +256,7 @@ lib/big.dart 20
       setUpSplit();
       final report = File('${project.path}/report.xml')
         ..writeAsStringSync(xunitReportFor('lib/big.dart', tests: 5));
-      final (code, err, _) = await _run([
+      final (code, err, _) = await _run(project.path, [
         '--config',
         'split.xml',
         '--report',
@@ -265,7 +271,7 @@ lib/big.dart 20
       setUpSplit();
       final report = File('${project.path}/report.xml')
         ..writeAsStringSync(xunitReportFor('lib/big.dart', tests: 4));
-      final (code, err, _) = await _run([
+      final (code, err, _) = await _run(project.path, [
         '--config',
         'split.xml',
         '--report',
@@ -296,7 +302,7 @@ lib/big.dart 20
         tests: 1,
         files: ['lib/src/b.dart'],
       );
-      final (code, err, _) = await _run([
+      final (code, err, _) = await _run(project.path, [
         '--aggregate-shards',
         '${project.path}/shards',
         '--shards',
@@ -407,7 +413,7 @@ lib/src/b.dart 20
 
     test('two line-planned shards completing 5/5 each exit 0', () async {
       writePlantedShards(shard0Tests: 5, shard1Tests: 5);
-      final (code, err, _) = await _run([
+      final (code, err, _) = await _run(project.path, [
         '--config',
         'scope.xml',
         '--weights',
@@ -426,7 +432,7 @@ lib/src/b.dart 20
       'two line-planned shards 4/5 each exit 3 with planned 10, not 40',
       () async {
         writePlantedShards(shard0Tests: 4, shard1Tests: 4);
-        final (code, err, _) = await _run([
+        final (code, err, _) = await _run(project.path, [
           '--config',
           'scope.xml',
           '--weights',
