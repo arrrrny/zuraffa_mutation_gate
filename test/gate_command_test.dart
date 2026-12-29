@@ -6887,6 +6887,7 @@ Future<void> main() async {
         'total': 1,
         'killed': 1,
         'excluded': 0,
+        'blocked': 0,
         'survived': 0,
         'zeroMutantFiles': <String>[],
         'survivors': <Object?>[],
