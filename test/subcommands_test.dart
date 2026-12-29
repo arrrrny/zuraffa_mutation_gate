@@ -50,6 +50,20 @@ String _manifest({
     '  </commands>\n'
     '</mutations>\n';
 
+/// The `<file>` entries of [config], XML-decoded, in document order.
+List<String> _configFiles(String config) =>
+    XmlDocument.parse(config)
+        .findAllElements('file')
+        .map((XmlElement element) => element.innerText)
+        .toList();
+
+/// [value] escaped for an XML attribute, so a report round-trips the real path.
+String _attrEscape(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+
 /// The package root, resolved from the package URI rather than the process
 /// working directory — the subprocess tests run the gate with cwd = a temp
 /// package dir, never the checkout.
@@ -755,15 +769,13 @@ void main() {
 
     /// One killed mutant per counted mutant, for every `<file>` in [config].
     String report(Map<String, int> mass, String config) {
-      final files = RegExp(r'<file>([^<]*)</file>')
-          .allMatches(config)
-          .map((RegExpMatch m) => m.group(1)!)
-          .toList();
+      final files = _configFiles(config);
       final rows = StringBuffer('<testsuites><testsuite>');
       for (final file in files) {
         for (var i = 0; i < (mass[file] ?? 1); i += 1) {
           rows.write(
-            '<testcase classname="$file:${i + 1}" name="builtin.op.leq">'
+            '<testcase classname="${_attrEscape(file)}:${i + 1}"'
+            ' name="builtin.op.leq">'
             '<failure type="undetected">Original line: int x = 1;'
             '\nMutation: int x = 2;</failure></testcase>',
           );
@@ -779,9 +791,11 @@ void main() {
     /// sweep's spelling and the gate is the one that maps it to the manifest's.
     String sweepRows(String config, {bool survive = false}) {
       final rows = StringBuffer('<testsuites><testsuite>');
-      for (final match in RegExp(r'<file>([^<]*)</file>').allMatches(config)) {
-        final file = match.group(1)!;
-        rows.write('<testcase classname="$file:1" name="builtin.op.leq">');
+      for (final file in _configFiles(config)) {
+        rows.write(
+          '<testcase classname="${_attrEscape(file)}:1"'
+          ' name="builtin.op.leq">',
+        );
         if (survive) {
           rows.write('<failure type="undetected">survived</failure>');
         }
@@ -1670,6 +1684,206 @@ void main() {
           inventory,
         );
       });
+    });
+
+    group('the issue 107 ratchet fixes', () {
+      test('a batch manifest keeps <exclude>/<package> and XML-escapes file entries', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          '<mutations version="1.2">\n'
+              '  <files>\n'
+              '    <file>lib/src/kept.dart</file>\n'
+              '  </files>\n'
+              '  <exclude>\n'
+              '    <regex pattern="gen/.*"/>\n'
+              '  </exclude>\n'
+              '  <package root="." test-command="dart test"/>\n'
+              '  <commands>\n'
+              '    <command group="test" expected-return="0">dart test</command>\n'
+              '  </commands>\n'
+              '</mutations>\n',
+        );
+        _write(root, 'lib/src/rock&roll.dart', '// rock\n');
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          'lib/src/rock&roll.dart\tslow\n',
+        );
+
+        final (code, output, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{'lib/src/rock&roll.dart': 5},
+        );
+
+        expect(code, 0);
+        expect(output.join('\n'), contains('5\tlib/src/rock&roll.dart'));
+        // The batch manifest is the last config the sweep saw.
+        final batch = ranConfigs.last;
+        expect(batch, contains('<exclude>'));
+        expect(batch, contains('pattern="gen/.*"'));
+        expect(batch, contains('<package'));
+        expect(batch, contains('test-command="dart test"'));
+        expect(batch, contains('lib/src/rock&amp;roll.dart'));
+        expect(batch, isNot(contains('<file>lib/src/rock&roll.dart</file>')));
+        expect(
+          XmlDocument.parse(batch)
+              .findAllElements('file')
+              .map((XmlElement element) => element.innerText),
+          contains('lib/src/rock&roll.dart'),
+        );
+      });
+
+      test('promote inserts into the real files block past a commented closing tag '
+          'and removes bare and tabbed registry rows', () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          '<mutations version="1.2">\n'
+              '  <!--\n'
+              '  </files>\n'
+              '  -->\n'
+              '  <files>\n'
+              '      <file>lib/src/kept.dart</file>\n'
+              '      </files>\n'
+              '  <commands>\n'
+              '    <command group="test" expected-return="0">dart test</command>\n'
+              '  </commands>\n'
+              '</mutations>\n',
+        );
+        _write(root, 'lib/src/a&b.dart', '// amp\n');
+        _write(root, 'lib/src/plain.dart', '// plain\n');
+        _write(root, 'lib/src/tabbed.dart', '// tabbed\n');
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          '# backlog\n'
+              'lib/src/a&b.dart\tslow\n'
+              'lib/src/plain.dart\tslow\n'
+              'lib/src/tabbed.dart\ta reason\n',
+        );
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '30', '--max-files', '10'],
+          mass: <String, int>{
+            'lib/src/a&b.dart': 5,
+            'lib/src/plain.dart': 5,
+            'lib/src/tabbed.dart': 5,
+          },
+        );
+
+        expect(code, 0);
+        final manifest = File('${root.path}/mutation-scope.xml')
+            .readAsStringSync();
+        // The entry is a real <file> element, XML-escaped on disk, inside the
+        // real block — not the commented one.
+        final files = XmlDocument.parse(manifest)
+            .findAllElements('files')
+            .single
+            .findAllElements('file')
+            .map((XmlElement element) => element.innerText)
+            .toList();
+        expect(files, contains('lib/src/a&b.dart'));
+        expect(files, contains('lib/src/plain.dart'));
+        expect(files, contains('lib/src/tabbed.dart'));
+        expect(manifest, contains('lib/src/a&amp;b.dart'));
+        expect(manifest, isNot(contains('<file>lib/src/a&b.dart</file>')));
+        // The commented closing tag is byte-preserved and received nothing; the
+        // promoted entries took the real block's own (custom 6-space) indent.
+        expect(manifest, contains('  <!--\n  </files>\n  -->'));
+        expect(manifest, contains('      <file>lib/src/a&amp;b.dart</file>'));
+        // Every promoted row is gone from the registry; the comment stays.
+        expect(
+          File('${root.path}/mutation-sweep-backlog.txt').readAsStringSync(),
+          '# backlog\n',
+        );
+      });
+
+      test('a tracked manifest in mutation-out survives; stale reports are removed', () async {
+        final out = Directory('${root.path}/mutation-out')..createSync();
+        File('${out.path}/shard-scope.xml')
+            .writeAsStringSync('<!-- tracked -->');
+        File('${out.path}/mutation-test.xunit.xml').writeAsStringSync('STALE');
+        File('${out.path}/mutation-test-report.json').writeAsStringSync('{}');
+        File('${out.path}/report.xml').writeAsStringSync('<testsuites/>');
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{'lib/src/cheap.dart': 5},
+        );
+
+        expect(code, 0);
+        expect(
+          File('${out.path}/shard-scope.xml').readAsStringSync(),
+          '<!-- tracked -->',
+          reason: 'a tracked manifest is not a report and must survive',
+        );
+        expect(
+          File('${out.path}/mutation-test-report.json').existsSync(),
+          isFalse,
+        );
+        expect(File('${out.path}/report.xml').existsSync(), isFalse);
+        expect(
+          File('${out.path}/mutation-test.xunit.xml').readAsStringSync(),
+          contains('<testsuites'),
+          reason: 'the stale report was replaced by this run\'s',
+        );
+      });
+
+      test(
+        'a missing budget constant restores the ledger as well as the rest',
+        () async {
+          _write(
+            root,
+            'mutation-scope.xml',
+            _manifest(files: <String>['lib/src/scope.dart']),
+          );
+          _write(root, 'lib/src/scope.dart', '// scope\n');
+          _write(root, 'mutation-swept.txt', '# graded so far\n');
+          _write(
+            root,
+            'test/mutation_scope_inventory_test.dart',
+            '// no constant here\n',
+          );
+          final registryBefore = File('${root.path}/mutation-sweep-backlog.txt')
+              .readAsStringSync();
+          final manifestBefore = File('${root.path}/mutation-scope.xml')
+              .readAsStringSync();
+          final weightsBefore = File('${root.path}/mutation-weights.txt')
+              .readAsStringSync();
+          final ledgerBefore = File('${root.path}/mutation-swept.txt')
+              .readAsStringSync();
+
+          final (code, _, err) = await ratchet(
+            <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
+            mass: <String, int>{
+              'lib/src/scope.dart': 5,
+              'lib/src/cheap.dart': 5,
+              'lib/src/heavy.dart': 20,
+            },
+          );
+
+          expect(code, 1);
+          expect(err, contains('no mutationBacklogBudget'));
+          expect(
+            File('${root.path}/mutation-sweep-backlog.txt').readAsStringSync(),
+            registryBefore,
+          );
+          expect(
+            File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            manifestBefore,
+          );
+          expect(
+            File('${root.path}/mutation-weights.txt').readAsStringSync(),
+            weightsBefore,
+          );
+          expect(
+            File('${root.path}/mutation-swept.txt').readAsStringSync(),
+            ledgerBefore,
+            reason: 'the ledger appended by the batch is reverted too',
+          );
+        },
+      );
     });
 
     group('a sibling package in the scope', () {
