@@ -415,25 +415,21 @@ final class ShardPlan {
       // A manifest that predates the schema attribute still sweeps, but the
       // emitted copy declares what it is: the same document, pinned to 1.2.
       // The pin runs on the masked view and splices the original, so a
-      // `<mutations>` inside a comment or CDATA is not re-pinned.
-      final masked = maskedNonMarkup(filtered);
-      final buffer = StringBuffer();
-      var last = 0;
-      var done = 0;
-      for (final match in RegExp(
-        r'<mutations(?![^>]*\bversion=)',
-      ).allMatches(masked)) {
-        if (done >= 1) break;
-        buffer.write(filtered.substring(last, match.start));
-        buffer.write('<mutations version="1.2"');
-        last = match.end;
-        done += 1;
-      }
-      buffer.write(filtered.substring(last));
-      final pinned = buffer.toString();
+      // `<mutations>` inside a comment or CDATA is not re-pinned; the first
+      // real element only, via the shared helper.
+      var pinned = false;
+      final withPin = replaceMasked(
+        filtered,
+        RegExp(r'<mutations(?![^>]*\bversion=)'),
+        (Match match) {
+          if (pinned) return match.group(0)!;
+          pinned = true;
+          return '<mutations version="1.2"';
+        },
+      );
       final emitted = commandTimeout == null
-          ? pinned
-          : withCommandTimeout(pinned, commandTimeout);
+          ? withPin
+          : withCommandTimeout(withPin, commandTimeout);
       return wellFormedComments(emitted);
     }
     final buffer = StringBuffer()
@@ -478,24 +474,17 @@ final class ShardPlan {
   /// when a caller asks for a different bound, which a machine running several
   /// sweeps at once needs because one mutant under contention is not one mutant
   /// on an idle box. `<commands>` is not matched: `d` and `s` are both word
-  /// characters, so `<command\b` cannot reach the container element.
+  /// characters, so `<command\b` cannot reach the container element. The
+  /// rewrite splices the original at the masked offsets through the shared
+  /// helper, so comments/CDATA are never rewritten.
   static String withCommandTimeout(String xml, int seconds) {
-    final masked = maskedNonMarkup(xml);
-    final buffer = StringBuffer();
-    var last = 0;
-    for (final match in RegExp(r'<command\b[^>]*>').allMatches(masked)) {
-      buffer.write(xml.substring(last, match.start));
+    return replaceMasked(xml, RegExp(r'<command\b[^>]*>'), (Match match) {
       final element = match.group(0)!;
       final existing = RegExp(r'\btimeout="[^"]*"');
-      buffer.write(
-        existing.hasMatch(element)
-            ? element.replaceFirst(existing, 'timeout="$seconds"')
-            : element.replaceFirst('<command', '<command timeout="$seconds"'),
-      );
-      last = match.end;
-    }
-    buffer.write(xml.substring(last));
-    return buffer.toString();
+      return existing.hasMatch(element)
+          ? element.replaceFirst(existing, 'timeout="$seconds"')
+          : element.replaceFirst('<command', '<command timeout="$seconds"');
+    });
   }
 
   static String _escapeXml(String value) => value

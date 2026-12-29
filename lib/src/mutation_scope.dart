@@ -152,7 +152,7 @@ final class MutationScope {
     );
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
-    final unrouted = _replaceMasked(
+    final unrouted = replaceMasked(
       filtered,
       RegExp(
         r'[ \t]*<package\b[^>]*(?:/>|>.*?</package>)[ \t]*\n?',
@@ -160,14 +160,14 @@ final class MutationScope {
       ),
       (Match _) => '',
     );
-    final pinned = _replaceMasked(
+    final pinned = replaceMasked(
       unrouted,
       RegExp(r'<mutations(?![^>]*\bversion=)'),
       (Match _) => '<mutations version="1.2"',
     );
     final routed = blocks.isEmpty
         ? pinned
-        : _replaceMasked(
+        : replaceMasked(
             pinned,
             RegExp(r'</mutations>'),
             (Match _) => '$blocks\n</mutations>',
@@ -581,7 +581,7 @@ String maskedNonMarkup(String xml) => xml.replaceAllMapped(
 
 /// Rewrites [pattern] matches in the non-markup view of [original], splicing
 /// the ORIGINAL text at the masked offsets so comments/CDATA are never rewritten.
-String _replaceMasked(
+String replaceMasked(
   String original,
   RegExp pattern,
   String Function(Match match) replacement,
