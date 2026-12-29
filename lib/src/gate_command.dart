@@ -382,7 +382,14 @@ final class GateCommand {
 
     final aggregateDir = options.option('aggregate-shards');
     if (aggregateDir != null) {
-      return _aggregateShards(aggregateDir, options, scopeFiles, root, weights);
+      return _aggregateShards(
+        aggregateDir,
+        options,
+        scopeFiles,
+        root,
+        weights,
+        minKillRate: minKillRate,
+      );
     }
 
     final changedOut = options.option('emit-changed-config');

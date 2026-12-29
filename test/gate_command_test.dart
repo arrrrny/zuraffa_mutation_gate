@@ -2034,6 +2034,166 @@ Mutation: if (a || b) return 1;
         2,
       );
     });
+
+    test(
+      'min-kill-rate: honors the floor — a 9/10 aggregate passes at a 90% '
+      'floor and reports killRate/shardCount/expectedShards in --json',
+      () async {
+        final reports = Directory('${project.path}/shards')
+          ..createSync(recursive: true);
+        shard(
+          reports,
+          'mutation-shard-0',
+          tests: 5,
+          files: <String>['lib/a.dart'],
+        );
+        shard(
+          reports,
+          'mutation-shard-1',
+          tests: 5,
+          failures: 1,
+          files: <String>['lib/src/b.dart'],
+        );
+        final lines = <String>[];
+
+        final code = await GateCommand(log: lines.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--min-kill-rate',
+          '90',
+          '--json',
+        ]);
+
+        expect(code, 0, reason: lines.join('\n'));
+        final doc = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+        expect(doc['passed'], true);
+        expect(doc['killRate'], 90);
+        expect(doc['minKillRate'], 90);
+        expect(doc['shardCount'], 2);
+        expect(doc['expectedShards'], 2);
+      },
+    );
+
+    test('min-kill-rate: fails the same 9/10 aggregate one point above the '
+        'floor and at the default 100', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 5,
+        files: <String>['lib/a.dart'],
+      );
+      shard(
+        reports,
+        'mutation-shard-1',
+        tests: 5,
+        failures: 1,
+        files: <String>['lib/src/b.dart'],
+      );
+
+      // One point above the floor: 90 < 91.
+      final above = <String>[];
+      expect(
+        await GateCommand(log: above.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--min-kill-rate',
+          '91',
+          '--json',
+        ]),
+        1,
+      );
+      var doc = jsonDecode(above.join('\n')) as Map<String, Object?>;
+      expect(doc['passed'], false);
+      expect(doc['killRate'], 90);
+      expect(doc['minKillRate'], 91);
+
+      // The default floor (option omitted) is 100: 90 < 100.
+      final defaulted = <String>[];
+      expect(
+        await GateCommand(log: defaulted.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--json',
+        ]),
+        1,
+      );
+      doc = jsonDecode(defaulted.join('\n')) as Map<String, Object?>;
+      expect(doc['passed'], false);
+      expect(doc['killRate'], 90);
+      expect(doc['minKillRate'], 100);
+    });
+
+    test('min-kill-rate: truncates the rate — 999/1000 fails the default 100 '
+        'floor but passes a 99 floor', () async {
+      final reports = Directory('${project.path}/shards')
+        ..createSync(recursive: true);
+      shard(
+        reports,
+        'mutation-shard-0',
+        tests: 500,
+        files: <String>['lib/a.dart'],
+      );
+      shard(
+        reports,
+        'mutation-shard-1',
+        tests: 500,
+        failures: 1,
+        files: <String>['lib/src/b.dart'],
+      );
+
+      // The default floor: 999/1000 truncates to 99, still below 100.
+      final defaulted = <String>[];
+      expect(
+        await GateCommand(log: defaulted.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--json',
+        ]),
+        1,
+      );
+      final doc = jsonDecode(defaulted.join('\n')) as Map<String, Object?>;
+      expect(doc['killRate'], 99);
+      expect(doc['passed'], false);
+
+      // An explicit 99 floor is met by the truncated rate — no rounding up.
+      final floored = <String>[];
+      expect(
+        await GateCommand(log: floored.add).run(<String>[
+          '--aggregate-shards',
+          reports.path,
+          '--shards',
+          '2',
+          '--expect-head',
+          'abc123',
+          '--min-kill-rate',
+          '99',
+          '--json',
+        ]),
+        0,
+      );
+      expect(
+        (jsonDecode(floored.join('\n')) as Map<String, Object?>)['passed'],
+        true,
+      );
+    });
   });
 
   group('INCOMPLETE — planned != completed (issue #93)', () {
@@ -6767,6 +6927,10 @@ Future<void> main() async {
         'mutants': 2,
         'undetected': 0,
         'blocked': 0,
+        'killRate': 100,
+        'minKillRate': 100,
+        'shardCount': 1,
+        'expectedShards': 1,
         'problems': <String>[],
         'passed': true,
       });
@@ -6809,6 +6973,10 @@ Future<void> main() async {
         'mutants': 1,
         'undetected': 1,
         'blocked': 0,
+        'killRate': 0,
+        'minKillRate': 100,
+        'shardCount': 1,
+        'expectedShards': 1,
         'problems': <String>[],
         'passed': false,
       });
