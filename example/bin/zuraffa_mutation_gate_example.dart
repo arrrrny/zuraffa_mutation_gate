@@ -224,6 +224,7 @@ Future<void> _req01() async {
     '.zorphy.dart',
     '.g.dart',
     '.zfa.dart',
+    '.freezed.dart',
   ], 'generatedSuffixes');
   _expect(
     MutationScope.isGenerated('lib/src/foo.zorphy.dart'),
