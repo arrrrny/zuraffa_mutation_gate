@@ -859,6 +859,27 @@ mkdir -p "$out"
       expect(script, contains(r'--github-output "$decision"'));
     });
 
+    test('the decide step forwards min-kill-rate to certify', () {
+      final step = stepsOf('decide')
+          .singleWhere((Map<Object?, Object?> step) => step['id'] == 'decide');
+      final env = step['env'] as Map<Object?, Object?>;
+      expect(
+        '${env['MIN_KILL_RATE']}',
+        contains('inputs.min-kill-rate'),
+        reason:
+            'the decide step must bind the caller min-kill-rate so a Tier 3 '
+            'repo with min-kill-rate < 100 is not certified at the 100 default',
+      );
+      final script = step['run'] as String;
+      expect(
+        script,
+        contains(r'--min-kill-rate "$MIN_KILL_RATE"'),
+        reason:
+            'certify defaults to 100 and rejects a passing kill=90 status '
+            'from a Tier 3 caller that asked for min-kill-rate 90',
+      );
+    });
+
     test('the statuses are paginated into one flat array', () async {
       final step = stepsOf('decide')
           .singleWhere((Map<Object?, Object?> step) => step['id'] == 'decide');
@@ -908,6 +929,10 @@ done
           'GITHUB_SHA': 'abcdef',
           'GITHUB_OUTPUT': output.path,
           'MAX_AGE_HOURS': '24',
+          // The decide script reads MIN_KILL_RATE from the step env (the
+          // workflow binds it from inputs.min-kill-rate); mirror it so the
+          // stubbed run is not aborted by `set -u`.
+          'MIN_KILL_RATE': '100',
         },
       );
       expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
