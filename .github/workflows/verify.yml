@@ -33,8 +33,10 @@ permissions:
 env:
   scope: mutation-scope.xml
   # Six: every hand-written source is scoped now, and the mass-weighted
-  # partition spreads them across the shards. One file still carries most of
-  # the mass (`gate_command.dart`), so more shards than files would not help.
+  # partition spreads them across the shards. Mutant mass is spread across
+  # run_command.dart (196), aggregate.dart (105), parser.dart (174),
+  # ratchet.dart (165), gate_command.dart (156), shard_plan.dart (141), and
+  # siblings — no single file dominates, so six shards cover the mass.
   shard_count: "6"
 
 jobs:
@@ -219,6 +221,7 @@ jobs:
           # Grade the config the sweep ran, never a re-derived slice.
           dart run bin/zmutation_gate.dart \
             --config shard-${{ matrix.shard }}.xml \
+            --weights mutation-weights.txt \
             --base "$base" --head HEAD \
             --report shard-out/mutation-test.xunit.xml \
             --require-report
@@ -273,6 +276,7 @@ jobs:
           # 6-slice partition passed it).
           dart run bin/zmutation_gate.dart \
             --config "${{ env.scope }}" \
+            --weights mutation-weights.txt \
             --aggregate-shards shards \
             --shards "${{ env.shard_count }}" \
             --expect-head "${{ github.sha }}"
