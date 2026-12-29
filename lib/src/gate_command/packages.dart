@@ -160,6 +160,8 @@ extension _GateCommandPackages1 on GateCommand {
     int? commandTimeout,
     required String checkoutRoot,
     required SweepRunner runner,
+    bool strict = false,
+    MutationWeights? weights,
   }) async {
     final fallback = WorkspacePackage(
       root: '.',
@@ -182,6 +184,20 @@ extension _GateCommandPackages1 on GateCommand {
     var worst = 0;
     final verdicts = <Map<String, Object?>>[];
     final failures = <Map<String, Object?>>[];
+
+    // The source manifest's own per-package <command timeout>, keyed by
+    // working-directory; the synthesized manifest must not replace it with the
+    // 900 default when --command-timeout is omitted. An unreadable manifest
+    // yields no timeouts, and the per-package manifests fall back to 900.
+    Map<String, int> manifestTimeouts = const <String, int>{};
+    try {
+      manifestTimeouts = _manifestCommandTimeouts(
+        File(_rooted(checkoutRoot, configPath)).readAsStringSync(),
+      );
+    } on FileSystemException {
+      // The sweep reads the same manifest through its own path and fails there
+      // too; the per-package manifests fall back to the default.
+    }
 
     /// Emits the one JSON document (when asked), then answers [code].
     ///
@@ -214,6 +230,8 @@ extension _GateCommandPackages1 on GateCommand {
             packageFiles,
             exclusions: scope.exclusions,
             commandTimeout: commandTimeout,
+            manifestTimeout:
+                manifestTimeouts[WorkspacePackage.normalize(package.root)],
           ),
         );
       final exit = await runner(
@@ -221,42 +239,86 @@ extension _GateCommandPackages1 on GateCommand {
         dir,
         root == '.' ? checkoutRoot : _rooted(checkoutRoot, root),
       );
-      final report = _findReport(dir);
+      // The JSON report names every swept file, so INCOMPLETE sees the whole
+      // scope; but JSON --strict trusts the files list — only UNLISTED scoped
+      // files land in zeroMutantFiles, so a listed file with zero mutants
+      // passes --strict (unlike the xunit path, which flags them via
+      // withScope).
+      final jsonReport = _findJsonReport(dir);
+      final report = jsonReport ?? _findReport(dir);
       if (report == null) {
         stderr.writeln(
           'mutation_gate: ${package.root} sweep exited $exit and wrote no '
-          'xunit report under $dir',
+          'xunit or JSON report under $dir',
         );
         failures.add(<String, Object?>{
           'package': package.root,
           'exit': exit,
-          'reason': 'wrote no xunit report',
+          'reason': 'wrote no xunit or JSON report',
         });
         if (worst < 2) worst = 2;
         if (failFast) return settle(2);
         continue;
       }
-      final grade = _tryRows(report.readAsStringSync());
-      if (grade == null) {
-        stderr.writeln(
-          'mutation_gate: ${report.path} is not a mutation_test report',
+      MutationGrade graded;
+      if (jsonReport != null) {
+        final parsed = JsonMutationReport.parse(
+          jsonReport.readAsStringSync(),
+          origin: jsonReport.path,
         );
+        // An unlisted scoped file was not swept (a zero-mutant file for --strict).
+        final scoped = <String>[
+          for (final file in packageFiles) _under(package.root, file),
+        ];
+        final listed = parsed.files.map(MutationScope.normalizePath).toSet();
+        graded = MutationGrade(
+          mutants: parsed.grade.mutants,
+          zeroMutantFiles: [
+            for (final file in scoped)
+              if (!listed.contains(MutationScope.normalizePath(file))) file,
+          ]..sort(),
+        );
+      } else {
+        final source = report.readAsStringSync();
+        final parsed = _tryRows(source);
+        if (parsed == null) {
+          stderr.writeln(
+            'mutation_gate: ${report.path} is not a mutation_test report',
+          );
+          failures.add(<String, Object?>{
+            'package': package.root,
+            'exit': exit,
+            'reason': 'not a mutation_test report: ${report.path}',
+          });
+          if (worst < 2) worst = 2;
+          if (failFast) return settle(2);
+          continue;
+        }
+        graded = parsed.withScope(<String>[
+          for (final file in packageFiles) _under(package.root, file),
+        ]);
+      }
+      // Issue #93: a sweep short of the plan is INCOMPLETE (exit 3), never a
+      // kill-rate failure and never a pass.
+      final planned = plannedMutants(packageFiles, weights);
+      final incomplete = incompleteExit(
+        planned,
+        graded.mutants.length,
+        package.root,
+      );
+      if (incomplete != 0) {
         failures.add(<String, Object?>{
           'package': package.root,
-          'exit': exit,
-          'reason': 'not a mutation_test report: ${report.path}',
+          'exit': incomplete,
+          'reason':
+              'incomplete: planned $planned, '
+              'completed ${graded.mutants.length}',
         });
-        if (worst < 2) worst = 2;
-        if (failFast) return settle(2);
-        continue;
+        return settle(incomplete);
       }
-      final graded = grade.withScope(<String>[
-        for (final file in packageFiles) _under(package.root, file),
-      ]);
       if (graded.mutants.isEmpty) {
-        // An empty report is not a 100% pass: no mutant ran, so the package has
-        // no evidence. The non-package path decides the same case through
-        // EvidenceGrade; this path has only rows, so it guards them directly.
+        // An empty report is not a 100% pass. With weights the INCOMPLETE
+        // verdict above fires first; without them this is the no-evidence refusal.
         stderr.writeln(
           'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
           'recorded 0 mutants under $dir',
@@ -269,6 +331,25 @@ extension _GateCommandPackages1 on GateCommand {
         if (worst < 2) worst = 1;
         if (failFast) return settle(1);
         continue;
+      }
+      // --strict fails a scoped file that produced no mutant; on the JSON path
+      // only unlisted files reach zeroMutantFiles (the files list is trusted),
+      // while the xunit path flags them via withScope — the JSON leniency is
+      // the tested, intended behavior.
+      if (strict && graded.zeroMutantFiles.isNotEmpty) {
+        if (worst < 1) worst = 1;
+        stderr.writeln(
+          'mutation_gate: FAIL — ${package.root} produced no mutant in:',
+        );
+        for (final file in graded.zeroMutantFiles) {
+          stderr.writeln('    $file');
+        }
+        failures.add(<String, Object?>{
+          'package': package.root,
+          'exit': 1,
+          'reason': 'zero-mutant files: ${graded.zeroMutantFiles.join(', ')}',
+        });
+        if (failFast) return settle(1);
       }
       judged += graded.mutants.length - graded.excludedCount;
       notKilled += graded.survivors.length;
@@ -302,86 +383,6 @@ extension _GateCommandPackages1 on GateCommand {
     return settle(0);
   }
 }
-
-/// A per-package artifact directory that two distinct roots can never share.
-///
-/// `root.replaceAll('/', '_')` mapped `a/b_c` and `a_b/c` onto the same
-/// `a_b_c`, so one package's `scope.xml` and report overwrote the other's.
-/// Percent-encoding is self-delimiting (`/` becomes `%2F` and `%` itself
-/// `%25`), so no two roots encode alike (`a_/b` → `a_%2Fb` vs `a/_b` →
-/// `a%2F_b`), and the `pkg-` prefix keeps every non-root slug distinct from
-/// the root package's readable `root` directory.
-String _packageArtifactDir(String root) {
-  if (root == '.') {
-    return 'root';
-  }
-  return 'pkg-${Uri.encodeComponent(root)}';
-}
-
-/// The one-package manifest a routed sweep runs: this package's files, this
-/// package's command, and the scope's exclusion proofs.
-///
-/// The proofs must ride along: a federated sweep that drops them turns every
-/// proved-equivalent mutant into a false survivor. [commandTimeout] overrides
-/// the manifest's own bound, exactly as `--command-timeout` does for a
-/// non-federated sweep.
-String _packageManifest(
-  WorkspacePackage package,
-  List<String> files, {
-  List<ScopeExclusion> exclusions = const <ScopeExclusion>[],
-  int? commandTimeout,
-}) {
-  final buffer = StringBuffer()
-    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
-    ..writeln('<mutations version="1.2">')
-    ..writeln('  <files>');
-  for (final file in files) {
-    buffer.writeln(
-      '    <file>${MutationScope.escapeText(_under(package.root, file))}'
-      '</file>',
-    );
-  }
-  buffer.writeln('  </files>');
-  if (exclusions.isNotEmpty) {
-    buffer.writeln('  <exclude>');
-    for (final exclusion in exclusions) {
-      final dotAll = exclusion.dotAll ? ' dotAll="true"' : '';
-      buffer.writeln(
-        '    <regex pattern="${_escapeAttribute(exclusion.pattern)}"'
-        '$dotAll/>',
-      );
-    }
-    buffer.writeln('  </exclude>');
-  }
-  buffer
-    ..writeln('  <commands>')
-    ..writeln(
-      '    <command group="test" expected-return="0" working-directory="." '
-      'timeout="${commandTimeout ?? 900}">'
-      '${MutationScope.escapeText(package.testCommand)}'
-      '</command>',
-    )
-    ..writeln('  </commands>')
-    ..writeln('</mutations>');
-  return buffer.toString();
-}
-
-/// [value] escaped for an XML attribute delimited by double quotes.
-///
-/// CR/LF/TAB must be character references: attribute-value normalization
-/// rewrites a literal one to a space when the manifest is re-parsed.
-String _escapeAttribute(String value) =>
-    MutationScope.escapeText(value)
-        .replaceAll('"', '&quot;')
-        .replaceAll('\r', '&#13;')
-        .replaceAll('\n', '&#10;')
-        .replaceAll('\t', '&#9;');
-
-/// [file] relative to [root]: the spelling a package's own sweep resolves.
-String _under(String root, String file) =>
-    root == '.' || !file.startsWith('$root/')
-    ? file
-    : file.substring(root.length + 1);
 
 /// Whether [xunitXml] declares any `<testsuite tests=…>` total.
 ///
