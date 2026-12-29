@@ -574,13 +574,16 @@ List<String> _engineArguments(ArgResults options) {
 /// slice is already bounded and hosted CI needs neither, so neither adds the
 /// flag; a duplicate `--allow-local-full` already in `--engine-arg` is not
 /// added twice.
-List<String> _sweepEngineArguments(ArgResults options) {
+List<String> _sweepEngineArguments(
+  ArgResults options, {
+  required bool hostedCi,
+}) {
   final forwarded = <String>[..._engineArguments(options)];
   final changedSlice =
       options.flag('changed-only') || options.option('changed-since') != null;
   if (options.flag('allow-local-full') &&
       !changedSlice &&
-      !_hostedCi &&
+      !hostedCi &&
       !forwarded.contains('--allow-local-full')) {
     forwarded.add('--allow-local-full');
   }

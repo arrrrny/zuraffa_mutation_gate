@@ -291,7 +291,7 @@ final class GateCommand {
   /// Everything after option parsing, with [root] the checkout every path is
   /// resolved against.
   Future<int> _execute(ArgResults options, String root) async {
-    final engineArgs = _sweepEngineArguments(options);
+    final engineArgs = _sweepEngineArguments(options, hostedCi: hostedCi);
     if (options.option('changed-since') != null &&
         options.option('base') != null) {
       return _usage(

@@ -118,9 +118,9 @@ void main() {
     project.deleteSync(recursive: true);
   });
 
-  Future<int> runSurvey(List<String> extra) async {
+  Future<int> runSurvey(List<String> extra, {bool hostedCi = false}) async {
     return IOOverrides.runZoned(
-      () => GateCommand(log: (_) {}, hostedCi: false).run(<String>[
+      () => GateCommand(log: (_) {}, hostedCi: hostedCi).run(<String>[
         '--root',
         project.path,
         '--survey',
@@ -154,6 +154,11 @@ void main() {
   }
 
   String engineArgv() => File('${project.path}/engine-ran').readAsStringSync();
+
+  List<String> engineArgvTokens() => engineArgv().split(' ');
+
+  int argvCount(String token) =>
+      engineArgvTokens().where((t) => t == token).length;
 
   group(
     '--survey forwards the local-full consent to the child engine (issue #101)',
@@ -190,6 +195,63 @@ void main() {
           expect(engineArgv(), contains('--allow-local-full'));
         },
       );
+
+      test('--survey --changed-since <ref> does not forward the local-full '
+          'consent (a changed slice is already bounded)', () async {
+        final baseSha = Process.runSync('git', <String>[
+          'rev-parse',
+          'HEAD',
+        ], workingDirectory: project.path).stdout.toString().trim();
+        File('${project.path}/lib/src/a.dart')
+            .writeAsStringSync('int a() => 2;\n');
+        git(<String>['commit', '-qam', 'touch a.dart']);
+
+        final code = await runSurvey(<String>[
+          '--allow-local-full',
+          '--changed-since',
+          baseSha,
+        ]);
+
+        expect(
+          File('${project.path}/engine-ran').existsSync(),
+          isTrue,
+          reason:
+              'the changed-slice survey must still spawn the engine; '
+              'stderr: ${captured.buffer.toString()}',
+        );
+        expect(code, 0, reason: captured.buffer.toString());
+        expect(
+          engineArgvTokens(),
+          isNot(contains('--allow-local-full')),
+          reason:
+              'a changed slice must not forward the local-full consent: '
+              '${engineArgv()}',
+        );
+      });
+
+      test('a duplicate --allow-local-full is not doubled '
+          '(gate consent plus --engine-arg)', () async {
+        final code = await runSurvey(<String>[
+          '--allow-local-full',
+          '--engine-arg=--allow-local-full',
+        ]);
+
+        expect(
+          File('${project.path}/engine-ran').existsSync(),
+          isTrue,
+          reason:
+              'the survey must spawn the engine; '
+              'stderr: ${captured.buffer.toString()}',
+        );
+        expect(code, 0, reason: captured.buffer.toString());
+        expect(
+          argvCount('--allow-local-full'),
+          1,
+          reason:
+              'the consent must reach the child exactly once, not '
+              'doubled: ${engineArgv()}',
+        );
+      });
     },
   );
 
@@ -212,4 +274,29 @@ void main() {
       });
     },
   );
+
+  group('--survey under an injected hostedCi does not forward the local-full consent', () {
+    test('GateCommand(hostedCi: true) --survey --allow-local-full leaves the '
+        'flag out of the child argv', () async {
+      final code = await runSurvey(<String>[
+        '--allow-local-full',
+      ], hostedCi: true);
+
+      expect(
+        File('${project.path}/engine-ran').existsSync(),
+        isTrue,
+        reason:
+            'the hosted survey must still spawn the engine; '
+            'stderr: ${captured.buffer.toString()}',
+      );
+      expect(code, 0, reason: captured.buffer.toString());
+      expect(
+        engineArgvTokens(),
+        isNot(contains('--allow-local-full')),
+        reason:
+            'a hosted CI run must not forward the local-full consent: '
+            '${engineArgv()}',
+      );
+    });
+  });
 }
