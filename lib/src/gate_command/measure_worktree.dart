@@ -157,8 +157,18 @@ extension _GateCommandMeasureWorktree on GateCommand {
   }
 
   /// Puts every tracked file in [worktree] back the way HEAD has it.
+  ///
+  /// The index is reset before the checkout: a mutation left staged by an
+  /// earlier run would survive `git checkout -- .`, which restores the working
+  /// tree from the index and so keeps the staged content.
   Future<void> _cleanWorktree(String worktree) async {
     try {
+      await Process.run('git', <String>[
+        'reset',
+        '-q',
+        '--',
+        '.',
+      ], workingDirectory: worktree).timeout(_gitTimeout);
       await Process.run('git', <String>[
         'checkout',
         '--',

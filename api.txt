@@ -82,7 +82,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     parallel (getter: int)
     shards (getter: List<MeasureShard>)
     worktreeRoot (getter: String)
-    pending (method: List<MeasureShard> Function({required bool Function(String) exists, bool force = false}))
+    pending (method: List<MeasureShard> Function({required bool Function(String) exists, String? expectedHead, bool force = false, String? Function(String)? readText}))
   MeasureProgress (class extends Object, final):
     parse (static method: MeasureProgress? Function(String))
     new (const constructor: MeasureProgress Function({required int done, required int total}))
@@ -98,7 +98,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     index (getter: int)
     reportPath (getter: String)
     worktree (getter: String)
-    finished (method: bool Function(bool Function(String)))
+    finished (method: bool Function(bool Function(String), {String? expectedHead, String? Function(String)? readText}))
   MutantResult (class extends Object, final):
     new (const constructor: MutantResult Function({bool blocked = false, String detail = '', bool excluded = false, required String file, required bool killed, int? line, required String mutator}))
     blocked (getter: bool)
