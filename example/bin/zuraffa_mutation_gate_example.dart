@@ -1784,16 +1784,11 @@ Future<void> _req09() async {
     if (bodyFileIndex >= 0 && bodyFileIndex + 1 < args.length) {
       tempFilesToClean.add(args[bodyFileIndex + 1]);
     }
-    if (args.length >= 2 && args[0] == 'issue' && args[1] == 'list') {
-      final hasNumber = args.contains('number,body');
-      final payload = hasNumber
-          ? <Map<String, Object?>>[
-              <String, Object?>{'number': 42, 'body': '$marker\nexisting'},
-            ]
-          : <Map<String, Object?>>[
-              <String, Object?>{'body': '$marker\nexisting'},
-            ];
-      return ProcessResult(1, 0, jsonEncode(payload), '');
+    if (args.isNotEmpty && args[0] == 'api') {
+      final page = <Map<String, Object?>>[
+        <String, Object?>{'number': 42, 'body': '$marker\nexisting'},
+      ];
+      return ProcessResult(1, 0, jsonEncode(<Object?>[page]), '');
     }
     return ProcessResult(1, 0, '', '');
   }
@@ -1804,17 +1799,11 @@ Future<void> _req09() async {
     final markers = await ghBackend.openMarkers(survivorIssueLabel);
     _expect(markers.contains(marker), 'GhSurvivorIssueBackend reads markers');
     _expectListEqual(calls.last, const <String>[
-      'issue',
-      'list',
-      '--label',
-      'mutation-survivor',
-      '--state',
-      'open',
-      '--limit',
-      '1000',
-      '--json',
-      'body',
-    ], 'gh issue list argv');
+      'api',
+      '--paginate',
+      '--slurp',
+      'repos/{owner}/{repo}/issues?state=open&labels=mutation-survivor&per_page=100',
+    ], 'gh api listing argv');
 
     await ghBackend.create(
       title: firstIssue.title,
@@ -1866,7 +1855,7 @@ Future<void> _req09() async {
     await failingBackend.openMarkers(survivorIssueLabel);
     throw StateError('expected StateError on failing gh');
   } on StateError catch (error) {
-    _expect(error.message.contains('gh issue list failed'), 'StateError text');
+    _expect(error.message.contains('gh api failed'), 'StateError text');
   }
 }
 
