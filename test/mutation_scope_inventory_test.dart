@@ -136,6 +136,37 @@ void main() {
       expect(table, scoped.toSet());
     });
   });
+
+  /// The inventory entry extractor must not let non-markup `<file>` constructs
+  /// mis-report the scope: a commented example, an `<exclude><file>` exclusion,
+  /// a `<file>` carrying a `<lines/>` child, or an entity-encoded path.
+  group('inventory entries ignore non-markup constructs', () {
+    test(
+      '_entries reads only real <files> entries, decoded and <lines/>-aware',
+      () {
+        const xml = '''
+<mutations version="1.2">
+  <files>
+    <file>lib/src/zed.dart</file>
+    <!-- <file>lib/src/commented-example.dart</file> -->
+    <file>lib/src/alpha.dart</file>
+    <file>lib/src/ranges.dart<lines start="1" end="5"/></file>
+    <file>lib/src/a&amp;b.dart</file>
+  </files>
+  <exclude>
+    <file>lib/src/excluded-by-exclude.dart</file>
+  </exclude>
+</mutations>
+''';
+        expect(_entries(xml), [
+          'lib/src/a&b.dart',
+          'lib/src/alpha.dart',
+          'lib/src/ranges.dart',
+          'lib/src/zed.dart',
+        ]);
+      },
+    );
+  });
 }
 
 /// Every `.dart` source under [root], repo-relative and sorted.
@@ -151,9 +182,8 @@ List<String> _dartSources(String relative, {required String root}) =>
       ..sort();
 
 List<String> _entries(String xml) =>
-    RegExp(r'<file>([^<]*)</file>')
-        .allMatches(xml)
-        .map((RegExpMatch m) => m.group(1)!.trim())
+    MutationScope.parse(xml).explicitFiles
+        .map(MutationScope.normalizePath)
         .toList()
       ..sort();
 
