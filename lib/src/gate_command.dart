@@ -291,7 +291,7 @@ final class GateCommand {
   /// Everything after option parsing, with [root] the checkout every path is
   /// resolved against.
   Future<int> _execute(ArgResults options, String root) async {
-    final engineArgs = _engineArguments(options);
+    final engineArgs = _sweepEngineArguments(options, hostedCi: hostedCi);
     if (options.option('changed-since') != null &&
         options.option('base') != null) {
       return _usage(
@@ -424,6 +424,7 @@ final class GateCommand {
         options.option('out')!,
         configPath,
         scopeFiles,
+        engineArgs: engineArgs,
         json: options.flag('json'),
         root: root,
       );
@@ -435,6 +436,7 @@ final class GateCommand {
         _rooted(root, measure),
         _rooted(root, options.option('out')!),
         configPath,
+        engineArgs: engineArgs,
         allowDirty: options.flag('allow-dirty'),
         packageDir: root,
         root: root,
