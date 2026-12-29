@@ -57,13 +57,18 @@ extension _GateCommandRun4 on GateCommand {
       hostedCi: hostedCi,
     );
     final reportPath = options.option('report');
-    // One runner for this invocation: forwarded engine arguments are a
-    // process-level concern, so they go through the gate's own sweep. With
-    // none forwarded, the injected runner keeps the sweep it was given.
+    // Injected seam as-is; else authorize the child engine (issue #104).
+    final childArgs = _injectedSweep
+        ? engineArgs
+        : _changedSliceEngineArgs(
+            engineArgs,
+            changedSlice: changedSlice,
+            hostedCi: hostedCi,
+          );
     Future<int> sweep(String config, String out, String package) =>
-        engineArgs.isEmpty
+        childArgs.isEmpty
         ? sweepRunner(config, out, package)
-        : _sweep(config, out, package, engineArgs: engineArgs);
+        : _sweep(config, out, package, engineArgs: childArgs);
     // Diff scoping: a change confined to files outside the gated library trees
     // (docs, specs, tests) needs no mutation evidence, nor does one inside a
     // tree but under an `--exclude` glob (the proof layer a declaration says is
