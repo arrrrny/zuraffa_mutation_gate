@@ -27,6 +27,13 @@ const String _localFullRefusal =
     'for a Git-proven changed slice, or --allow-local-full to explicitly '
     'permit this full local run. Hosted CI needs neither option.';
 
+/// POSIX `timeout(1)` exit code: the child was killed by a wall-clock bound,
+/// not by a configuration error. A probe whose child was killed this way is a
+/// `timeout`; a child that exits 2 on its own is a config error and must never
+/// be recorded as one. The public `GateCommand.runChildProcess` keeps `2` on
+/// timeout unchanged; only the probe path (which asks for a bound) uses 124.
+const int exitProbeTimeout = 124;
+
 /// The changed-slice/consent pair one sweep invocation is judged by.
 ///
 /// A changed slice (`--changed-only`, `--changed-since`) is already bounded.
@@ -100,6 +107,13 @@ Future<int> _sweep(
   String packageDir, {
   bool dry = false,
   List<String> engineArgs = const <String>[],
+
+  /// When non-null, this is an explicit probe bound: a child killed by it
+  /// returns [exitProbeTimeout] (124) so the caller can tell a real timeout
+  /// from a configuration error (exit 2). When null, the environment's
+  /// `MUTATION_SWEEP_TIMEOUT_SECONDS` bound applies and a timeout keeps the
+  /// historical exit 2.
+  Duration? timeout,
 }) {
   final arguments = _sweepArguments(
     configPath,
@@ -111,11 +125,12 @@ Future<int> _sweep(
     Platform.resolvedExecutable,
     arguments,
   );
-  return _runChildProcess(
+  return _runChildProcessWithTimeoutFlag(
     executable,
     isolated,
     workingDirectory: packageDir,
-    timeout: _sweepTimeout(),
+    timeout: timeout ?? _sweepTimeout(),
+    timeoutExitCode: timeout != null ? exitProbeTimeout : 2,
   );
 }
 
@@ -150,6 +165,26 @@ Duration? _sweepTimeout() {
   return seconds == null || seconds < 1 ? null : Duration(seconds: seconds);
 }
 
+/// The public child runner: a sweep timeout is a configuration failure and
+/// answers `2`, exactly as before the probe path got its own bound.
+Future<int> _runChildProcess(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+  Duration? timeout,
+}) => _runChildProcessWithTimeoutFlag(
+  executable,
+  arguments,
+  workingDirectory: workingDirectory,
+  timeout: timeout,
+  timeoutExitCode: 2,
+);
+
+/// The internal child runner the probe path drives: when [timeout] fires the
+/// child's exit is reported as [timeoutExitCode] so the caller can distinguish
+/// a wall-clock kill (124) from a configuration error (2). Every other exit
+/// code is the child's own.
+///
 /// Runs [executable] and streams its output, instead of buffering it.
 ///
 /// The sweep is a long mutation run: `Process.run` held every line in RAM
@@ -158,15 +193,12 @@ Duration? _sweepTimeout() {
 /// against a half-mutated tree. This starts the child, forwards
 /// `SIGINT`/`SIGTERM` to it and its descendants, and bounds it with
 /// [timeout] when one is given.
-///
-/// Returns the child's exit code, `2` when the sweep timed out (a
-/// configuration failure: no verdict was produced), or the conventional
-/// `130`/`143` when a signal cut it short.
-Future<int> _runChildProcess(
+Future<int> _runChildProcessWithTimeoutFlag(
   String executable,
   List<String> arguments, {
   String? workingDirectory,
   Duration? timeout,
+  int timeoutExitCode = 2,
 }) async {
   final Process process;
   try {
@@ -257,7 +289,7 @@ Future<int> _runChildProcess(
       'mutation_gate: the sweep timed out after ${timeout!.inSeconds}s and '
       'was killed',
     );
-    return 2;
+    return timeoutExitCode;
   }
   if (received == ProcessSignal.sigint) return 130;
   if (received == ProcessSignal.sigterm) return 143;

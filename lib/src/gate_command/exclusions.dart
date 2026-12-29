@@ -22,12 +22,7 @@ Future<int> _probeSweep(
   String out,
   String package,
   Duration timeout,
-) => _runChildProcess(
-  Platform.resolvedExecutable,
-  _sweepArguments(config, out),
-  workingDirectory: package,
-  timeout: timeout,
-);
+) => _sweep(config, out, package, timeout: timeout);
 
 /// `zmutation_gate exclusions` — the bounded, measured replacement for a repo's
 /// own `EXCLUDES=( ... )` array.
@@ -42,7 +37,11 @@ Future<int> _probeSweep(
 /// probe comes back clean. An unprobed exclusion is a to-do item with a budget
 /// that only shrinks, never a silent exemption.
 extension _GateCommandExclusions on GateCommand {
-  Future<int> _exclusions(ArgResults command, String root) async {
+  Future<int> _exclusions(
+    ArgResults command,
+    ArgResults global,
+    String root,
+  ) async {
     final registryFile = File(_rooted(root, _exclusionRegistry));
     final ledgerFile = File(_rooted(root, _exclusionLedger));
     final parsed = parseExclusions(
@@ -58,9 +57,18 @@ extension _GateCommandExclusions on GateCommand {
       }
       return 2;
     }
+    // The gate-level options (--engine-arg, --allow-local-full) are global, not
+    // per-command: they must reach the probe child and the post-promotion
+    // census, which is why they are read from [global] and threaded down.
+    final List<String> engineArgs;
+    try {
+      engineArgs = _sweepEngineArguments(global, hostedCi: hostedCi);
+    } on FormatException catch (error) {
+      return _usage(error.message);
+    }
     final probe = command.option('probe');
     if (probe != null) {
-      return _probeExclusion(probe, parsed, command, root);
+      return _probeExclusion(probe, parsed, command, root, engineArgs);
     }
     return _reportExclusions(command, root, parsed);
   }
@@ -124,6 +132,7 @@ extension _GateCommandExclusions on GateCommand {
     Exclusions parsed,
     ArgResults command,
     String root,
+    List<String> engineArgs,
   ) async {
     final declared = parsed.entries.where(
       (MutationExclusion entry) => entry.path == path,
@@ -142,28 +151,89 @@ extension _GateCommandExclusions on GateCommand {
     final manifest = manifestFile.readAsStringSync();
     final work = Directory.systemTemp.createTempSync('mutation_probe_');
     try {
-      final config = File('${work.path}/probe-scope.xml')
-        ..writeAsStringSync(_withFiles(manifest, <String>[path]));
+      // The probe runs inside a scope namespace: a `../` entry is re-rooted to
+      // the sweep's working directory, so the emitted config never carries
+      // `..` and the child resolves every entry the way the sweep does.
+      final namespace = ScopeNamespace.of(root, <String>[path]);
+      final configFile = File('${work.path}/probe-scope.xml')
+        ..writeAsStringSync(
+          namespace.translateManifest(_withFiles(manifest, <String>[path])),
+        );
       final out = '${work.path}/report';
       final watch = Stopwatch()..start();
-      final code = await probeRunner(
-        config.path,
-        out,
-        root,
-        Duration(seconds: seconds),
-      );
+      // The probe mutates the tree in place, so it runs under the working-tree
+      // guard: a dirty tree refuses it, and a timeout or crash restores any
+      // mutated source instead of leaving it on disk.
+      final int code;
+      final guarded = await _guarded(() async {
+        if (engineArgs.isEmpty) {
+          return probeRunner(
+            configFile.path,
+            out,
+            namespace.sweepRoot,
+            Duration(seconds: seconds),
+          );
+        }
+        // Forwarded engine arguments reach the probe child through the real
+        // sweep path, which also bounds it and answers 124 on a real timeout.
+        return _sweep(
+          configFile.path,
+          out,
+          namespace.sweepRoot,
+          timeout: Duration(seconds: seconds),
+          engineArgs: engineArgs,
+        );
+      }, root: namespace.sweepRoot);
+      if (guarded == null) return 2;
+      code = guarded;
       watch.stop();
-      final report = _findReport(out);
-      final grade = report == null ? null : _tryRows(report.readAsStringSync());
-      // A report is the verdict; an exit code is not. `mutation_test` exits
-      // non-zero on a *successful* census and on survivors alike, so only a
-      // report can say whether anything survived.
+      // The structured JSON report is the first-class source; the XML report is
+      // the fallback for an engine that writes only that. Neither is an exit
+      // code: `mutation_test` exits non-zero on a successful census and on
+      // survivors alike, so only a parsed report can say whether anything
+      // survived.
+      final jsonReport = _findJsonReport(out);
+      final report = jsonReport ?? _findReport(out);
+      MutationGrade? grade;
+      if (jsonReport != null) {
+        try {
+          grade = namespace
+              .mapReport(
+                JsonMutationReport.parse(
+                  jsonReport.readAsStringSync(),
+                  origin: jsonReport.path,
+                ),
+              )
+              .grade;
+        } on FormatException {
+          // One malformed document must not mask a good fallback: try the XML.
+          grade = null;
+        }
+      }
+      if (grade == null) {
+        final xml = _findReport(out);
+        if (xml != null) {
+          final rows = _tryRows(xml.readAsStringSync());
+          if (rows != null) grade = namespace.mapGrade(rows);
+        }
+      }
+      // A report is the verdict; an exit code is not. A 0-mutant report is not
+      // a promotion — nothing was killed, so the file stays excluded — and a
+      // child killed by the probe's own bound (124) is a timeout, while a
+      // child that exits 2 on its own is a configuration error handled below.
+      // A report that exists but cannot be read (no XML fallback) is not a
+      // verdict either: recording `excluded` would be a silent pass, so it
+      // reads `noReport` like the other no-verdict outcomes.
       final verdict = report == null
-          ? code == 2
+          ? code == exitProbeTimeout
                 ? ExclusionVerdict.timeout
                 : ExclusionVerdict.noReport
-          : grade != null && grade.survivors.isEmpty
+          : grade == null
+          ? ExclusionVerdict.noReport
+          : grade.mutants.isNotEmpty && grade.survivors.isEmpty
           ? ExclusionVerdict.promotable
+          : grade.mutants.isEmpty
+          ? ExclusionVerdict.noReport
           : ExclusionVerdict.excluded;
       final probe = ExclusionProbe(
         path: path,
@@ -172,6 +242,14 @@ extension _GateCommandExclusions on GateCommand {
         survivors: grade?.survivors.length ?? 0,
         seconds: watch.elapsed.inSeconds,
       );
+      if (report == null && code == 2) {
+        stderr.writeln(
+          'mutation_gate: probe of $path exited 2 with no report — a '
+          'configuration error (missing engine, refused local scope, or bad '
+          'arguments), not a timeout; recording no verdict',
+        );
+        return 2;
+      }
       if (command.flag('dry-run')) {
         log('would record  ${renderProbe(probe)}');
         return 0;
@@ -179,7 +257,13 @@ extension _GateCommandExclusions on GateCommand {
       _appendProbe(File(_rooted(root, _exclusionLedger)), probe);
       log('recorded  ${renderProbe(probe)}');
       if (verdict != ExclusionVerdict.promotable) return 0;
-      return await _promote(path, manifestFile, root, out);
+      return await _promote(
+        path,
+        manifestFile,
+        root,
+        out,
+        engineArgs: engineArgs,
+      );
     } finally {
       if (work.existsSync()) work.deleteSync(recursive: true);
     }
@@ -191,8 +275,9 @@ extension _GateCommandExclusions on GateCommand {
     String path,
     File manifestFile,
     String root,
-    String sweepDir,
-  ) async {
+    String sweepDir, {
+    required List<String> engineArgs,
+  }) async {
     // Read the manifest again: a promotion follows a probe, and the probe may
     // have been the previous promotion's successor.
     final current = manifestFile.readAsStringSync();
@@ -210,6 +295,7 @@ extension _GateCommandExclusions on GateCommand {
       _rooted(root, _ratchetWeights),
       sweepDir,
       manifestFile.path,
+      engineArgs: engineArgs,
       allowDirty: true,
       packageDir: root,
       root: root,
