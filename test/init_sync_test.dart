@@ -333,6 +333,64 @@ void main() {
         reason: 'the census scratch directory is removed in a finally',
       );
     });
+
+    test('init --ref pins both callers to the given tag', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, _) = await run(<String>['init', '--ref', 'v0.20.1']);
+
+      expect(code, 0);
+      expect(
+        read('.github/workflows/mutation.yml'),
+        contains('reusable-mutation.yml@v0.20.1'),
+      );
+      expect(
+        read('.github/workflows/mutation-certification.yml'),
+        contains('reusable-certification.yml@v0.20.1'),
+      );
+      expect(
+        read('.github/workflows/mutation-certification.yml'),
+        contains('reusable-certification.yml@v0.20.1\n    with:'),
+        reason: 'the pinned ref sits on its own line above with: (never glued)',
+      );
+    });
+
+    test('init --ref "" is a usage error and writes nothing', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, err) = await run(<String>['init', '--ref', '']);
+
+      expect(code, 2);
+      expect(
+        err,
+        contains(
+          '--ref needs a non-empty tag or commit SHA without whitespace',
+        ),
+      );
+      expect(
+        File('${project.path}/mutation-scope.xml').existsSync(),
+        isFalse,
+        reason: 'a refused run leaves no partial scaffold',
+      );
+    });
+
+    test('init --ref with internal whitespace is a usage error', () async {
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, err) = await run(<String>[
+        'init',
+        '--ref',
+        'v0.20.1 beta',
+      ]);
+
+      expect(code, 2);
+      expect(
+        err,
+        contains(
+          '--ref needs a non-empty tag or commit SHA without whitespace',
+        ),
+      );
+    });
   });
 
   group('zmutation_gate sync', () {
@@ -883,6 +941,96 @@ void main() {
         read('.github/workflows/mutation-certification.yml'),
         contains('      auto-workspace: true\n'),
         reason: 'sync --workspace propagates the toggle to the certification caller',
+      );
+    });
+
+    test('sync --workflow --ref <sha> pins both callers to the sha', () async {
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2"><files>'
+            '<file>lib/src/a.dart</file></files>'
+            '<commands><command group="test">dart test -j 2</command>'
+            '</commands></mutations>\n',
+      );
+      write('lib/src/a.dart', 'int a() => 1;\n');
+      write('.github/workflows/mutation.yml', 'name: drifted\n');
+      write('.github/workflows/mutation-certification.yml', 'name: drifted\n');
+
+      final (code, _, _) = await run(<String>[
+        'sync',
+        '--workflow',
+        '--ref',
+        '0123456789abcdef0123456789abcdef01234567',
+      ]);
+
+      expect(code, 0);
+      expect(
+        read('.github/workflows/mutation.yml'),
+        contains(
+          'reusable-mutation.yml@0123456789abcdef0123456789abcdef01234567',
+        ),
+      );
+      expect(
+        read('.github/workflows/mutation-certification.yml'),
+        contains(
+          'reusable-certification.yml@0123456789abcdef0123456789abcdef01234567',
+        ),
+      );
+      expect(
+        read('.github/workflows/mutation-certification.yml'),
+        contains(
+          'reusable-certification.yml@0123456789abcdef0123456789abcdef01234567\n'
+          '    with:',
+        ),
+        reason: 'the pinned sha sits on its own line above with: (never glued)',
+      );
+    });
+
+    test(
+      'sync --workflow with no --ref keeps @master on both callers',
+      () async {
+        write(
+          'mutation-scope.xml',
+          '<mutations version="1.2"><files>'
+              '<file>lib/src/a.dart</file></files></mutations>\n',
+        );
+        write('lib/src/a.dart', 'int a() => 1;\n');
+
+        final (code, _, _) = await run(<String>['sync', '--workflow']);
+
+        expect(code, 0);
+        expect(
+          read('.github/workflows/mutation.yml'),
+          contains('reusable-mutation.yml@master'),
+        );
+        expect(
+          read('.github/workflows/mutation-certification.yml'),
+          contains('reusable-certification.yml@master'),
+        );
+      },
+    );
+
+    test('sync --ref "   " with --workflow is a usage error', () async {
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2"><files>'
+            '<file>lib/src/a.dart</file></files></mutations>\n',
+      );
+      write('lib/src/a.dart', 'int a() => 1;\n');
+
+      final (code, _, err) = await run(<String>[
+        'sync',
+        '--workflow',
+        '--ref',
+        '   ',
+      ]);
+
+      expect(code, 2);
+      expect(
+        err,
+        contains(
+          '--ref needs a non-empty tag or commit SHA without whitespace',
+        ),
       );
     });
   });

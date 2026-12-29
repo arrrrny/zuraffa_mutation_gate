@@ -293,10 +293,10 @@ manifest.
 
 ```bash
 # First manifest, caller workflow, and optionally the measured weights
-zmutation_gate init [--workspace] [--weights] [--no-workflow] [--force]
+zmutation_gate init [--workspace] [--weights] [--no-workflow] [--force] [--ref <ref>]
 
 # Reconcile an existing manifest with the tree
-zmutation_gate sync [--workspace] [--dry-run]
+zmutation_gate sync [--workspace] [--dry-run] [--ref <ref>]
 ```
 
 `init` writes the canonical `mutation-scope.xml` (the auto scope above),
