@@ -98,7 +98,8 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     worktree (getter: String)
     finished (method: bool Function(bool Function(String)))
   MutantResult (class extends Object, final):
-    new (const constructor: MutantResult Function({String detail = '', bool excluded = false, required String file, required bool killed, int? line, required String mutator}))
+    new (const constructor: MutantResult Function({bool blocked = false, String detail = '', bool excluded = false, required String file, required bool killed, int? line, required String mutator}))
+    blocked (getter: bool)
     detail (getter: String)
     excluded (getter: bool)
     file (getter: String)
@@ -115,6 +116,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
   MutationGrade (class extends Object, final):
     new (const constructor: MutationGrade Function({required List<MutantResult> mutants, List<String> zeroMutantFiles = []}))
     parse (constructor: MutationGrade Function(String))
+    blockedCount (getter: int)
     excludedCount (getter: int)
     killedCount (getter: int)
     mutants (getter: List<MutantResult>)

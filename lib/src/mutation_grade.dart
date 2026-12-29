@@ -19,6 +19,12 @@ final class MutantResult {
   final bool excluded;
   final String detail;
 
+  /// True when the report does not show this mutant as killed for a blocking
+  /// reason (a timeout, or no test coverage) rather than a plain survival. A
+  /// blocked mutant is still not killed and still counts as a survivor —
+  /// `blocked` records the reason, not the verdict.
+  final bool blocked;
+
   const MutantResult({
     required this.file,
     required this.mutator,
@@ -26,6 +32,7 @@ final class MutantResult {
     this.line,
     this.excluded = false,
     this.detail = '',
+    this.blocked = false,
   });
 
   bool get survived => !killed && !excluded;
@@ -113,6 +120,7 @@ final class MutationGrade {
           line: line,
           killed: verdict == null && !skipped,
           excluded: skipped,
+          blocked: error != null,
           detail: verdict == null
               ? ''
               : [
@@ -147,6 +155,8 @@ final class MutationGrade {
   int get killedCount => mutants.where((MutantResult m) => m.killed).length;
 
   int get excludedCount => mutants.where((MutantResult m) => m.excluded).length;
+
+  int get blockedCount => mutants.where((MutantResult m) => m.blocked).length;
 
   bool get passed => survivors.isEmpty && zeroMutantFiles.isEmpty;
 
@@ -203,6 +213,7 @@ final class MutationGrade {
     'total': mutants.length,
     'killed': killedCount,
     'excluded': excludedCount,
+    'blocked': blockedCount,
     'survived': survivors.length,
     'zeroMutantFiles': zeroMutantFiles,
     'survivors': <Map<String, Object?>>[
@@ -385,14 +396,31 @@ final class JsonMutationReport {
     }
     final line = entry['line'];
     final mutator = entry['mutator'];
-    final detail = entry['detail'];
+    final rawDetail = entry['detail'];
+    final original = entry['original'];
+    final mutated = entry['mutated'];
+    final String detail;
+    if (rawDetail is String && rawDetail.isNotEmpty) {
+      detail = rawDetail;
+    } else if (original is String || mutated is String) {
+      // `zuraffa_mutation_test` 2.0.7+ emits original/mutated and no detail, so
+      // synthesize the same 'Original line: ...\nMutation: ...' text that
+      // MutationSurvey.renderOne and _mutantSpanEnd already parse — without
+      // this every survivor's detail (and measured span) is empty.
+      detail =
+          'Original line: ${original is String ? original : ''}\n'
+          'Mutation: ${mutated is String ? mutated : ''}';
+    } else {
+      detail = '';
+    }
     return MutantResult(
       file: file,
       mutator: mutator is String && mutator.isNotEmpty ? mutator : 'mutation',
       line: line is int ? line : null,
       killed: killed,
       excluded: excluded,
-      detail: detail is String ? detail : '',
+      blocked: status == 'timeout' || status == 'notcovered',
+      detail: detail,
     );
   }
 }
