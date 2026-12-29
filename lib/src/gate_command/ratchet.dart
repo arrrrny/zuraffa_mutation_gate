@@ -203,13 +203,16 @@ extension _GateCommandRatchet on GateCommand {
         return 1;
       }
 
-      // Refuse before mutating when the batch's swept sources already carry a
-      // tracked modification: a pre-existing edit must not be swept over, and
-      // the restore must not clobber it. The manifest/registry/weights/ledger
-      // are excluded (this run already wrote them) and the paths are
-      // repo-root-relative, which is what the guard compares against the work
-      // tree. Untracked swept files are left to the restore, which reports
-      // them UNRESTORED — that is not a pre-existing edit.
+      // Refuse before mutating when the restore set already carries a tracked
+      // modification. The restore puts `lib` back wholesale and every batch
+      // entry outside it by name, so those — not just the batch files — are
+      // what a pre-existing edit must not be swept over or silently reverted
+      // by. The manifest/registry/weights/ledger are excluded (this run
+      // already wrote them) and the paths are repo-root-relative, which is
+      // what the guard compares against the work tree. The guard counts
+      // tracked changes only — the sweep never writes an untracked file and
+      // the restore leaves one alone — so an untracked file under lib/ is
+      // not a pre-existing edit.
       final metadata = <String>{
         _repoTarget(root, _ratchetManifest),
         _repoTarget(root, registryName),
@@ -217,12 +220,17 @@ extension _GateCommandRatchet on GateCommand {
         if (ledgerFile != null) _repoTarget(root, ledgerFile.path),
       };
       final guardPaths = <String>[
+        _repoTarget(root, 'lib'),
         for (final f in batchFiles)
           if (!metadata.contains(_repoTarget(root, f))) _repoTarget(root, f),
       ];
       final guard = await _WorkingTreeGuard.begin(
         directory: root,
         paths: guardPaths,
+        // Tracked changes only: the sweep never writes an untracked file and
+        // the restore leaves one alone, so an untracked file under lib/ is
+        // not a pre-existing edit (issue 122 contract).
+        includeUntracked: false,
       );
       if (guard != null && !guard.known) {
         revert();
@@ -232,25 +240,14 @@ extension _GateCommandRatchet on GateCommand {
         );
         return 1;
       }
-      if (guard != null) {
-        final trackedDirty = await _trackedDirty(guard.root, guardPaths);
-        if (trackedDirty == null) {
-          revert();
-          stderr.writeln(
-            'mutation_ratchet: could not read the work tree at $root — '
-            'refusing to sweep, batch reverted',
-          );
-          return 1;
-        }
-        if (trackedDirty.isNotEmpty) {
-          revert();
-          stderr.writeln(
-            'mutation_ratchet: the batch sources have uncommitted changes '
-            '(${trackedDirty.join(', ')}) — refusing to sweep over them, '
-            'batch reverted',
-          );
-          return 1;
-        }
+      if (guard != null && guard.dirty.isNotEmpty) {
+        revert();
+        stderr.writeln(
+          'mutation_ratchet: the restore set has uncommitted changes '
+          '(${guard.dirty.join(', ')}) — refusing to sweep over them, '
+          'batch reverted',
+        );
+        return 1;
       }
 
       // Only this run's stale report artifacts are removed; a tracked manifest

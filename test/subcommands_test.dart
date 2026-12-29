@@ -2307,6 +2307,103 @@ void main() {
         );
       });
 
+      test(
+        'a dirty non-batch lib/ file refuses the sweep and survives',
+        () async {
+          // kept.dart is not in the batch but lives under lib/, which the
+          // restore puts back wholesale: the pre-check must cover the restore
+          // set, or the sweep would silently revert the author's edit (review
+          // finding on PR #142). The fake sweep mutates kept.dart, so on the
+          // old guard the batch would land and the edit would be reverted.
+          File('${root.path}/lib/src/kept.dart')
+              .writeAsStringSync('// author edit\n');
+
+          final (code, _, err) = await ratchet(
+            <String>['--budget', '10'],
+            mass: <String, int>{
+              'lib/src/cheap.dart': 5,
+              'lib/src/heavy.dart': 20,
+            },
+            mutateTracked: true,
+            sweepKillsConfig: true,
+          );
+
+          expect(code, 1);
+          expect(err, contains('refusing to sweep over them'));
+          expect(err, contains('lib/src/kept.dart'));
+          // The refusal reverted the promotion, so cheap.dart was not landed.
+          expect(
+            File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            isNot(contains('<file>lib/src/cheap.dart</file>')),
+          );
+          // The pre-existing edit survived untouched — the sweep never ran.
+          expect(
+            File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+            '// author edit\n',
+          );
+        },
+      );
+
+      test('a dirty tracked file outside the restore set does not refuse the sweep', () async {
+        // The guard covers the restore set (lib + the batch), nothing wider:
+        // a dirty tracked file the sweep neither mutates nor restores must
+        // not block it (the whole-tree guard made every unrelated edit block
+        // a sweep).
+        _write(root, 'test/scratch.dart', '// scratch\n');
+        _git(root, <String>['add', '-A']);
+        _git(root, <String>['commit', '-qm', 'scratch']);
+        File('${root.path}/test/scratch.dart')
+            .writeAsStringSync('// author edit\n');
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          sweepKillsConfig: true,
+        );
+
+        expect(
+          code,
+          0,
+          reason: 'outside the restore set is none of the ratchet\'s business',
+        );
+        expect(
+          File('${root.path}/mutation-scope.xml').readAsStringSync(),
+          contains('<file>lib/src/cheap.dart</file>'),
+          reason: 'the clean batch landed',
+        );
+      });
+
+      test('an untracked non-batch lib/ file does not refuse the sweep', () async {
+        // Untracked files are unrestorable-sibling territory, not pre-existing
+        // edits: the guard counts tracked changes only (issue 122 contract).
+        File('${root.path}/lib/src/scratch.dart')
+            .writeAsStringSync('// scratch\n');
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          sweepKillsConfig: true,
+        );
+
+        expect(code, 0);
+        expect(
+          File('${root.path}/mutation-scope.xml').readAsStringSync(),
+          contains('<file>lib/src/cheap.dart</file>'),
+          reason: 'the clean batch landed',
+        );
+        expect(
+          File('${root.path}/lib/src/scratch.dart').existsSync(),
+          isTrue,
+          reason: 'the untracked file is left alone',
+        );
+      });
+
       test('_repoTarget keeps the packages/ prefix under a nested package', () async {
         // Monorepo: git root = repo, package = repo/packages/foo. The ledger
         // row for packages/foo/lib/src/a.dart must keep the packages/ prefix;

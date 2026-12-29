@@ -67,39 +67,6 @@ String? _gitTopLevel(String path) {
   }
 }
 
-/// The tracked paths under [paths] that differ from HEAD, untracked files
-/// excluded: an untracked swept file is the restore's `UNRESTORED` concern (it
-/// reaches the sweep and fails there), not a pre-existing dirty source, so the
-/// pre-check must not refuse it. Null when git could not answer (the caller
-/// fails closed).
-Future<List<String>?> _trackedDirty(String gitRoot, List<String> paths) async {
-  try {
-    final result = await Process.run('git', <String>[
-      'status',
-      '--porcelain',
-      '-z',
-      '--untracked-files=no',
-      '--',
-      ...paths,
-    ], workingDirectory: gitRoot);
-    if (result.exitCode != 0) return null;
-    final dirty = <String>[];
-    final fields = (result.stdout as String).split('\u0000');
-    for (var index = 0; index < fields.length; index++) {
-      final entry = fields[index];
-      if (entry.length < 4) continue;
-      dirty.add(entry.substring(3));
-      final code = entry.substring(0, 2);
-      // A rename/copy entry carries its source as the next field.
-      if (code.startsWith('R') || code.startsWith('C')) index++;
-    }
-    dirty.sort();
-    return dirty;
-  } on ProcessException {
-    return null;
-  }
-}
-
 /// The rows of a swept ledger: one path per line, `#` comments and blank lines
 /// skipped, the path alone when a row carries a tab-separated note.
 ///
