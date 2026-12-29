@@ -77,6 +77,23 @@ List<String> _changedSliceEngineArgs(
   return <String>[...engineArgs, '--allow-local-full'];
 }
 
+/// The invocation that runs [executable] with [arguments] isolated in its own
+/// process group, so a teardown can signal the whole tree at once.
+///
+/// `setsid --wait` execs the target when it is not already a group leader (a
+/// fresh child never is), so the pid and the exit code stay the target's own.
+/// Without `setsid` (Windows, or a host without util-linux) the invocation is
+/// unchanged and [_signalTree]'s descendant walk covers teardown instead.
+(String, List<String>) _isolatedChildInvocation(
+  String executable,
+  List<String> arguments,
+) {
+  final setsid = _setsid;
+  return setsid == null
+      ? (executable, arguments)
+      : (setsid, <String>['--wait', executable, ...arguments]);
+}
+
 Future<int> _sweep(
   String configPath,
   String outputDir,
@@ -90,17 +107,13 @@ Future<int> _sweep(
     dry: dry,
     engineArgs: engineArgs,
   );
-  final setsid = _setsid;
+  final (executable, isolated) = _isolatedChildInvocation(
+    Platform.resolvedExecutable,
+    arguments,
+  );
   return _runChildProcess(
-    // A dedicated process group is what makes teardown reliable: `kill(-pid)`
-    // then reaches every descendant at once, including one re-parented to
-    // init after its parent died, which no `pgrep -P` walk can find. setsid
-    // execs the target when it is not already a group leader (a fresh child
-    // never is), so the pid and the exit code stay the sweep's own.
-    setsid ?? Platform.resolvedExecutable,
-    setsid == null
-        ? arguments
-        : <String>['--wait', Platform.resolvedExecutable, ...arguments],
+    executable,
+    isolated,
     workingDirectory: packageDir,
     timeout: _sweepTimeout(),
   );

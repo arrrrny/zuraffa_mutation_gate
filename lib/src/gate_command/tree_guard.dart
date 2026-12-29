@@ -80,10 +80,11 @@ extension _GateCommandTreeGuard on GateCommand {
     // The command runs where the caller stands, not at the work-tree root: a
     // wrapper must not move a sweep (or the `dart run` inside it) somewhere
     // else, and the shell guard this replaces inherited the caller's directory.
-    final status = await GateCommand.runChildProcess(
+    final (executable, isolated) = _isolatedChildInvocation(
       argv.first,
       argv.skip(1).toList(growable: false),
     );
+    final status = await GateCommand.runChildProcess(executable, isolated);
     final restored = await guard.restore(log: log, paths: paths);
     if (!restored) {
       stderr.writeln(

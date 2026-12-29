@@ -181,6 +181,7 @@ final class _WorkingTreeGuard {
     final status = await _git(<String>[
       'status',
       '--porcelain',
+      '--untracked-files=no',
       '-z',
       '--',
       ...paths,
