@@ -97,14 +97,29 @@ changed="$(git diff --name-only "$base"...HEAD || true)"
 # With no prefix — a single-package repository — the table is at the root and
 # there is no second gate for an edit to fire, so it counts wherever it is.
 if [ ${#prefixes[@]} -gt 0 ]; then
-    prefixed="^($(printf '%s|' "${prefixes[@]}" | sed 's/|$//'))"
+    # Escape each prefix's regex metacharacters and give it a trailing `/`, so
+    # `a.b/` does not match `axb/` and `pkg` does not match `pkg_other/lib/`
+    # (issue #114) — the same normalization the Dart delta applies.
+    escaped=()
+    for prefix in "${prefixes[@]}"; do
+        normalized="$prefix"
+        if [ "${normalized%/}" = "$normalized" ]; then
+            normalized="$normalized/"
+        fi
+        escaped+=("$(printf '%s' "$normalized" | sed 's/[][\.^$*+?(){}|]/\\&/g')")
+    done
+    prefixed="^($(printf '%s|' "${escaped[@]}" | sed 's/|$//'))"
     lib_alternation="${prefixed}lib/"
-    weights_alternation="${prefixed}"'mutation-weights\.txt$'
+    # The weights table, the exclusion registry and the pub manifest are the
+    # same kind of input as the sources — they change what is swept or how it
+    # resolves — so they join the mass alternation, prefix-scoped like the
+    # sources when a prefix is supplied and anywhere otherwise (issue #114).
+    mass_alternation="${prefixed}"'(mutation-weights\.txt|mutation-exclusions\.txt|pubspec\.(yaml|lock))$'
 else
     lib_alternation='(^|/)lib/'
-    weights_alternation='mutation-weights\.txt$'
+    mass_alternation='(mutation-weights\.txt|mutation-exclusions\.txt|pubspec\.(yaml|lock))$'
 fi
-gated="${lib_alternation}|${weights_alternation}"'|mutation-sweep-backlog\.txt$|mutation-exclusion-probes\.txt$|scripts/mutation_(gate|test_command|tree_guard|scope_delta)\.sh$'
+gated="${lib_alternation}|${mass_alternation}"'|mutation-sweep-backlog\.txt$|mutation-exclusion-probes\.txt$|scripts/mutation_(gate|test_command|tree_guard|scope_delta|test_from_root)\.sh$'
 
 if printf '%s\n' "$changed" | grep -Eq "$gated"; then
     echo "required=true"
@@ -112,31 +127,111 @@ if printf '%s\n' "$changed" | grep -Eq "$gated"; then
     exit 0
 fi
 
-# A manifest counts only when what it judges changed. `grep -o` on both sides, in
-# the same C collation, so the comparison is over the set rather than its layout;
-# `|| true` because a manifest with no `<commands>` block is legal and `grep`
-# exits 1 on no match under `set -e`.
+# A manifest counts only when what it judges changed. The old grep extracted
+# `<file>…</file>` and the raw `<commands>` block, which matched commented-out
+# entries and missed `<lines begin end/>` children and every other judged
+# element. The canonical digest below parses the XML (python stdlib, comments
+# and reordering ignored) and fails closed on malformed input; it covers the
+# file set, the commands block, and every other judged element (issue #114).
+manifest_delta() {
+    # Prints SAME, or "DIFF <reason>". A non-empty side that is not well-formed
+    # XML fails closed (DIFF), so a gate that cannot read its own manifest
+    # never answers "no".
+    python3 - "$1" "$2" <<'PY'
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+base, manifest = sys.argv[1], sys.argv[2]
+
+def canon(element):
+    attrs = ' '.join(f'{k}={v}' for k, v in sorted(element.attrib.items()))
+    children = sorted(canon(child) for child in element if isinstance(child.tag, str))
+    text = (element.text or '').strip()
+    head = element.tag + (f'[{attrs}]' if attrs else '')
+    if not children:
+        return head if not text else f'{head}:{text}'
+    return f'{head}{{{"|".join(children)}}}' + (f':{text}' if text else '')
+
+def shape(xml):
+    root = ET.fromstring(xml)
+    files, commands, parts = [], [], []
+    def add(element):
+        parts.append(canon(element))
+    # Scoped files live under <files> only: <exclude><file> is an exclusion.
+    for files_el in root.iter('files'):
+        for f in files_el.findall('file'):
+            files.append(canon(f))
+            add(f)
+    for directories_el in root.iter('directories'):
+        for d in directories_el.findall('directory'):
+            add(d)
+    for element in root.iter('include'):
+        add(element)
+    # Exclusion proofs live under <exclude> only; their children are exclusions.
+    for exclude in root.iter('exclude'):
+        for child in exclude:
+            if isinstance(child.tag, str):
+                add(child)
+    for element in root.iter('package'):
+        add(element)
+    for element in root.iter('engine'):
+        add(element)
+    for commands_el in root.iter('commands'):
+        commands.append(canon(commands_el))
+        add(commands_el)
+    parts.sort()
+    return '\n'.join(parts), files, commands
+
+try:
+    before = subprocess.run(
+        ['git', 'show', f'{base}:{manifest}'],
+        capture_output=True, text=True,
+    )
+    before_xml = before.stdout if before.returncode == 0 else ''
+    with open(manifest, encoding='utf-8') as handle:
+        after_xml = handle.read()
+except OSError:
+    before_xml, after_xml = '', ''
+
+if before_xml == '' and after_xml == '':
+    print('SAME')
+    sys.exit(0)
+if before_xml == '' or after_xml == '':
+    print('DIFF was added or removed')
+    sys.exit(0)
+try:
+    before_digest, before_files, before_commands = shape(before_xml)
+    after_digest, after_files, after_commands = shape(after_xml)
+except ET.ParseError:
+    print('DIFF is not valid XML (fail closed)')
+    sys.exit(0)
+if before_digest == after_digest:
+    print('SAME')
+elif before_files != after_files:
+    print('DIFF judges a different file set')
+elif before_commands != after_commands:
+    print('DIFF runs a different test command')
+else:
+    print('DIFF judges a different scope or command')
+PY
+}
+
 for manifest in "${manifests[@]}"; do
     if ! printf '%s\n' "$changed" | grep -qx "$manifest"; then
         continue
     fi
-    files_before="$(git show "$base:$manifest" 2>/dev/null \
-        | grep -o '<file>[^<]*</file>' | LC_ALL=C sort || true)"
-    files_after="$(grep -o '<file>[^<]*</file>' "$manifest" | LC_ALL=C sort || true)"
-    commands_before="$(git show "$base:$manifest" 2>/dev/null \
-        | sed -n '/<commands>/,/<\/commands>/p' || true)"
-    commands_after="$(sed -n '/<commands>/,/<\/commands>/p' "$manifest" || true)"
-    if [ "$files_before" != "$files_after" ]; then
-        echo "required=true"
-        echo "mutation_scope_delta: $manifest judges a different file set" >&2
-        exit 0
-    fi
-    if [ "$commands_before" != "$commands_after" ]; then
-        echo "required=true"
-        echo "mutation_scope_delta: $manifest runs a different test command" >&2
-        exit 0
-    fi
-    echo "mutation_scope_delta: $manifest changed, but it judges the same files by the same command" >&2
+    verdict="$(manifest_delta "$base" "$manifest")"
+    case "$verdict" in
+        SAME)
+            echo "mutation_scope_delta: $manifest changed, but it judges the same files by the same command" >&2
+            ;;
+        DIFF*)
+            echo "required=true"
+            echo "mutation_scope_delta: $manifest ${verdict#DIFF }" >&2
+            exit 0
+            ;;
+    esac
 done
 
 echo "required=false"

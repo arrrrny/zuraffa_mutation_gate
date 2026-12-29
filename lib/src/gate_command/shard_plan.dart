@@ -257,6 +257,7 @@ extension _GateCommandShardPlan4 on GateCommand {
     String configPath,
     MutationScope scope,
     List<String> scopeFiles,
+    int? commandTimeout,
     String root,
   ) async {
     final base = _diffBase(options);
@@ -281,11 +282,14 @@ extension _GateCommandShardPlan4 on GateCommand {
     // the namespace's root, and a sibling entry must reach it without `..`.
     // The manifest's own directory is the anchor, because that is the
     // namespace its entries are written in.
+    final manifest = ScopeNamespace.of(
+      _manifestDirectory(root, configPath),
+      touched,
+    ).translateManifest(_routedSubset(scope, touched));
     out.writeAsStringSync(
-      ScopeNamespace.of(
-        _manifestDirectory(root, configPath),
-        touched,
-      ).translateManifest(_routedSubset(scope, touched)),
+      commandTimeout == null
+          ? manifest
+          : ShardPlan.withCommandTimeout(manifest, commandTimeout),
     );
     log(
       'mutation_gate: ${touched.length}/${scopeFiles.length} scoped file(s) '
@@ -349,6 +353,7 @@ extension _GateCommandShardPlan4 on GateCommand {
     List<String> scopeFiles,
     MutationWeights weights,
     int? commandTimeout,
+    String configPath,
     String root,
   ) {
     final parts = emitSpec.split(RegExp(r'\s+'));
@@ -366,14 +371,20 @@ extension _GateCommandShardPlan4 on GateCommand {
     }
     // A manifest may reach into a sibling package; the engine rejects the
     // `..` that spelling needs, so the emitted shard is re-rooted (files and
-    // command directories) and swept from that root by its consumer.
-    final manifest = ScopeNamespace.of(root, scopeFiles).translateManifest(
-      emitPlan.emitConfig(
-        scope: scope,
-        shardIndex: index,
-        commandTimeout: commandTimeout,
-      ),
-    );
+    // command directories) and swept from that root by its consumer. The
+    // anchor is the manifest's own directory, not the working root: a
+    // package-relative entry must resolve against the manifest's package.
+    final manifest =
+        ScopeNamespace.of(
+          _manifestDirectory(root, configPath),
+          scopeFiles,
+        ).translateManifest(
+          emitPlan.emitConfig(
+            scope: scope,
+            shardIndex: index,
+            commandTimeout: commandTimeout,
+          ),
+        );
     final outPath = parts.length > 1 ? parts[1] : options.option('emit-out');
     if (outPath != null) {
       File(_rooted(root, outPath)).writeAsStringSync(manifest);

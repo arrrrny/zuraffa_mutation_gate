@@ -1,8 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:zuraffa_mutation_gate/src/mutation_grade.dart';
-import 'package:zuraffa_mutation_gate/src/scope_namespace.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 void main() {
   late Directory container;
@@ -277,5 +276,44 @@ void main() {
 
     expect(mapped.mutants.single.file, '../sibling/lib/b.dart');
     expect(mapped.survivors.single.line, 3);
+  });
+
+  test('translateManifest leaves a commented <command> untouched and decodes working-directory', () {
+    final root = dir('pkg');
+    dir('sibling/lib');
+    Process.runSync('git', <String>[
+      'init',
+      '-q',
+    ], workingDirectory: container.path);
+    final namespace = ScopeNamespace.of(root, <String>[
+      'lib/a.dart',
+      '../sibling/lib/b.dart',
+    ]);
+
+    const xml =
+        '<mutations version="1.2">\n'
+        '  <files>\n'
+        '    <file>lib/a.dart</file>\n'
+        '  </files>\n'
+        '  <commands>\n'
+        '    <command group="test" working-directory=".">dart test</command>\n'
+        '    <command group="dec" working-directory="lib/&#65;x">run</command>\n'
+        '    <!-- <command working-directory="ghost">kept</command> -->\n'
+        '  </commands>\n'
+        '</mutations>\n';
+
+    final out = namespace.translateManifest(xml);
+
+    // The real commands re-root; `&#65;` is XML-decoded to `A` before toSweep
+    // and the decoded path is re-rooted (an un-decoded raw attribute would map
+    // the literal `&#65;` and re-emit it unchanged).
+    expect(out, contains('working-directory="pkg"'));
+    expect(out, contains('working-directory="pkg/lib/Ax"'));
+    // The commented command is byte-identical (never rewritten).
+    expect(
+      out,
+      contains('<!-- <command working-directory="ghost">kept</command> -->'),
+      reason: 'the commented <command> must be untouched',
+    );
   });
 }

@@ -134,6 +134,38 @@ Future<(int, List<String>)> _measure(
   return (code, lines);
 }
 
+/// A committed git repo at [dir] carrying [files] and [manifest] as its
+/// mutation-scope.xml, with a dependency-free pubspec so a shard worktree's
+/// `dart pub get` needs no network.
+void _committedRepo(
+  Directory dir, {
+  required String manifest,
+  required Map<String, String> files,
+}) {
+  dir.createSync(recursive: true);
+  _git(dir, <String>['init', '-q']);
+  _git(dir, <String>['config', 'user.email', 't@t']);
+  _git(dir, <String>['config', 'user.name', 't']);
+  _write(
+    dir,
+    'pubspec.yaml',
+    "name: pkg\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
+  );
+  files.forEach((relative, content) => _write(dir, relative, content));
+  _write(dir, 'mutation-scope.xml', manifest);
+  _git(dir, <String>['add', '-A']);
+  _git(dir, <String>['commit', '-qm', 'base']);
+}
+
+/// A manifest that scopes an `<include>` glob and names no explicit file, so
+/// the scope resolves through the auto path.
+String _includeManifest(String glob) =>
+    '<mutations version="1.2">\n'
+    '  <files>\n'
+    '    <include>$glob</include>\n'
+    '  </files>\n'
+    '</mutations>\n';
+
 /// A [Stdout] that only collects what the gate writes, so a test can assert a
 /// diagnostic without printing it.
 final class _CapturedStdout implements Stdout {
@@ -290,6 +322,86 @@ void main() {
     expect(File('${artifact(0)}/mutation-run.head').existsSync(), isTrue);
     expect(File('${artifact(0)}/mutation-shard-files').existsSync(), isTrue);
     expect(lines.join('\n'), contains('1 mutant(s), 1 killed, 0 undetected'));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('measure-weights accepts a JSON-only dry-run report and writes accurate masses', () async {
+    _write(
+      package,
+      'pubspec.yaml',
+      'name: pkg\n'
+          "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
+          'dev_dependencies:\n'
+          '  test: ^1.31.1\n'
+          '  zuraffa_mutation_test: any\n',
+    );
+    _write(
+      package,
+      'lib/a.dart',
+      'int f(bool x) {\n  if (x) {\n    return 1;\n  }\n  return 0;\n}\n',
+    );
+    _write(package, 'lib/b.dart', '// barrel\n');
+    _write(
+      package,
+      'test/a_test.dart',
+      "import 'package:test/test.dart';\n"
+          "import 'package:pkg/a.dart';\n"
+          "void main() => test('f', () { expect(f(true), 1); });\n",
+    );
+    _write(
+      package,
+      'mutation-scope.xml',
+      '<mutations version="1.2">'
+          '<files><file>lib/a.dart</file><file>lib/b.dart</file></files>'
+          '<commands><command group="test">dart test</command></commands>'
+          '</mutations>',
+    );
+    final pub = await Process.run(Platform.resolvedExecutable, <String>[
+      'pub',
+      'get',
+      '--offline',
+    ], workingDirectory: package.path);
+    expect(pub.exitCode, 0, reason: '${pub.stdout}${pub.stderr}');
+    _git(package, <String>['add', '-A']);
+    _git(package, <String>['commit', '-qm', 'json fixture']);
+
+    final weightsPath = '${worktreeRoot.path}/weights.txt';
+    final lines = <String>[];
+    final code =
+        await GateCommand(
+          // JSON only: no mutation-test.xunit.xml, so an XML-only census would
+          // call it a missing report (exit 2).
+          drySweepRunner: (String config, String out, String worktree) async {
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test-report.json').writeAsStringSync('''
+{"files": [
+  {"path": "lib/a.dart", "mutations": [
+    {"line": 2, "mutator": "builtin.op.leq", "status": "killed",
+     "original": "  if (x) {", "mutated": "  if (false) {"},
+    {"line": 5, "mutator": "builtin.op.neq", "status": "survived",
+     "original": "  return 0;", "mutated": "  return 1;"}
+  ]},
+  {"path": "lib/b.dart", "mutations": []}
+]}''');
+            return 0;
+          },
+          log: lines.add,
+        ).run(<String>[
+          '--root',
+          package.path,
+          '--config',
+          'mutation-scope.xml',
+          '--measure-weights',
+          weightsPath,
+          '--allow-dirty',
+        ]);
+
+    expect(code, 0, reason: lines.join('\n'));
+    final weights = File(weightsPath).readAsStringSync();
+    expect(weights, contains('lib/a.dart 2'), reason: 'file mass');
+    expect(weights, contains('lib/b.dart 0'), reason: 'a barrel counts 0');
+    expect(weights, contains('# mutant-line lib/a.dart 2 1'));
+    expect(weights, contains('# mutant-span lib/a.dart 2 2'));
+    expect(weights, contains('# mutant-span lib/a.dart 5 5'));
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('measure refuses gate-owned engine args before sweeping', () async {
@@ -928,6 +1040,222 @@ void main() {
         ? 'root can read anything'
         : false,
   );
+
+  test('measure --package resolves an include glob against the package, not the root', () async {
+    final root = Directory.systemTemp.createTempSync('measure_root_');
+    final package = Directory.systemTemp.createTempSync('measure_pkg_');
+    addTearDown(() {
+      if (root.existsSync()) root.deleteSync(recursive: true);
+      if (package.existsSync()) package.deleteSync(recursive: true);
+    });
+    // The root carries a file the package's glob must not match, so a scope
+    // resolved against the root comes up empty.
+    _committedRepo(
+      root,
+      manifest: _manifest,
+      files: {'lib/main.dart': '// main\n'},
+    );
+    // The package's manifest scopes an include glob that matches only its
+    // own files.
+    _committedRepo(
+      package,
+      manifest: _includeManifest('lib/other_*.dart'),
+      files: {'lib/other_a.dart': '// a\n', 'lib/other_b.dart': '// b\n'},
+    );
+    final configs = <String>[];
+    Future<int> runner(String config, String out, String worktree) async {
+      configs.add(config);
+      File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+      return 0;
+    }
+
+    final (code, _) = await _measure(
+      root,
+      worktreeRoot: '${root.path}/sweeps',
+      runner: runner,
+      packages: <String>[package.path],
+      shards: 2,
+      parallel: 2,
+    );
+    expect(
+      code,
+      0,
+      reason: 'the scope must resolve against the package, not the root',
+    );
+    // The run swept (shards emitted configs) and the package's own manifest
+    // — with its include glob — is what was emitted.
+    expect(configs, hasLength(2));
+    final config = File(configs.first).readAsStringSync();
+    expect(config, contains('lib/other_*.dart'));
+    expect(config, isNot(contains('lib/main.dart')));
+  });
+
+  test('measure --package resolves relative --weights against the package, not the root', () async {
+    final root = Directory.systemTemp.createTempSync('measure_root_');
+    final package = Directory.systemTemp.createTempSync('measure_pkg_');
+    addTearDown(() {
+      if (root.existsSync()) root.deleteSync(recursive: true);
+      if (package.existsSync()) package.deleteSync(recursive: true);
+    });
+    // The root carries a MALFORMED weights file at the relative path: the
+    // buggy code reads it from the root and fails to parse it, while the
+    // package carries a valid one.
+    _write(root, 'weights.txt', 'invalid');
+    _committedRepo(
+      root,
+      manifest: _manifest,
+      files: {'lib/main.dart': '// main\n'},
+    );
+    _committedRepo(
+      package,
+      manifest: _manifest,
+      files: {
+        'lib/a.dart': '// a\n',
+        'lib/b.dart': '// b\n',
+        'weights.txt': 'lib/a.dart 3\nlib/b.dart 4\n',
+      },
+    );
+    Future<int> runner(String config, String out, String worktree) async {
+      File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+      return 0;
+    }
+
+    final (code, _) = await _measure(
+      root,
+      worktreeRoot: '${root.path}/sweeps',
+      runner: runner,
+      packages: <String>[package.path],
+      extra: <String>['--weights', 'weights.txt'],
+      shards: 2,
+      parallel: 2,
+    );
+    expect(code, 0, reason: 'the weights file must be read from the package');
+  });
+
+  test(
+    '_cleanWorktree resets a staged mutation before the next sweep',
+    () async {
+      final entryClean = <bool>[];
+      String? worktree;
+      Future<int> runner(String config, String out, String wt) async {
+        worktree = wt;
+        entryClean.add(
+          _git(Directory(wt), <String>['status', '--porcelain']).isEmpty,
+        );
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+        return 0;
+      }
+
+      // Run 1 creates the shard worktree and its report (the fake does not
+      // touch the tree).
+      var (code, _) = await _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        runner: runner,
+        shards: 1,
+        parallel: 1,
+      );
+      expect(code, 0);
+      expect(worktree, isNotNull);
+      // Dirty the reused worktree the way a killed sweep would leave it: a
+      // staged mutation that `git checkout -- .` alone would not revert.
+      _write(Directory(worktree!), 'lib/a.dart', '// a\nstaged mutation\n');
+      _git(Directory(worktree!), <String>['add', 'lib/a.dart']);
+      expect(
+        _git(Directory(worktree!), <String>['status', '--porcelain']),
+        isNotEmpty,
+      );
+      // Run 2, forced, reuses the worktree: the cleanup before the sweep must
+      // reset the staged change so the sweep starts clean.
+      entryClean.clear();
+      (code, _) = await _measure(
+        package,
+        worktreeRoot: worktreeRoot.path,
+        runner: runner,
+        extra: <String>['--force'],
+        shards: 1,
+        parallel: 1,
+      );
+      expect(code, 0);
+      expect(
+        entryClean.single,
+        isTrue,
+        reason: 'the staged mutation must be reset before the sweep',
+      );
+    },
+  );
+
+  test('_sweepShard translates a cross-package manifest and runs from the namespace root', () async {
+    final tmp = Directory.systemTemp.createTempSync('measure_xpkg_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final repo = Directory('${tmp.path}/repo')..createSync();
+    _committedRepo(
+      repo,
+      manifest:
+          '<mutations version="1.2">\n'
+          '  <files>\n'
+          '    <file>lib/a.dart</file>\n'
+          '    <file>../sibling/lib/s.dart</file>\n'
+          '  </files>\n'
+          '</mutations>\n',
+      files: {'lib/a.dart': '// a\n'},
+    );
+    final sibling = Directory('${tmp.path}/sibling')
+      ..createSync(recursive: true);
+    _write(sibling, 'lib/s.dart', '// s\n');
+    // The worktree root is the sibling directory, so the namespace's fold of
+    // the escaped `../sibling` entry lands on the real sibling.
+    final worktreeRoot = tmp;
+    final configs = <String>[];
+    final cwds = <String>[];
+    Future<int> runner(String config, String out, String worktree) async {
+      configs.add(config);
+      cwds.add(worktree);
+      File('$out/mutation-test.xunit.xml').writeAsStringSync(_report());
+      return 0;
+    }
+
+    final (code, _) = await _measure(
+      repo,
+      worktreeRoot: worktreeRoot.path,
+      runner: runner,
+      shards: 1,
+      parallel: 1,
+    );
+    expect(code, 0);
+    expect(configs, hasLength(1));
+    final config = File(configs.single).readAsStringSync();
+    // The emitted manifest must not carry a `..` segment.
+    expect(config, isNot(contains('..')));
+    // The sweep ran from the translated namespace root, and every entry in
+    // the config it was given resolves there to the right file: the package
+    // file in the shard worktree (the head copy) and the sibling in place.
+    final root = cwds.single;
+    final entries = RegExp(r'<file>([^<]+)</file>')
+        .allMatches(config)
+        .map((m) => m.group(1)!)
+        .toList();
+    expect(entries, hasLength(2));
+    final resolved = {for (final entry in entries) File('$root/$entry').path};
+    final shardWorktree = '${tmp.path}/repo-0';
+    expect(
+      resolved,
+      contains('$shardWorktree/lib/a.dart'),
+      reason: 'the package entry must resolve into the shard worktree',
+    );
+    expect(
+      resolved,
+      contains('${tmp.path}/sibling/lib/s.dart'),
+      reason: 'the sibling entry must resolve to the real sibling',
+    );
+    expect(
+      resolved,
+      isNot(contains('${repo.path}/lib/a.dart')),
+      reason: 'the sweep must not run against the main checkout copy',
+    );
+  });
 }
 
 /// A [Stdout] that records every member the shard-log tee may forward, so a

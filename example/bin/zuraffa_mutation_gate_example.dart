@@ -79,13 +79,6 @@ Future<void> _runReq(
 ) async {
   try {
     await body();
-    if (id == 'REQ-03') {
-      results.add(id);
-      stdout.writeln(
-        '[WORKAROUND arrrrny/zuraffa_mutation_gate#97] $id: $title',
-      );
-      return;
-    }
     results.add(id);
     stdout.writeln('[PASS] $id: $title');
   } on Object catch (error, stackTrace) {
@@ -231,6 +224,7 @@ Future<void> _req01() async {
     '.zorphy.dart',
     '.g.dart',
     '.zfa.dart',
+    '.freezed.dart',
   ], 'generatedSuffixes');
   _expect(
     MutationScope.isGenerated('lib/src/foo.zorphy.dart'),
@@ -599,43 +593,58 @@ Future<void> _req03() async {
 </mutations>
 ''';
   final scope = MutationScope.parse(scopeXml);
-  // WORKAROUND(shard-plan-interior-span-gap): https://github.com/arrrrny/zuraffa_mutation_gate/issues/97 — .workarounds/shard-plan-interior-span-gap/workaround.md
-  // WORKAROUND(arrrrny/zuraffa_mutation_gate#97): add zero-mass anchor at line 15 because ShardPlan._divide refuses interior cuts when reach < next census line.
   final bigWeights = MutationWeights.parse('''
 lib/big.dart 20
 lib/small.dart 4
 # mutant-line lib/big.dart 5 6
 # mutant-line lib/big.dart 10 4
 # mutant-line lib/big.dart 12 4
-# mutant-line lib/big.dart 15 0
 # mutant-line lib/big.dart 18 6
 # mutant-span lib/big.dart 5 5
 # mutant-span lib/big.dart 10 15
 # mutant-span lib/big.dart 12 12
-# mutant-span lib/big.dart 15 15
 # mutant-span lib/big.dart 18 18
 # mutant-line lib/small.dart 1 4
 # mutant-span lib/small.dart 1 1
 ''');
 
-  // Verify the tracked gap (#97) still reproduces without the line-15 anchor.
-  _expectThrows<FormatException>(
-    () => ShardPlan.partition(
-      files: const <String>['lib/big.dart', 'lib/small.dart'],
-      count: 3,
-      weights: const <String, int>{'lib/big.dart': 20, 'lib/small.dart': 4},
-      lineWeights: const <String, Map<int, int>>{
-        'lib/big.dart': <int, int>{5: 6, 10: 4, 12: 4, 18: 6},
-        'lib/small.dart': <int, int>{1: 4},
-      },
-      lineSpans: const <String, Map<int, int>>{
-        'lib/big.dart': <int, int>{5: 5, 10: 15, 12: 12, 18: 18},
-        'lib/small.dart': <int, int>{1: 1},
-      },
-      budget: 10,
-    ),
-    'unanchored interior span gap reproduces (#97)',
+  // #97 fixed (PR #99): the unanchored interior span 10..15 splits cleanly and
+  // is assigned as a whole range ending at line 15; no line-15 anchor needed.
+  final unanchored = ShardPlan.partition(
+    files: const <String>['lib/big.dart', 'lib/small.dart'],
+    count: 3,
+    weights: const <String, int>{'lib/big.dart': 20, 'lib/small.dart': 4},
+    lineWeights: const <String, Map<int, int>>{
+      'lib/big.dart': <int, int>{5: 6, 10: 4, 12: 4, 18: 6},
+      'lib/small.dart': <int, int>{1: 4},
+    },
+    lineSpans: const <String, Map<int, int>>{
+      'lib/big.dart': <int, int>{5: 5, 10: 15, 12: 12, 18: 18},
+      'lib/small.dart': <int, int>{1: 1},
+    },
+    budget: 10,
   );
+  final unanchoredUnits = <ShardUnit>[
+    for (final shard in unanchored.units) ...shard,
+  ];
+  final span1015 = unanchoredUnits.where(
+    (u) =>
+        u.file == 'lib/big.dart' && u.isRange && u.begin == 10 && u.end == 15,
+  );
+  _expect(
+    span1015.isNotEmpty,
+    'unanchored interior span 10..15 assigned whole as a range ending at line 15',
+  );
+  for (final u in unanchoredUnits.where(
+    (u) => u.file == 'lib/big.dart' && u.isRange,
+  )) {
+    final cutsInsideSpan =
+        (u.end! >= 10 && u.end! < 15) || (u.begin! > 10 && u.begin! <= 15);
+    _expect(
+      !cutsInsideSpan,
+      'range ${u.label} must not cut across span 10..15',
+    );
+  }
 
   final planA = ShardPlan.partition(
     files: const <String>['lib/big.dart', 'lib/small.dart'],
@@ -1776,16 +1785,11 @@ Future<void> _req09() async {
     if (bodyFileIndex >= 0 && bodyFileIndex + 1 < args.length) {
       tempFilesToClean.add(args[bodyFileIndex + 1]);
     }
-    if (args.length >= 2 && args[0] == 'issue' && args[1] == 'list') {
-      final hasNumber = args.contains('number,body');
-      final payload = hasNumber
-          ? <Map<String, Object?>>[
-              <String, Object?>{'number': 42, 'body': '$marker\nexisting'},
-            ]
-          : <Map<String, Object?>>[
-              <String, Object?>{'body': '$marker\nexisting'},
-            ];
-      return ProcessResult(1, 0, jsonEncode(payload), '');
+    if (args.isNotEmpty && args[0] == 'api') {
+      final page = <Map<String, Object?>>[
+        <String, Object?>{'number': 42, 'body': '$marker\nexisting'},
+      ];
+      return ProcessResult(1, 0, jsonEncode(<Object?>[page]), '');
     }
     return ProcessResult(1, 0, '', '');
   }
@@ -1796,17 +1800,11 @@ Future<void> _req09() async {
     final markers = await ghBackend.openMarkers(survivorIssueLabel);
     _expect(markers.contains(marker), 'GhSurvivorIssueBackend reads markers');
     _expectListEqual(calls.last, const <String>[
-      'issue',
-      'list',
-      '--label',
-      'mutation-survivor',
-      '--state',
-      'open',
-      '--limit',
-      '1000',
-      '--json',
-      'body',
-    ], 'gh issue list argv');
+      'api',
+      '--paginate',
+      '--slurp',
+      'repos/{owner}/{repo}/issues?state=open&labels=mutation-survivor&per_page=100',
+    ], 'gh api listing argv');
 
     await ghBackend.create(
       title: firstIssue.title,
@@ -1858,7 +1856,7 @@ Future<void> _req09() async {
     await failingBackend.openMarkers(survivorIssueLabel);
     throw StateError('expected StateError on failing gh');
   } on StateError catch (error) {
-    _expect(error.message.contains('gh issue list failed'), 'StateError text');
+    _expect(error.message.contains('gh api failed'), 'StateError text');
   }
 }
 

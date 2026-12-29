@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
@@ -29,6 +31,59 @@ const _unproven = '''
   </testsuite>
 </testsuites>
 ''';
+
+/// One entry of the engine's JSON `mutants` list, in the exact shape
+/// `zuraffa_mutation_test` 2.0.x writes (`id/file/line/startOffset/endOffset/
+/// ruleId/replacementIndex/original/mutated/status/elapsedMs`). Note there is
+/// no `detail` key unless one is passed — the shape that exposes the mapping
+/// bug, because the gate's `_mutant` reads only `entry['detail']`.
+Map<String, Object?> _mutantJson({
+  required String file,
+  required int line,
+  required String ruleId,
+  required String original,
+  required String mutated,
+  required String status,
+  String? detail,
+}) {
+  final map = <String, Object?>{
+    'id': 0,
+    'file': file,
+    'line': line,
+    'startOffset': 0,
+    'endOffset': original.length,
+    'ruleId': ruleId,
+    'replacementIndex': 0,
+    'original': original,
+    'mutated': mutated,
+    'status': status,
+    'elapsedMs': 0,
+  };
+  if (detail != null) map['detail'] = detail;
+  return map;
+}
+
+/// A faithful `zuraffa_mutation_test` 2.0.x JSON report (the engine's real
+/// shape: a `files` count list plus a top-level `mutants` list). The `files`
+/// entries carry counts and no `mutations` key, so the gate reads the mutants
+/// from the top-level list — exactly as the engine emits it.
+String _jsonReport(List<Map<String, Object?>> mutants) =>
+    jsonEncode(<String, Object?>{
+      'schemaVersion': 1,
+      'toolVersion': '2.0.7',
+      'files': [
+        for (final m in mutants)
+          {
+            'path': m['file'],
+            'total': 1,
+            'detected': 0,
+            'undetected': m['status'] == 'undetected' ? 1 : 0,
+            'timeout': m['status'] == 'timeout' ? 1 : 0,
+            'notCovered': m['status'] == 'notCovered' ? 1 : 0,
+          },
+      ],
+      'mutants': mutants,
+    });
 
 void main() {
   group('MutationGrade', () {
@@ -206,6 +261,126 @@ void main() {
           'mutator': 'builtin.arith.add',
         },
       ]);
+    });
+  });
+
+  group('JsonMutationReport — #109 detail synthesis and blocked', () {
+    test('JSON original/mutated (no detail) synthesize MutantResult.detail and renderOne shows was/now', () {
+      // The engine writes `original`/`mutated` and no `detail`; the gate must
+      // synthesize the same 'Original line: ...\nMutation: ...' detail that
+      // renderOne and _mutantSpanEnd already parse.
+      final report = JsonMutationReport.parse(
+        _jsonReport([
+          _mutantJson(
+            file: 'lib/a.dart',
+            line: 3,
+            ruleId: 'builtin.op.leq',
+            original: 'int x = 1;',
+            mutated: 'int x = 2;',
+            status: 'undetected',
+          ),
+        ]),
+      );
+
+      final mutant = report.grade.mutants.single;
+      expect(mutant.detail, 'Original line: int x = 1;\nMutation: int x = 2;');
+
+      final rendered = MutationSurvey.renderOne(mutant);
+      expect(rendered, contains('was: int x = 1;'));
+      expect(rendered, contains('now: int x = 2;'));
+    });
+
+    test(
+      'explicit detail wins over original/mutated when both are present',
+      () {
+        final report = JsonMutationReport.parse(
+          _jsonReport([
+            _mutantJson(
+              file: 'lib/a.dart',
+              line: 3,
+              ruleId: 'builtin.op.leq',
+              original: 'int x = 1;',
+              mutated: 'int x = 2;',
+              status: 'undetected',
+              detail: 'explicit failure body',
+            ),
+          ]),
+        );
+
+        expect(report.grade.mutants.single.detail, 'explicit failure body');
+      },
+    );
+
+    test('JSON timeout/notCovered set blocked and blockedCount; undetected stays unblocked', () {
+      final report = JsonMutationReport.parse(
+        _jsonReport([
+          _mutantJson(
+            file: 'lib/a.dart',
+            line: 1,
+            ruleId: 'm1',
+            original: 'a',
+            mutated: 'b',
+            status: 'timeout',
+          ),
+          _mutantJson(
+            file: 'lib/a.dart',
+            line: 2,
+            ruleId: 'm2',
+            original: 'c',
+            mutated: 'd',
+            status: 'notCovered',
+          ),
+          _mutantJson(
+            file: 'lib/a.dart',
+            line: 3,
+            ruleId: 'm3',
+            original: 'e',
+            mutated: 'f',
+            status: 'undetected',
+          ),
+        ]),
+      );
+      final byLine = {for (final m in report.grade.mutants) m.line!: m};
+      expect(byLine[1]!.blocked, isTrue);
+      expect(byLine[2]!.blocked, isTrue);
+      expect(byLine[3]!.blocked, isFalse);
+      expect(report.grade.blockedCount, 2);
+      expect(report.grade.toJson()['blocked'], 2);
+    });
+
+    test('xunit error=timeout sets blocked; failure=undetected does not', () {
+      const xml = '''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:1" name="builtin.op.leq"><error type="timeout" message="timed out"/></testcase>
+  <testcase classname="lib/a.dart:2" name="builtin.op.gt"><failure type="undetected" message="survived"/></testcase>
+</testsuite></testsuites>
+''';
+      final grade = MutationGrade.parse(xml);
+      final byLine = {for (final m in grade.mutants) m.line!: m};
+      expect(byLine[1]!.blocked, isTrue);
+      expect(byLine[2]!.blocked, isFalse);
+    });
+
+    test('a blocked mutant is still not killed and still counts as a survivor (survived semantics unchanged)', () {
+      final report = JsonMutationReport.parse(
+        _jsonReport([
+          _mutantJson(
+            file: 'lib/a.dart',
+            line: 1,
+            ruleId: 'm1',
+            original: 'a',
+            mutated: 'b',
+            status: 'timeout',
+          ),
+        ]),
+      );
+      final mutant = report.grade.mutants.single;
+      expect(mutant.blocked, isTrue);
+      expect(mutant.killed, isFalse);
+      expect(mutant.excluded, isFalse);
+      expect(mutant.survived, isTrue);
+      expect(report.grade.survivors, [mutant]);
+      expect(report.grade.passed, isFalse);
     });
   });
 }

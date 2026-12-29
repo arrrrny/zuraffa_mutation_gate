@@ -28,6 +28,7 @@
     <file>lib/src/gate_command.dart</file>
     <file>lib/src/gate_command/aggregate.dart</file>
     <file>lib/src/gate_command/auto_scope.dart</file>
+    <file>lib/src/gate_command/certify.dart</file>
     <file>lib/src/gate_command/delta.dart</file>
     <file>lib/src/gate_command/init.dart</file>
     <file>lib/src/gate_command/issues.dart</file>
@@ -38,10 +39,12 @@
     <file>lib/src/gate_command/measure_worktree.dart</file>
     <file>lib/src/gate_command/measure_weights.dart</file>
     <file>lib/src/gate_command/packages.dart</file>
+    <file>lib/src/gate_command/packages_manifest.dart</file>
     <file>lib/src/gate_command/parser.dart</file>
     <file>lib/src/gate_command/process.dart</file>
     <file>lib/src/gate_command/ratchet.dart</file>
     <file>lib/src/gate_command/run_command.dart</file>
+    <file>lib/src/gate_command/run_federated.dart</file>
     <file>lib/src/gate_command/shard_plan.dart</file>
     <file>lib/src/gate_command/survey.dart</file>
     <file>lib/src/gate_command/sync.dart</file>
@@ -58,6 +61,7 @@
     <file>lib/src/shard_plan.dart</file>
     <file>lib/src/survivor_issues.dart</file>
     <file>lib/src/workspace.dart</file>
+    <file>lib/src/xml_mask.dart</file>
   </files>
   <!--
     Equivalent-mutant proofs. Each regex names the exact source region whose
@@ -128,10 +132,6 @@
     <regex pattern="depth &lt;= 0"/>
     <regex pattern="int minKillRate = 100,"/>
     <regex pattern="root == '\.' \|\|"/>
-    <!-- `'</commands>'.length` is 11 whatever the bytes: the mutation rewrites
-         the literal to `'<*commands>'`, which has the SAME length, so the
-         substring bound is unchanged and no test can distinguish it. -->
-    <regex pattern="'&lt;/commands&gt;'\.length"/>
     <!-- `'</files>'.length` is 8 whatever the bytes, for the same reason: the
          mutation rewrites the literal to `'<*files>'`, which is the SAME
          length, so the inner span of the block is unchanged. -->
