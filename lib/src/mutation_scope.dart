@@ -154,9 +154,8 @@ final class MutationScope {
       raw,
       (String path, String entry) => wanted.contains(path) ? entry : null,
     );
-    // A manifest scoped only by `<include>` globs or `<directories>` carries no
-    // `<files>` block; mutation_test 2.x reads `<files>` not `<include>`, so
-    // emit the kept files concretely and drop the globs instead of the slice.
+    // A manifest scoped only by `<include>`/`<directories>` has no `<files>`
+    // block; mutation_test 2.x reads `<files>`, so emit concrete entries.
     final scoped = explicitFiles.isEmpty
         ? _materializeFileEntries(filtered, wanted)
         : filtered;
@@ -186,10 +185,8 @@ final class MutationScope {
   }
 
   /// Replaces the `<include>` / `<directories>` scope elements of [xml] with a
-  /// concrete `<files>` block listing [wanted], sorted and escaped.
-  /// `zuraffa_mutation_test` 2.x reads `<files>` not `<include>`; a subset
-  /// that kept the globs would sweep the whole glob, so callers must pass a
-  /// manifest with no `<files>` block ([MutationScope.explicitFiles] empty).
+  /// concrete sorted `<files>` block; `zuraffa_mutation_test` 2.x reads
+  /// `<files>` not `<include>`, so a glob-only subset is materialized.
   String _materializeFileEntries(String xml, Set<String> wanted) {
     final withoutScopeElements = replaceMasked(
       xml,
@@ -358,9 +355,8 @@ final class MutationScope {
       for (final element in document.findAllElements('include'))
         if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
     ];
-    // `<directories><directory>` scopes the same way an include glob does in
-    // mutation_test 2.x: a directory is swept recursively, so it becomes
-    // `<dir>/**` with any trailing separator stripped.
+    // `<directories><directory>` scopes like an include glob in mutation_test
+    // 2.x: a directory recurses, becoming `<dir>/**` (trailing `/` stripped).
     for (final container in document.findAllElements('directories')) {
       for (final element in container.findElements('directory')) {
         final directory = normalizePath(element.innerText.trim())
@@ -453,9 +449,8 @@ final class MutationScope {
   /// `includeGenerated` is false (the default), even when it exists on disk:
   /// a sweep never mutates builder output.
   ///
-  /// Resolved against the filesystem rather than against a `lib/` scan, because
-  /// a repo-root manifest names paths from the repo root (`zorphy/lib/...`)
-  /// while the package that runs the gate may sit in a subdirectory.
+  /// Resolved against the filesystem rather than a `lib/` scan: a repo-root
+  /// manifest names paths from the repo root while the gate may sit in a subdir.
   List<String> resolveOnDisk() {
     final resolved = <String>[
       for (final file in explicitFiles.map(normalizePath))
