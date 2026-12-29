@@ -284,6 +284,8 @@ extension _GateCommandRun4 on GateCommand {
               minKillRate: minKillRate,
               json: options.flag('json'),
               failFast: options.flag('fail-fast'),
+              strict: options.flag('strict'),
+              weights: weights,
               commandTimeout: commandTimeout,
               checkoutRoot: root,
               runner: sweep,

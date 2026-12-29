@@ -3092,6 +3092,189 @@ ${rows.join('\n')}
         1,
       );
     });
+
+    test('grades a JSON-only per-package report instead of calling it a missing xunit', () async {
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(File(config).readAsStringSync())
+            .map((RegExpMatch m) => m.group(1)!)
+            .toList();
+        final mutants = files
+            .map(
+              (String f) =>
+                  '{"file": "$f", "line": 1, "ruleId": "builtin.op.leq", '
+                  '"status": "killed"}',
+            )
+            .join(', ');
+        // JSON only: no mutation-test.xunit.xml at all.
+        File('$out/mutation-test-report.json').writeAsStringSync(
+          '{"files": [${files.map((String f) => '{"path": "$f"}').join(', ')}], '
+          '"mutants": [$mutants]}',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: (_) {},
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'json-out']);
+
+      expect(code, 0, reason: 'a JSON report is a report, not a missing xunit');
+    });
+
+    test(
+      'fails a federated package with a zero-mutant file under --strict',
+      () async {
+        wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/b.dart</file>
+  </files>
+  <commands>
+    <command group="test">dart test</command>
+  </commands>
+  <package root="." test-command="dart test -j 2"/>
+</mutations>
+''');
+        Future<int> runner(String config, String out, String package) async {
+          Directory(out).createSync(recursive: true);
+          // lib/a.dart mutated; lib/b.dart produced no mutant row.
+          File('$out/mutation-test.xunit.xml').writeAsStringSync('''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:1" name="builtin.op.leq"/>
+</testsuite></testsuites>
+''');
+          return 0;
+        }
+
+        final lenient = await GateCommand(
+          sweepRunner: runner,
+          log: (_) {},
+        ).run(<String>['--run', 'mutation-scope.xml', '--out', 'strict-out']);
+        expect(
+          lenient,
+          0,
+          reason:
+              'without --strict a zero-mutant file is a warning, not a failure',
+        );
+
+        final strict = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+          <String>[
+            '--run',
+            'mutation-scope.xml',
+            '--out',
+            'strict-out',
+            '--strict',
+          ],
+        );
+        expect(
+          strict,
+          1,
+          reason: '--strict must fail a scoped file that produced no mutant',
+        );
+      },
+    );
+
+    test('returns exit 3 when a federated sweep completes fewer mutants than planned', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>lib/b.dart</file>
+  </files>
+  <commands>
+    <command group="test">dart test</command>
+  </commands>
+  <package root="." test-command="dart test -j 2"/>
+</mutations>
+''');
+      wsWrite(
+        'mutation-weights.txt',
+        '# Mutant-mass weights for zmutation_gate\n'
+            'lib/a.dart 5\n'
+            'lib/b.dart 5\n',
+      );
+      Future<int> runner(String config, String out, String package) async {
+        Directory(out).createSync(recursive: true);
+        // 3 of the planned 10 mutants ran: a partial sweep, not a pass.
+        File('$out/mutation-test.xunit.xml').writeAsStringSync('''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:1" name="builtin.op.leq"/>
+  <testcase classname="lib/a.dart:2" name="builtin.op.leq"/>
+  <testcase classname="lib/a.dart:3" name="builtin.op.leq"/>
+</testsuite></testsuites>
+''');
+        return 0;
+      }
+
+      final code = await GateCommand(sweepRunner: runner, log: (_) {}).run(
+        <String>[
+          '--run',
+          'mutation-scope.xml',
+          '--out',
+          'incomplete-out',
+          '--weights',
+          'mutation-weights.txt',
+        ],
+      );
+
+      expect(
+        code,
+        3,
+        reason: 'planned 10, completed 3 must be INCOMPLETE (exit 3)',
+      );
+    });
+
+    test('preserves the source manifest per-package timeout without --command-timeout', () async {
+      wsWrite('mutation-scope.xml', '''
+<mutations version="1.2">
+  <files>
+    <file>lib/a.dart</file>
+    <file>packages/foo/lib/a.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="1800">dart test -j 2</command>
+    <command group="test" expected-return="0" working-directory="packages/foo" timeout="1800">flutter test --concurrency=2</command>
+  </commands>
+  <package root="." test-command="dart test -j 2"/>
+  <package root="packages/foo" test-command="flutter test --concurrency=2"/>
+</mutations>
+''');
+      final manifests = <String, String>{};
+      Future<int> runner(String config, String out, String package) async {
+        manifests[package] = File(config).readAsStringSync();
+        Directory(out).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(File(config).readAsStringSync())
+            .map((RegExpMatch m) => m.group(1)!)
+            .toList();
+        File('$out/mutation-test.xunit.xml').writeAsStringSync(
+          '<testsuites><testsuite>'
+          '${files.map((String f) => '<testcase classname="$f:1" name="m"/>').join()}'
+          '</testsuite></testsuites>',
+        );
+        return 0;
+      }
+
+      final code = await GateCommand(
+        sweepRunner: runner,
+        log: (_) {},
+      ).run(<String>['--run', 'mutation-scope.xml', '--out', 'timeout-out']);
+
+      expect(code, 0);
+      expect(manifests.keys, <String>['.', 'packages/foo']);
+      for (final entry in manifests.entries) {
+        expect(
+          entry.value,
+          contains('timeout="1800"'),
+          reason:
+              '${entry.key}: the source manifest own per-package timeout '
+              'must survive when --command-timeout is omitted',
+        );
+      }
+    });
   });
   group('CLI surface', () {
     test('the parser documents every option it offers', () {
@@ -4411,7 +4594,7 @@ Future<void> main() async {
       );
 
       expect(code, 2);
-      expect(err, contains('sweep exited 4 and wrote no xunit report'));
+      expect(err, contains('sweep exited 4 and wrote no xunit or JSON report'));
     });
 
     test('a package report that is not a report is named', () async {
@@ -6486,7 +6669,7 @@ Future<void> main() async {
 
       expect(code, 2);
       expect(ran, <String>['.', 'packages/foo']);
-      expect(err, contains('sweep exited 1 and wrote no xunit report'));
+      expect(err, contains('sweep exited 1 and wrote no xunit or JSON report'));
     });
 
     test('--fail-fast stops at the first failed package', () async {
@@ -6616,7 +6799,7 @@ Future<void> main() async {
       final failures = (document['failures'] as List)
           .cast<Map<String, Object?>>();
       expect(failures.single['package'], '.');
-      expect(failures.single['reason'], contains('no xunit report'));
+      expect(failures.single['reason'], contains('no xunit or JSON report'));
     });
 
     test('a failed package is named in the federated document', () async {

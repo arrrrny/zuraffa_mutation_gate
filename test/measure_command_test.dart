@@ -292,6 +292,86 @@ void main() {
     expect(lines.join('\n'), contains('1 mutant(s), 1 killed, 0 undetected'));
   }, timeout: const Timeout(Duration(minutes: 2)));
 
+  test('measure-weights accepts a JSON-only dry-run report and writes accurate masses', () async {
+    _write(
+      package,
+      'pubspec.yaml',
+      'name: pkg\n'
+          "environment:\n  sdk: '>=3.13.0 <4.0.0'\n"
+          'dev_dependencies:\n'
+          '  test: ^1.31.1\n'
+          '  zuraffa_mutation_test: any\n',
+    );
+    _write(
+      package,
+      'lib/a.dart',
+      'int f(bool x) {\n  if (x) {\n    return 1;\n  }\n  return 0;\n}\n',
+    );
+    _write(package, 'lib/b.dart', '// barrel\n');
+    _write(
+      package,
+      'test/a_test.dart',
+      "import 'package:test/test.dart';\n"
+          "import 'package:pkg/a.dart';\n"
+          "void main() => test('f', () { expect(f(true), 1); });\n",
+    );
+    _write(
+      package,
+      'mutation-scope.xml',
+      '<mutations version="1.2">'
+          '<files><file>lib/a.dart</file><file>lib/b.dart</file></files>'
+          '<commands><command group="test">dart test</command></commands>'
+          '</mutations>',
+    );
+    final pub = await Process.run(Platform.resolvedExecutable, <String>[
+      'pub',
+      'get',
+      '--offline',
+    ], workingDirectory: package.path);
+    expect(pub.exitCode, 0, reason: '${pub.stdout}${pub.stderr}');
+    _git(package, <String>['add', '-A']);
+    _git(package, <String>['commit', '-qm', 'json fixture']);
+
+    final weightsPath = '${worktreeRoot.path}/weights.txt';
+    final lines = <String>[];
+    final code =
+        await GateCommand(
+          // JSON only: no mutation-test.xunit.xml, so an XML-only census would
+          // call it a missing report (exit 2).
+          drySweepRunner: (String config, String out, String worktree) async {
+            Directory(out).createSync(recursive: true);
+            File('$out/mutation-test-report.json').writeAsStringSync('''
+{"files": [
+  {"path": "lib/a.dart", "mutations": [
+    {"line": 2, "mutator": "builtin.op.leq", "status": "killed",
+     "original": "  if (x) {", "mutated": "  if (false) {"},
+    {"line": 5, "mutator": "builtin.op.neq", "status": "survived",
+     "original": "  return 0;", "mutated": "  return 1;"}
+  ]},
+  {"path": "lib/b.dart", "mutations": []}
+]}''');
+            return 0;
+          },
+          log: lines.add,
+        ).run(<String>[
+          '--root',
+          package.path,
+          '--config',
+          'mutation-scope.xml',
+          '--measure-weights',
+          weightsPath,
+          '--allow-dirty',
+        ]);
+
+    expect(code, 0, reason: lines.join('\n'));
+    final weights = File(weightsPath).readAsStringSync();
+    expect(weights, contains('lib/a.dart 2'), reason: 'file mass');
+    expect(weights, contains('lib/b.dart 0'), reason: 'a barrel counts 0');
+    expect(weights, contains('# mutant-line lib/a.dart 2 1'));
+    expect(weights, contains('# mutant-span lib/a.dart 2 2'));
+    expect(weights, contains('# mutant-span lib/a.dart 5 5'));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test('measure refuses gate-owned engine args before sweeping', () async {
     var swept = false;
     final err = StringBuffer();

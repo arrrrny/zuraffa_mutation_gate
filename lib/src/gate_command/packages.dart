@@ -160,6 +160,8 @@ extension _GateCommandPackages1 on GateCommand {
     int? commandTimeout,
     required String checkoutRoot,
     required SweepRunner runner,
+    bool strict = false,
+    MutationWeights? weights,
   }) async {
     final fallback = WorkspacePackage(
       root: '.',
@@ -182,6 +184,20 @@ extension _GateCommandPackages1 on GateCommand {
     var worst = 0;
     final verdicts = <Map<String, Object?>>[];
     final failures = <Map<String, Object?>>[];
+
+    // The source manifest's own per-package <command timeout>, keyed by
+    // working-directory; the synthesized manifest must not replace it with the
+    // 900 default when --command-timeout is omitted. An unreadable manifest
+    // yields no timeouts, and the per-package manifests fall back to 900.
+    Map<String, int> manifestTimeouts = const <String, int>{};
+    try {
+      manifestTimeouts = _manifestCommandTimeouts(
+        File(_rooted(checkoutRoot, configPath)).readAsStringSync(),
+      );
+    } on FileSystemException {
+      // The sweep reads the same manifest through its own path and fails there
+      // too; the per-package manifests fall back to the default.
+    }
 
     /// Emits the one JSON document (when asked), then answers [code].
     ///
@@ -214,6 +230,7 @@ extension _GateCommandPackages1 on GateCommand {
             packageFiles,
             exclusions: scope.exclusions,
             commandTimeout: commandTimeout,
+            manifestTimeout: manifestTimeouts[package.root],
           ),
         );
       final exit = await runner(
@@ -221,42 +238,83 @@ extension _GateCommandPackages1 on GateCommand {
         dir,
         root == '.' ? checkoutRoot : _rooted(checkoutRoot, root),
       );
-      final report = _findReport(dir);
+      // The JSON report names every swept file (zero-mutant ones included), so
+      // --strict and INCOMPLETE see the whole scope; else grade the xunit rows.
+      final jsonReport = _findJsonReport(dir);
+      final report = jsonReport ?? _findReport(dir);
       if (report == null) {
         stderr.writeln(
           'mutation_gate: ${package.root} sweep exited $exit and wrote no '
-          'xunit report under $dir',
+          'xunit or JSON report under $dir',
         );
         failures.add(<String, Object?>{
           'package': package.root,
           'exit': exit,
-          'reason': 'wrote no xunit report',
+          'reason': 'wrote no xunit or JSON report',
         });
         if (worst < 2) worst = 2;
         if (failFast) return settle(2);
         continue;
       }
-      final grade = _tryRows(report.readAsStringSync());
-      if (grade == null) {
-        stderr.writeln(
-          'mutation_gate: ${report.path} is not a mutation_test report',
+      MutationGrade graded;
+      if (jsonReport != null) {
+        final parsed = JsonMutationReport.parse(
+          jsonReport.readAsStringSync(),
+          origin: jsonReport.path,
         );
+        // An unlisted scoped file was not swept (a zero-mutant file for --strict).
+        final scoped = <String>[
+          for (final file in packageFiles) _under(package.root, file),
+        ];
+        final listed = parsed.files.map(MutationScope.normalizePath).toSet();
+        graded = MutationGrade(
+          mutants: parsed.grade.mutants,
+          zeroMutantFiles: [
+            for (final file in scoped)
+              if (!listed.contains(MutationScope.normalizePath(file))) file,
+          ]..sort(),
+        );
+      } else {
+        final source = report.readAsStringSync();
+        final parsed = _tryRows(source);
+        if (parsed == null) {
+          stderr.writeln(
+            'mutation_gate: ${report.path} is not a mutation_test report',
+          );
+          failures.add(<String, Object?>{
+            'package': package.root,
+            'exit': exit,
+            'reason': 'not a mutation_test report: ${report.path}',
+          });
+          if (worst < 2) worst = 2;
+          if (failFast) return settle(2);
+          continue;
+        }
+        graded = parsed.withScope(<String>[
+          for (final file in packageFiles) _under(package.root, file),
+        ]);
+      }
+      // Issue #93: a sweep short of the plan is INCOMPLETE (exit 3), never a
+      // kill-rate failure and never a pass.
+      final planned = plannedMutants(packageFiles, weights);
+      final incomplete = incompleteExit(
+        planned,
+        graded.mutants.length,
+        package.root,
+      );
+      if (incomplete != 0) {
         failures.add(<String, Object?>{
           'package': package.root,
-          'exit': exit,
-          'reason': 'not a mutation_test report: ${report.path}',
+          'exit': incomplete,
+          'reason':
+              'incomplete: planned $planned, '
+              'completed ${graded.mutants.length}',
         });
-        if (worst < 2) worst = 2;
-        if (failFast) return settle(2);
-        continue;
+        return settle(incomplete);
       }
-      final graded = grade.withScope(<String>[
-        for (final file in packageFiles) _under(package.root, file),
-      ]);
       if (graded.mutants.isEmpty) {
-        // An empty report is not a 100% pass: no mutant ran, so the package has
-        // no evidence. The non-package path decides the same case through
-        // EvidenceGrade; this path has only rows, so it guards them directly.
+        // An empty report is not a 100% pass. With weights the INCOMPLETE
+        // verdict above fires first; without them this is the no-evidence refusal.
         stderr.writeln(
           'mutation_gate: FAIL — ${package.root} sweep exited $exit and '
           'recorded 0 mutants under $dir',
@@ -269,6 +327,23 @@ extension _GateCommandPackages1 on GateCommand {
         if (worst < 2) worst = 1;
         if (failFast) return settle(1);
         continue;
+      }
+      // --strict fails a scoped file that produced no mutant; the JSON path
+      // carries them in zeroMutantFiles, the XML path via withScope.
+      if (strict && graded.zeroMutantFiles.isNotEmpty) {
+        if (worst < 1) worst = 1;
+        stderr.writeln(
+          'mutation_gate: FAIL — ${package.root} produced no mutant in:',
+        );
+        for (final file in graded.zeroMutantFiles) {
+          stderr.writeln('    $file');
+        }
+        failures.add(<String, Object?>{
+          'package': package.root,
+          'exit': 1,
+          'reason': 'zero-mutant files: ${graded.zeroMutantFiles.join(', ')}',
+        });
+        if (failFast) return settle(1);
       }
       judged += graded.mutants.length - graded.excludedCount;
       notKilled += graded.survivors.length;
@@ -318,18 +393,47 @@ String _packageArtifactDir(String root) {
   return 'pkg-${Uri.encodeComponent(root)}';
 }
 
+/// The per-package `<command timeout="...">` of a federated source manifest,
+/// keyed by working-directory (the package root; missing attribute = root).
+/// `_packageManifest` synthesizes one command per package and would otherwise
+/// substitute the 900 default, dropping the manifest's own bound (#123); an
+/// unparseable manifest yields no timeouts and fails closed at the sweep.
+Map<String, int> _manifestCommandTimeouts(String source) {
+  final timeouts = <String, int>{};
+  try {
+    final document = XmlDocument.parse(source);
+    for (final command in document.findAllElements('command')) {
+      final raw = command.getAttribute('timeout');
+      if (raw == null) continue;
+      final timeout = int.tryParse(raw);
+      if (timeout == null) continue;
+      final directory = WorkspacePackage.normalize(
+        command.getAttribute('working-directory') ?? '.',
+      );
+      timeouts[directory] = timeout;
+    }
+  } on XmlException {
+    // Fail closed at the sweep itself; the per-package manifests carry the 900
+    // default exactly as before.
+  }
+  return timeouts;
+}
+
 /// The one-package manifest a routed sweep runs: this package's files, this
 /// package's command, and the scope's exclusion proofs.
 ///
 /// The proofs must ride along: a federated sweep that drops them turns every
 /// proved-equivalent mutant into a false survivor. [commandTimeout] overrides
-/// the manifest's own bound, exactly as `--command-timeout` does for a
-/// non-federated sweep.
+/// the bound, exactly as `--command-timeout` does for a non-federated sweep;
+/// [manifestTimeout] is the source manifest's own per-package `<command
+/// timeout>`, preserved when [commandTimeout] is absent; the 900 default
+/// applies only when neither specifies one.
 String _packageManifest(
   WorkspacePackage package,
   List<String> files, {
   List<ScopeExclusion> exclusions = const <ScopeExclusion>[],
   int? commandTimeout,
+  int? manifestTimeout,
 }) {
   final buffer = StringBuffer()
     ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
@@ -357,7 +461,7 @@ String _packageManifest(
     ..writeln('  <commands>')
     ..writeln(
       '    <command group="test" expected-return="0" working-directory="." '
-      'timeout="${commandTimeout ?? 900}">'
+      'timeout="${commandTimeout ?? manifestTimeout ?? 900}">'
       '${MutationScope.escapeText(package.testCommand)}'
       '</command>',
     )
