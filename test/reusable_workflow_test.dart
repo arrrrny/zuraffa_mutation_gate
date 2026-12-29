@@ -42,6 +42,7 @@ void main() {
         'shards',
         'min-kill-rate',
         'aggregate-shards',
+        'shard-budget',
       ]),
     );
     expect((inputs['mode'] as Map<Object?, Object?>)['default'], 'diff');
@@ -208,11 +209,6 @@ void main() {
                   forwarded: null,
                 ),
                 (
-                  input: '--fail-fast-tests; printf INJECTED >&2',
-                  report: 'mutation-test.xunit.xml',
-                  forwarded: null,
-                ),
-                (
                   input: '--select-tests=imports\n--fail-fast-tests',
                   report: 'mutation-test.xunit.xml',
                   forwarded: '--select-tests=imports --fail-fast-tests',
@@ -304,13 +300,23 @@ fi
               (line) => line.contains('zuraffa_mutation_test'),
             );
             expect(calls.last, contains('--report $out/${example.report}'));
-            expect(
-              calls.last,
-              contains('--weights mutation-weights.txt'),
-              reason:
-                  'the grade step must receive the weights census, '
-                  'or the INCOMPLETE check has nothing to read',
-            );
+            if (job == 'shards') {
+              expect(
+                calls.last,
+                contains('--weights mutation-weights.txt'),
+                reason:
+                    'the shard grade must receive the weights census, '
+                    'or the INCOMPLETE check has nothing to read',
+              );
+            } else {
+              expect(
+                calls.last,
+                isNot(contains('--weights')),
+                reason:
+                    'diff grading must not read the stale whole-repo '
+                    'weights census against the changed scope',
+              );
+            }
             expect(swept.stderr, isNot(contains('INJECTED')));
             if (example.input.contains(';')) {
               expect(sweepCall, contains('--fail-fast-tests; printf INJECTED'));
@@ -382,6 +388,8 @@ mkdir -p "$out"
             ('-oelsewhere', 'gate-owned'),
             ('-d', 'gate-owned'),
             ('--dry', 'gate-owned'),
+            ('extra-config.xml', 'forbidden'),
+            ('--fail-fast-tests; printf INJECTED >&2', 'forbidden'),
           ]) {
             final result = await Process.run(
               'bash',
@@ -404,6 +412,174 @@ mkdir -p "$out"
               );
             }
           }
+        }
+      },
+    );
+
+    test('the sweep still accepts -f json and --format json after the positional guard', () async {
+      for (final job in <String>['diff', 'shards']) {
+        final sweep = stepsOf(job)
+            .singleWhere((step) => '${step['name']}'.startsWith('Sweep the'));
+        for (final input in <String>['-f json', '--format json']) {
+          final dir = Directory.systemTemp.createTempSync(
+            'workflow_format_ok_',
+          );
+          addTearDown(() => dir.deleteSync(recursive: true));
+          Process.runSync('git', <String>[
+            'init',
+            '-q',
+          ], workingDirectory: dir.path);
+          File('${dir.path}/fixture').writeAsStringSync('fixture\n');
+          Process.runSync('git', <String>[
+            'add',
+            'fixture',
+          ], workingDirectory: dir.path);
+          Process.runSync('git', <String>[
+            '-c',
+            'user.email=t@t',
+            '-c',
+            'user.name=t',
+            'commit',
+            '-qm',
+            'fixture',
+          ], workingDirectory: dir.path);
+          final bin = Directory('${dir.path}/bin')..createSync();
+          File('${bin.path}/dart').writeAsStringSync(r'''#!/bin/bash
+if [[ "$*" == *"zuraffa_mutation_gate:zmutation_gate"* ]]; then
+  exit 0
+fi
+out=""
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "-o" ]; then out="$argument"; fi
+  previous="$argument"
+done
+mkdir -p "$out"
+''');
+          Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+          final result = await Process.run(
+            'bash',
+            <String>['-c', sweep['run'] as String],
+            workingDirectory: dir.path,
+            environment: <String, String>{
+              ...Platform.environment,
+              'PATH': '${bin.path}:${Platform.environment['PATH']}',
+              'ENGINE_ARGS': input,
+              'SHARD': '0',
+            },
+          );
+          expect(
+            result.exitCode,
+            0,
+            reason: '$job $input must still be accepted: ${result.stderr}',
+          );
+        }
+      }
+    });
+
+    test('shard-budget is declared and forwarded to the shard emitter', () {
+      final budget = inputs['shard-budget'] as Map<Object?, Object?>?;
+      expect(
+        budget,
+        isNotNull,
+        reason: 'the workflow must declare shard-budget',
+      );
+      expect(budget!['type'], 'string');
+      expect(budget['default'], '');
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+      final emitSteps =
+          ((jobs['shards'] as Map<Object?, Object?>)['steps'] as List<Object?>)
+              .cast<Map<Object?, Object?>>()
+              .where((step) => '${step['name']}'.startsWith('Emit this shard'));
+      expect(emitSteps, hasLength(1));
+      final script = emitSteps.single['run'] as String;
+      expect(script, contains('SHARD_BUDGET'));
+      expect(script, contains(r'--shard-budget "$SHARD_BUDGET"'));
+      expect(
+        script,
+        contains(r'if [ -n "$SHARD_BUDGET" ]'),
+        reason: 'an empty budget must disable the flag',
+      );
+    });
+
+    test(
+      'the shard emitter appends --shard-budget only when non-empty',
+      () async {
+        final jobs = workflow['jobs'] as Map<Object?, Object?>;
+        final emitSteps =
+            ((jobs['shards'] as Map<Object?, Object?>)['steps']
+                    as List<Object?>)
+                .cast<Map<Object?, Object?>>()
+                .where(
+                  (step) => '${step['name']}'.startsWith('Emit this shard'),
+                );
+        final script = emitSteps.single['run'] as String;
+        for (final entry in <Map<String, Object?>>[
+          {'budget': '5', 'expectFlag': true},
+          {'budget': '', 'expectFlag': false},
+        ]) {
+          final budget = '${entry['budget']}';
+          final expectFlag = entry['expectFlag'] as bool;
+          final dir = Directory.systemTemp.createTempSync(
+            'workflow_shard_budget_',
+          );
+          addTearDown(() => dir.deleteSync(recursive: true));
+          Process.runSync('git', <String>[
+            'init',
+            '-q',
+          ], workingDirectory: dir.path);
+          File('${dir.path}/fixture').writeAsStringSync('fixture\n');
+          Process.runSync('git', <String>[
+            'add',
+            'fixture',
+          ], workingDirectory: dir.path);
+          Process.runSync('git', <String>[
+            '-c',
+            'user.email=t@t',
+            '-c',
+            'user.name=t',
+            'commit',
+            '-qm',
+            'fixture',
+          ], workingDirectory: dir.path);
+          final bin = Directory('${dir.path}/bin')..createSync();
+          final argvLog = File('${dir.path}/argv.log');
+          File('${bin.path}/dart').writeAsStringSync(r'''#!/bin/bash
+printf '%s\n' "$*" >> "$ARGV_LOG"
+exit 0
+''');
+          Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+          final outputs = File('${dir.path}/outputs')..createSync();
+          final result = await Process.run(
+            'bash',
+            <String>['-c', script],
+            workingDirectory: dir.path,
+            environment: <String, String>{
+              ...Platform.environment,
+              'PATH': '${bin.path}:${Platform.environment['PATH']}',
+              'ARGV_LOG': argvLog.path,
+              'GITHUB_OUTPUT': outputs.path,
+              'SHARD': '0',
+              'COUNT': '6',
+              'AUTO_SCOPE': 'false',
+              'AUTO_WORKSPACE': 'false',
+              'SCOPE': 'mutation-scope.xml',
+              'WEIGHTS': 'mutation-weights.txt',
+              'SHARD_BUDGET': budget,
+            },
+          );
+          expect(
+            result.exitCode,
+            0,
+            reason: 'budget=$budget: ${result.stdout}${result.stderr}',
+          );
+          final argv = argvLog.readAsStringSync();
+          if (expectFlag) {
+            expect(argv, contains('--shard-budget 5'));
+          } else {
+            expect(argv, isNot(contains('--shard-budget')));
+          }
+          expect(File(outputs.path).readAsStringSync(), contains('run=true'));
         }
       },
     );
@@ -652,6 +828,85 @@ mkdir -p "$out"
       expect(script, contains('complete=true'));
       expect(script, contains(r'head=$head'));
       expect(script, contains('gh api -X POST'));
+    });
+
+    test('the aggregate forwards the kill rate and the Record step reports real values', () async {
+      final steps = stepsOf('aggregate');
+      final grade = steps.singleWhere(
+        (step) => '${step['name']}'.startsWith('Grade every shard'),
+      );
+      final script = grade['run'] as String;
+      expect(script, contains(r'--min-kill-rate "$MIN_KILL_RATE"'));
+      expect(script, contains('--json'));
+      expect(script, contains('aggregate-verdict.json'));
+      expect(script, contains('tee'));
+      expect(
+        '${grade['env']}',
+        contains(r'MIN_KILL_RATE: ${{ inputs.min-kill-rate }}'),
+        reason: 'the aggregate must forward the caller kill rate',
+      );
+      final evidence = steps.singleWhere(
+        (step) => '${step['name']}'.startsWith('Record the full-scope'),
+      );
+      final evidenceScript = evidence['run'] as String;
+      expect(evidenceScript, contains('.shardCount'));
+      expect(evidenceScript, contains('.expectedShards'));
+      expect(evidenceScript, contains('.killRate'));
+      expect(
+        evidenceScript,
+        isNot(contains('kill=100')),
+        reason: 'the certification must report the real kill rate',
+      );
+
+      // dynamic: the Record step posts the values from aggregate-verdict.json
+      final dir = Directory.systemTemp.createTempSync('workflow_aggregate_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      Process.runSync('git', <String>[
+        'init',
+        '-q',
+      ], workingDirectory: dir.path);
+      File('${dir.path}/fixture').writeAsStringSync('fixture\n');
+      Process.runSync('git', <String>[
+        'add',
+        'fixture',
+      ], workingDirectory: dir.path);
+      Process.runSync('git', <String>[
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'user.name=t',
+        'commit',
+        '-qm',
+        'fixture',
+      ], workingDirectory: dir.path);
+      File('${dir.path}/aggregate-verdict.json').writeAsStringSync(
+        '{"shardCount":3,"expectedShards":6,"killRate":87,"minKillRate":100}',
+      );
+      final bin = Directory('${dir.path}/bin')..createSync();
+      final apiLog = File('${dir.path}/api.log');
+      File('${bin.path}/gh').writeAsStringSync(r'''#!/bin/bash
+printf '%s\n' "$*" >> "$API_LOG"
+''');
+      Process.runSync('chmod', <String>['+x', '${bin.path}/gh']);
+      final result = await Process.run(
+        'bash',
+        <String>['-c', evidence['run'] as String],
+        workingDirectory: dir.path,
+        environment: <String, String>{
+          ...Platform.environment,
+          'PATH': '${bin.path}:${Platform.environment['PATH']}',
+          'API_LOG': apiLog.path,
+          'GITHUB_REPOSITORY': 'arrrrny/zuraffa_mutation_gate',
+        },
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+      final posted = apiLog.readAsStringSync();
+      expect(
+        posted,
+        contains('description=scope=full shards=3/6 kill=87 head='),
+        reason: 'the status must report the real shard/kill values',
+      );
+      expect(posted, contains('complete=true'));
     });
   });
 

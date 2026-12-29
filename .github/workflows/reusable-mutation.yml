@@ -83,6 +83,10 @@ on:
         description: 'Post a success certification status on the exact HEAD after the sharded aggregate passes'
         type: boolean
         default: false
+      shard-budget:
+        description: 'Optional per-shard mutant cap for --emit-shard-config (empty disables)'
+        type: string
+        default: ''
 
 # Least privilege: the gate reads the checkout, sweeps it and uploads its own
 # report. The one write it may make is the certification status -- and it is
@@ -272,6 +276,21 @@ jobs:
                 ;;
             esac
           done
+          expect_value=false
+          for argument in "${engine_args[@]}"; do
+            if [ "$expect_value" = true ]; then
+              expect_value=false
+              continue
+            fi
+            case "$argument" in
+              -f|--format) expect_value=true ;;
+              -*) ;;
+              *)
+                echo "engine-args positional argument '$argument' is forbidden: the gate passes the config path" >&2
+                exit 2
+                ;;
+            esac
+          done
           format=
           for argument in "${engine_args[@]}"; do
             case "$argument" in
@@ -293,22 +312,17 @@ jobs:
         if: always() && steps.changed.outputs.run == 'true'
         env:
           MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
-          WEIGHTS: ${{ inputs.weights }}
         run: |
           set -euo pipefail
           REPORT=mutation-out/mutation-test.xunit.xml
           if [ ! -f "$REPORT" ] && [ -f mutation-out/mutation-test-report.json ]; then
             REPORT=mutation-out/mutation-test-report.json
           fi
-          # --weights is the census the INCOMPLETE check reads: a sweep that
-          # completed fewer mutants than the changed scope planned is INCOMPLETE
-          # (exit 3), not a kill-rate failure (issue #93).
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config changed-scope.xml \
             --report "$REPORT" \
             --require-report \
-            --min-kill-rate "$MIN_KILL_RATE" \
-            --weights "$WEIGHTS"
+            --min-kill-rate "$MIN_KILL_RATE"
       - name: Restore the tree the sweep mutated
         if: always()
         run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
@@ -362,6 +376,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           COUNT: ${{ inputs.shards }}
+          SHARD_BUDGET: ${{ inputs.shard-budget }}
           AUTO_SCOPE: ${{ inputs.auto-scope }}
           AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
           SCOPE: ${{ inputs.scope }}
@@ -371,6 +386,7 @@ jobs:
           args=()
           if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
           if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
+          if [ -n "$SHARD_BUDGET" ]; then args+=(--shard-budget "$SHARD_BUDGET"); fi
           status=0
           dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
               --weights "$WEIGHTS" \
@@ -401,6 +417,21 @@ jobs:
             case "${argument%%=*}" in
               -d|--dry|-o|--output|-o*)
                 echo "engine-args $argument is gate-owned: the gate decides the census/grade switch and the output directory it reads" >&2
+                exit 2
+                ;;
+            esac
+          done
+          expect_value=false
+          for argument in "${engine_args[@]}"; do
+            if [ "$expect_value" = true ]; then
+              expect_value=false
+              continue
+            fi
+            case "$argument" in
+              -f|--format) expect_value=true ;;
+              -*) ;;
+              *)
+                echo "engine-args positional argument '$argument' is forbidden: the gate passes the config path" >&2
                 exit 2
                 ;;
             esac
@@ -483,6 +514,7 @@ jobs:
           AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
           SCOPE: ${{ inputs.scope }}
           WEIGHTS: ${{ inputs.weights }}
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
         run: |
           set -euo pipefail
           args=()
@@ -496,7 +528,9 @@ jobs:
             --aggregate-shards mutation-out \
             --shards "$COUNT" \
             --expect-head "$GITHUB_SHA" \
-            --weights "$WEIGHTS"
+            --weights "$WEIGHTS" \
+            --min-kill-rate "$MIN_KILL_RATE" \
+            --json | tee aggregate-verdict.json
       # The grade is the evidence: the status is posted only after the
       # aggregate above passed, for the exact commit its shard markers were
       # checked against. A canceled or failed run posts nothing, so the daily
@@ -505,11 +539,13 @@ jobs:
         if: success() && inputs.certify
         env:
           GH_TOKEN: ${{ github.token }}
-          COUNT: ${{ inputs.shards }}
         run: |
           set -euo pipefail
           head="$(git rev-parse HEAD)"
+          actual="$(jq -r '.shardCount' aggregate-verdict.json)"
+          expected="$(jq -r '.expectedShards' aggregate-verdict.json)"
+          kill="$(jq -r '.killRate' aggregate-verdict.json)"
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$head" \
             -f state=success \
             -f context=mutation/certification \
-            -f description="scope=full shards=$COUNT/$COUNT kill=100 head=$head complete=true"
+            -f description="scope=full shards=$actual/$expected kill=$kill head=$head complete=true"
