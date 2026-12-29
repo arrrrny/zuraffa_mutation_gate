@@ -152,20 +152,26 @@ final class MutationScope {
     );
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
-    final unrouted = filtered.replaceAll(
+    final unrouted = _replaceMasked(
+      filtered,
       RegExp(
         r'[ \t]*<package\b[^>]*(?:/>|>.*?</package>)[ \t]*\n?',
         dotAll: true,
       ),
-      '',
+      (Match _) => '',
     );
-    final pinned = unrouted.replaceFirstMapped(
+    final pinned = _replaceMasked(
+      unrouted,
       RegExp(r'<mutations(?![^>]*\bversion=)'),
       (Match _) => '<mutations version="1.2"',
     );
     final routed = blocks.isEmpty
         ? pinned
-        : pinned.replaceFirst('</mutations>', '$blocks\n</mutations>');
+        : _replaceMasked(
+            pinned,
+            RegExp(r'</mutations>'),
+            (Match _) => '$blocks\n</mutations>',
+          );
     return wellFormedComments(routed);
   }
 
@@ -528,53 +534,67 @@ final class ScopeExclusion {
 
 /// Makes every XML comment in [xml] legal, keeping its text.
 ///
-/// `mutation_test` accepts comments XML forbids: the scope documents options
-/// as `--strict`, `--measure-weights`, `--command-timeout`, and `--` may not
-/// appear inside a comment body. `package:xml` parses it anyway, which is
-/// exactly why an emitted config looked fine while `xmllint` and every other
-/// conforming parser reject it. A comment body may also not END with `-`,
-/// since the closing delimiter would read as `--->`. The repo's own scope file
-/// is never touched; only an emitted copy is rewritten.
-///
-/// CDATA sections are copied through byte-identical and never rewritten: a
-/// `<command>` may legally carry CDATA (the only way to put a `<` in a shell
-/// command), and a literal `<!--` inside it is not a comment opener to the
-/// XML parser. Rewriting across it would pair that opener with the next real
-/// comment's `-->` and corrupt the document.
+/// `mutation_test` rejects comments XML forbids (`--` in a body or ending in
+/// `-`), yet `package:xml` parses them — why an emitted config looked fine while
+/// every conforming parser rejected it. One left-to-right scan copies a
+/// `<![CDATA]` section verbatim and rewrites a `<!--` comment through `-->`,
+/// so a CDATA in a comment is never an opener; an unclosed comment runs to EOF.
 String wellFormedComments(String xml) {
-  final cdata = RegExp(r'<!\[CDATA\[[\s\S]*?\]\]>');
   final buffer = StringBuffer();
-  var last = 0;
-  for (final match in cdata.allMatches(xml)) {
-    buffer.write(_rewriteComments(xml.substring(last, match.start)));
-    buffer.write(match.group(0));
-    last = match.end;
-  }
-  buffer.write(_rewriteComments(xml.substring(last)));
-  return buffer.toString();
-}
-
-String _rewriteComments(String xml) =>
-    xml.replaceAllMapped(RegExp(r'<!--([\s\S]*?)-->'), (Match match) {
-      var body = match
-          .group(1)!
-          .replaceAllMapped(
-            RegExp(r'-{2,}'),
-            (Match run) => run.group(0)!.split('').join(' '),
-          );
+  var index = 0;
+  while (index < xml.length) {
+    if (xml.startsWith('<![CDATA[', index)) {
+      final end = xml.indexOf(']]>', index + 9);
+      final stop = end < 0 ? xml.length : end + 3;
+      buffer.write(xml.substring(index, stop));
+      index = stop;
+    } else if (xml.startsWith('<!--', index)) {
+      final end = xml.indexOf('-->', index + 4);
+      if (end < 0) {
+        buffer.write(xml.substring(index));
+        break;
+      }
+      var body = xml.substring(index + 4, end);
+      body = body.replaceAllMapped(
+        RegExp(r'-{2,}'),
+        (Match run) => run.group(0)!.split('').join(' '),
+      );
       if (body.endsWith('-')) {
         body = '$body ';
       }
-      return '<!--$body-->';
-    });
+      buffer.write('<!--$body-->');
+      index = end + 3;
+    } else {
+      buffer.write(xml[index]);
+      index += 1;
+    }
+  }
+  return buffer.toString();
+}
 
-/// [xml] with every comment and CDATA section blanked to spaces.
-///
-/// Offsets and line breaks are preserved, so a match against the masked text
-/// maps back onto the original byte for byte. Shared with the namespace
-/// translation, which rewrites the same path-bearing elements this library
-/// parses.
+/// [xml] with every comment and CDATA section blanked to spaces; offsets and
+/// line breaks are preserved so a match maps back onto the original byte for byte.
 String maskedNonMarkup(String xml) => xml.replaceAllMapped(
   RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
   (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
 );
+
+/// Rewrites [pattern] matches in the non-markup view of [original], splicing
+/// the ORIGINAL text at the masked offsets so comments/CDATA are never rewritten.
+String _replaceMasked(
+  String original,
+  RegExp pattern,
+  String Function(Match match) replacement,
+) {
+  final masked = maskedNonMarkup(original);
+  final buffer = StringBuffer();
+  var last = 0;
+  for (final match in pattern.allMatches(masked)) {
+    buffer
+      ..write(original.substring(last, match.start))
+      ..write(replacement(match));
+    last = match.end;
+  }
+  buffer.write(original.substring(last));
+  return buffer.toString();
+}

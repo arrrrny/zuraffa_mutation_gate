@@ -166,26 +166,39 @@ final class ScopeNamespace {
         rewrite: toSweep,
       );
     }
-    return document.replaceAllMapped(RegExp(r'<command\b[^>]*>'), (
-      Match match,
-    ) {
+    final masked = maskedNonMarkup(document);
+    final buffer = StringBuffer();
+    var last = 0;
+    for (final match in RegExp(r'<command\b[^>]*>').allMatches(masked)) {
+      buffer.write(document.substring(last, match.start));
       final element = match.group(0)!;
       final attribute = RegExp(r'\bworking-directory="([^"]*)"')
           .firstMatch(element);
       final declared = attribute == null ? '.' : attribute.group(1)!;
-      if (declared.startsWith('/')) return element;
-      final mapped = toSweep(declared.isEmpty ? '.' : declared);
-      if (attribute == null) {
-        return element.replaceFirst(
-          '<command',
-          '<command working-directory="${_escapeAttribute(mapped)}"',
+      // The attribute is still XML-escaped in the source: decode it before
+      // mapping, or an entity in a working directory would be swept as a
+      // literal `&amp;` and re-escaped into `&amp;amp;`.
+      final decoded = MutationScope.decodeText(declared);
+      if (decoded.startsWith('/')) {
+        buffer.write(element);
+      } else {
+        final mapped = toSweep(decoded.isEmpty ? '.' : decoded);
+        buffer.write(
+          attribute == null
+              ? element.replaceFirst(
+                  '<command',
+                  '<command working-directory="${_escapeAttribute(mapped)}"',
+                )
+              : element.replaceFirst(
+                  attribute.group(0)!,
+                  'working-directory="${_escapeAttribute(mapped)}"',
+                ),
         );
       }
-      return element.replaceFirst(
-        attribute.group(0)!,
-        'working-directory="${_escapeAttribute(mapped)}"',
-      );
-    });
+      last = match.end;
+    }
+    buffer.write(document.substring(last));
+    return buffer.toString();
   }
 
   /// One `<file>…</file>` entry with its path re-spelled, children preserved.

@@ -592,4 +592,82 @@ void main() {
       expect(const ScopeExclusion(pattern: 'b').toString(), 'b');
     });
   });
+
+  group('XML masking (issue #115)', () {
+    // A comment or CDATA that MENTIONS a tag the rewrites target must survive
+    // byte-identical: the rewrites splice the original at non-markup offsets,
+    // never inside a comment or CDATA section.
+
+    test(
+      'emitSubset leaves a comment mentioning <package>/<mutations> intact',
+      () {
+        final scope = MutationScope.parse('''
+<mutations>
+  <files>
+    <file>pkg/lib/a.dart</file>
+  </files>
+  <!-- ghost <package root="ghost"/> <mutations> </mutations> -->
+  <package root="pkg" test-command="dart test"/>
+</mutations>
+''');
+        const comment =
+            '<!-- ghost <package root="ghost"/> <mutations> </mutations> -->';
+
+        final subset = scope.emitSubset(<String>['pkg/lib/a.dart']);
+
+        expect(
+          subset,
+          contains(comment),
+          reason: 'the commented <package>/<mutations> must be byte-identical',
+        );
+        expect(
+          subset,
+          contains('<package root="pkg" test-command="dart test"/>'),
+        );
+        expect(RegExp(r'version=').allMatches(subset).length, 1);
+      },
+    );
+
+    test(
+      'emitSubset leaves a CDATA mentioning <mutations>/</mutations> intact',
+      () {
+        final scope = MutationScope.parse('''
+<mutations>
+  <files>
+    <file>pkg/lib/a.dart</file>
+    <![CDATA[ <mutations> </mutations> <package root="x"/> ]]>
+  </files>
+  <package root="pkg" test-command="dart test"/>
+</mutations>
+''');
+        const cdata =
+            '<![CDATA[ <mutations> </mutations> <package root="x"/> ]]>';
+
+        final subset = scope.emitSubset(<String>['pkg/lib/a.dart']);
+
+        expect(
+          subset,
+          contains(cdata),
+          reason: 'the CDATA must be byte-identical',
+        );
+        expect(
+          subset,
+          contains('<package root="pkg" test-command="dart test"/>'),
+        );
+        expect(() => XmlDocument.parse(subset), returnsNormally);
+      },
+    );
+
+    test('wellFormedComments rewrites a comment holding a CDATA-looking opener '
+        'and keeps the following real CDATA', () {
+      const input = '<!-- note <![CDATA[ a--b --><real/><![CDATA[ y ]]></root>';
+      final output = wellFormedComments(input);
+      // The comment body's `--` run is rewritten (`a--b` -> `a- -b`); the
+      // real CDATA and <real/> survive untouched (the old regex let the
+      // fake opener swallow them and left `a--b` un-rewritten).
+      expect(output, contains('<!-- note <![CDATA[ a- -b -->'));
+      expect(output, contains('<real/><![CDATA[ y ]]></root>'));
+      expect(output, isNot(contains('a--b')));
+    });
+  });
 }
