@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:test/test.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 /// Does this diff change WHAT the mutation sweep judges? (issue #423)
 ///
@@ -267,6 +268,312 @@ void main() {
       ], workingDirectory: root.path);
 
       expect(result.exitCode, 2);
+    });
+  });
+
+  group('zmutation_gate delta vs script parity (issue #114)', () {
+    late Directory root;
+    late String script;
+    late String base;
+
+    /// A manifest in the full shape `delta` must digest: scoped files (one
+    /// carrying a `<lines begin end/>` child), a directory, an include, an
+    /// exclusion block (regex/file/directory/token), a package, an engine, and a
+    /// command with attributes — plus a comment that itself contains a `<file>`
+    /// pair, which a naive grep counts as a scoped file.
+    String richManifest({
+      String comment = '  <!-- mentions <file>lib/commented.dart</file> in a comment only -->\n',
+      List<String> files = const [
+        'lib/src/aaa.dart',
+        'lib/src/mmm.dart<lines begin="1" end="10"/>',
+      ],
+      String include = 'lib/shared/**',
+      String extraExclude = '',
+      String package = '  <package root="zorphy_migrator" test-command="dart test -n migrator"/>\n',
+      String engine =
+          '  <engine name="zuraffa_mutation_test" version="0.20.1"/>\n',
+      String commandTimeout = '900',
+      String commandsTagAttrs = '',
+    }) =>
+        '<mutations version="1.2">\n'
+        '$comment'
+        '  <files>\n'
+        '${files.map((f) => '    <file>$f</file>').join('\n')}\n'
+        '  </files>\n'
+        '  <directories>\n'
+        '    <directory>lib/generated</directory>\n'
+        '  </directories>\n'
+        '  <include>$include</include>\n'
+        '  <exclude>\n'
+        '    <regex pattern="index \\+ 9\\)"/>\n'
+        '    <file>lib/src/generated.dart</file>\n'
+        '    <directory>lib/legacy</directory>\n'
+        '    <token>TODO</token>\n'
+        '$extraExclude'
+        '  </exclude>\n'
+        '$package'
+        '$engine'
+        '  <commands$commandsTagAttrs>\n'
+        '    <command group="test" expected-return="0" working-directory="." timeout="$commandTimeout">dart test</command>\n'
+        '  </commands>\n'
+        '</mutations>\n';
+
+    setUpAll(() async => _repoRoot = await _packageRoot());
+
+    setUp(() {
+      script = '$_repoRoot/scripts/mutation_scope_delta.sh';
+      root = Directory.systemTemp.createTempSync('zmg_parity_');
+      _git(root, ['init', '-q']);
+      _git(root, ['config', 'user.email', 'test@example.com']);
+      _git(root, ['config', 'user.name', 'Test']);
+      _write(root, 'README.md', '# base\n');
+      _write(root, 'lib/src/aaa.dart', '// aaa\n');
+      _write(root, 'lib/src/mmm.dart', '// mmm\n');
+      _write(root, 'axb/lib/x.dart', '// x\n');
+      _write(root, 'mutation-scope.xml', richManifest());
+      _write(root, 'mutation-sweep-backlog.txt', 'lib/src/zzz.dart\tslow\n');
+      _write(root, 'mutation-weights.txt', 'lib/src/aaa.dart 12\n');
+      _git(root, ['add', '-A']);
+      _git(root, ['commit', '-q', '-m', 'base']);
+      base = _run(root, ['git', 'rev-parse', 'HEAD']);
+    });
+
+    tearDown(() => root.deleteSync(recursive: true));
+
+    /// Commits the current working tree and returns the new HEAD sha.
+    String commitChange(String message) {
+      _git(root, ['add', '-A']);
+      _git(root, ['commit', '-q', '-m', message]);
+      return _run(root, ['git', 'rev-parse', 'HEAD']);
+    }
+
+    /// Runs the Dart command in-process against [baseSha] and returns its verdict.
+    Future<String> dartVerdict(String baseSha, List<String> extra) async {
+      final logs = <String>[];
+      final code = await GateCommand(log: logs.add).run([
+        '--root',
+        root.path,
+        'delta',
+        baseSha,
+        'mutation-scope.xml',
+        ...extra,
+      ]);
+      final verdict = logs.where((l) => l.startsWith('required=')).lastOrNull;
+      if (verdict == null) {
+        fail(
+          'zmutation_gate delta printed no verdict (exit $code): '
+          '${logs.join(' | ')}',
+        );
+      }
+      return verdict;
+    }
+
+    /// Runs the script as a subprocess and returns its stdout verdict.
+    String scriptVerdict(String baseSha, List<String> extra) {
+      final result = Process.runSync('bash', [
+        script,
+        baseSha,
+        'mutation-scope.xml',
+        ...extra,
+      ], workingDirectory: root.path);
+      if (result.exitCode != 0) {
+        fail('script exited ${result.exitCode}: ${result.stderr}');
+      }
+      return (result.stdout as String).trim();
+    }
+
+    /// Both implementations must print [expected] and agree with each other.
+    Future<void> expectParity(
+      String baseSha,
+      String expected, {
+      List<String> extra = const [],
+    }) async {
+      final dart = await dartVerdict(baseSha, extra);
+      final script = scriptVerdict(baseSha, extra);
+      expect(dart, expected, reason: 'zmutation_gate delta');
+      expect(script, expected, reason: 'mutation_scope_delta.sh');
+      expect(dart, script, reason: 'the two implementations must agree');
+    }
+
+    test('a comment-only edit does not require the sweep', () async {
+      // The comment's <file> pair changes; the judged content does not. A naive
+      // grep counts the commented <file> and would wrongly answer required=true.
+      _write(
+        root,
+        'mutation-scope.xml',
+        richManifest(
+          comment: '  <!-- mentions <file>lib/different.dart</file> in a comment only -->\n',
+        ),
+      );
+      commitChange('comment only');
+
+      await expectParity(base, 'required=false');
+    });
+
+    test(
+      'a reordered <file> list with blank lines does not require the sweep',
+      () async {
+        _write(
+          root,
+          'mutation-scope.xml',
+          richManifest(
+            files: const [
+              'lib/src/mmm.dart<lines begin="1" end="10"/>',
+              'lib/src/aaa.dart',
+            ],
+          ),
+        );
+        commitChange('reorder only');
+
+        await expectParity(base, 'required=false');
+      },
+    );
+
+    test('changing a <lines begin end/> child requires the sweep', () async {
+      _write(
+        root,
+        'mutation-scope.xml',
+        richManifest(
+          files: const [
+            'lib/src/aaa.dart',
+            'lib/src/mmm.dart<lines begin="1" end="20"/>',
+          ],
+        ),
+      );
+      commitChange('widen the line range');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('adding an <exclude><regex> requires the sweep', () async {
+      _write(
+        root,
+        'mutation-scope.xml',
+        richManifest(
+          extraExclude:
+              '    <regex pattern="new reason" reason="new proof"/>\n',
+        ),
+      );
+      commitChange('add an exclusion proof');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('changing an <include> requires the sweep', () async {
+      _write(
+        root,
+        'mutation-scope.xml',
+        richManifest(include: 'lib/shared/**/*.dart'),
+      );
+      commitChange('narrow the include');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('changing a <package> requires the sweep', () async {
+      _write(
+        root,
+        'mutation-scope.xml',
+        richManifest(
+          package: '  <package root="zorphy_migrator" test-command="dart test -n other"/>\n',
+        ),
+      );
+      commitChange('retarget the package');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('changing a <engine> requires the sweep', () async {
+      _write(
+        root,
+        'mutation-scope.xml',
+        richManifest(
+          engine: '  <engine name="zuraffa_mutation_test" version="0.21.0"/>\n',
+        ),
+      );
+      commitChange('bump the engine');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('changing a <command> attribute requires the sweep', () async {
+      _write(root, 'mutation-scope.xml', richManifest(commandTimeout: '1200'));
+      commitChange('raise the command timeout');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test(
+      'changing a <commands> container attribute requires the sweep',
+      () async {
+        // The defect the issue records: _commandsBlock looked for the literal
+        // `<commands>` and missed the container's own attributes.
+        _write(
+          root,
+          'mutation-scope.xml',
+          richManifest(commandsTagAttrs: ' version="2"'),
+        );
+        commitChange('tag the commands container');
+
+        await expectParity(base, 'required=true');
+      },
+    );
+
+    test('modifying mutation-exclusions.txt requires the sweep', () async {
+      _write(root, 'mutation-exclusions.txt', 'lib/src/x.dart\treason\n');
+      commitChange('add an exclusion row');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('modifying pubspec.yaml requires the sweep', () async {
+      _write(root, 'pubspec.yaml', 'name: x\nversion: 0.0.1\n');
+      commitChange('touch pubspec.yaml');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test('modifying pubspec.lock requires the sweep', () async {
+      _write(root, 'pubspec.lock', 'packages: {}\n');
+      commitChange('touch pubspec.lock');
+
+      await expectParity(base, 'required=true');
+    });
+
+    test(
+      'modifying scripts/mutation_test_from_root.sh requires the sweep',
+      () async {
+        _write(
+          root,
+          'scripts/mutation_test_from_root.sh',
+          '#!/usr/bin/env bash\n',
+        );
+        commitChange('touch the from-root gate script');
+
+        await expectParity(base, 'required=true');
+      },
+    );
+
+    test('--gated-prefix a.b/ does not match axb/lib/x.dart', () async {
+      // The `.` in the prefix is a regex metacharacter: unescaped it matches
+      // `x`, so the scoped gate fires on `axb/` — a false positive.
+      _write(root, 'axb/lib/x.dart', '// x, changed\n');
+      commitChange('change under axb/');
+
+      await expectParity(
+        base,
+        'required=false',
+        extra: ['--gated-prefix', 'a.b/'],
+      );
+    });
+
+    test('malformed XML in the HEAD manifest fails closed', () async {
+      // Junk after the root element is not parseable XML: both must answer
+      // required=true (fail closed), never a silent false.
+      _write(root, 'mutation-scope.xml', '${richManifest()}<unclosed>');
+      commitChange('corrupt the manifest');
+
+      await expectParity(base, 'required=true');
     });
   });
 }

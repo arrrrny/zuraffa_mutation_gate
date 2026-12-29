@@ -52,19 +52,23 @@ extension _GateCommandDelta on GateCommand {
           ];
 
     // A manifest is NOT a source: it is judged by what it lists, below.
-    final prefixed = prefixes.isEmpty ? null : '^(${prefixes.join('|')})';
+    // Each --gated-prefix is escaped and given a trailing `/`, so `a.b/` does
+    // not match `axb/` and `pkg` does not match `pkg_other/lib/` (issue #114).
+    final prefixed = _gatedPrefixAlternation(prefixes);
     final libAlternation = prefixed == null ? r'(^|/)lib/' : '${prefixed}lib/';
     // The weights table is the partition the shards are held to, not a source:
     // an edit that moves one file's mass re-plans every slice without touching
-    // a mutant (issue #856). It is scoped by --gated-prefix for the same reason
-    // the lib/ half is: the table a gate owns lives in that gate's tree.
-    final weightsAlternation = prefixed == null
-        ? r'mutation-weights\.txt$'
-        : '${prefixed}mutation-weights\\.txt\$';
+    // a mutant (issue #856). `mutation-exclusions.txt` and the pub manifest are
+    // the same kind of input — they change what is swept or how it resolves —
+    // so they join it, scoped by --gated-prefix like the sources when a prefix
+    // is supplied and anywhere otherwise (issue #114).
+    final massBody =
+        r'(mutation-weights\.txt|mutation-exclusions\.txt|pubspec\.(yaml|lock))$';
+    final massAlternation = prefixed == null ? massBody : '$prefixed$massBody';
     final gated = RegExp(
-      '$libAlternation|$weightsAlternation'
+      '$libAlternation|$massAlternation'
       r'|mutation-sweep-backlog\.txt$|mutation-exclusion-probes\.txt$'
-      r'|scripts/mutation_(gate|test_command|tree_guard|scope_delta)\.sh$',
+      r'|scripts/mutation_(gate|test_command|tree_guard|scope_delta|test_from_root)\.sh$',
     );
     for (final path in changed) {
       if (gated.hasMatch(path)) {
@@ -85,20 +89,10 @@ extension _GateCommandDelta on GateCommand {
       // after side must answer the same way instead of throwing.
       final afterFile = File(_rooted(root, manifest));
       final after = afterFile.existsSync() ? afterFile.readAsStringSync() : '';
-      final filesBefore = _sortedTagRows(before, 'file');
-      final filesAfter = _sortedTagRows(after, 'file');
-      if (!_sameRows(filesBefore, filesAfter)) {
+      final difference = _compareManifests(before, after);
+      if (difference != null) {
         log('required=true');
-        stderr.writeln(
-          'mutation_scope_delta: $manifest judges a different file set',
-        );
-        return 0;
-      }
-      if (_commandsBlock(before) != _commandsBlock(after)) {
-        log('required=true');
-        stderr.writeln(
-          'mutation_scope_delta: $manifest runs a different test command',
-        );
+        stderr.writeln('mutation_scope_delta: $manifest $difference');
         return 0;
       }
       stderr.writeln(
@@ -163,30 +157,149 @@ Future<String> _manifestAt(String ref, String manifest, String root) async {
   }
 }
 
-/// The `<tag>…</tag>` rows of [xml], sorted in C collation.
-List<String> _sortedTagRows(String xml, String tag) {
-  final rows = <String>[
-    for (final match in RegExp('<$tag>[^<]*</$tag>').allMatches(xml))
-      match.group(0)!,
-  ];
-  rows.sort();
-  return rows;
+/// The `--gated-prefix` alternation: each prefix escaped and given a trailing
+/// `/`, or null when none was supplied.
+///
+/// `RegExp.escape` keeps a metacharacter in a prefix (the `.` in `a.b/`) from
+/// matching any character, and the trailing `/` keeps `--gated-prefix pkg` from
+/// matching `pkg_other/lib/` (issue #114).
+String? _gatedPrefixAlternation(List<String> prefixes) {
+  if (prefixes.isEmpty) return null;
+  final escaped = [for (final raw in prefixes) _escapePrefix(raw)];
+  return '^(${escaped.join('|')})';
 }
 
-/// The `<commands>` block of [xml], or the empty string when it has none.
-String _commandsBlock(String xml) {
-  final start = xml.indexOf('<commands>');
-  if (start < 0) return '';
-  final end = xml.indexOf('</commands>', start);
-  if (end < 0) return xml.substring(start);
-  return xml.substring(start, end + '</commands>'.length);
+/// [raw] as a regex alternation arm: trailing `/` normalized, then escaped.
+String _escapePrefix(String raw) {
+  final normalized = raw.endsWith('/') ? raw : '$raw/';
+  return RegExp.escape(normalized);
 }
 
-/// Whether two row lists are the same sequence.
-bool _sameRows(List<String> before, List<String> after) {
+/// The canonical structural form of one manifest.
+///
+/// `digest` is the authority for equality; `files` and `commands` are the same
+/// information split out so the caller can say WHICH side moved (file set vs
+/// test command vs the rest) in its message.
+class _ManifestShape {
+  _ManifestShape(this.digest, this.files, this.commands);
+  final String digest;
+  final List<String> files;
+  final List<String> commands;
+}
+
+/// Parses [xml] into a [ManifestShape], throwing [XmlException] when it is not
+/// well-formed XML.
+_ManifestShape _manifestShape(String xml) {
+  final doc = XmlDocument.parse(xml);
+  final files = <String>[];
+  final commands = <String>[];
+  final parts = <String>[];
+  void add(XmlElement element) => parts.add(_canonElement(element));
+
+  // Scoped files live under <files> only: <exclude><file> is an exclusion,
+  // not a target, and counting it swept the wrong set (issue #114).
+  for (final container in doc.findAllElements('files')) {
+    for (final f in container.findElements('file')) {
+      files.add(_canonElement(f));
+      add(f);
+    }
+  }
+  for (final container in doc.findAllElements('directories')) {
+    for (final d in container.findElements('directory')) {
+      add(d);
+    }
+  }
+  for (final e in doc.findAllElements('include')) {
+    add(e);
+  }
+  // Exclusion proofs live under <exclude> only; their children (regex/file/
+  // directory/lines/token) are exclusions, not scoped files.
+  for (final ex in doc.findAllElements('exclude')) {
+    for (final child in ex.children.whereType<XmlElement>()) {
+      add(child);
+    }
+  }
+  for (final e in doc.findAllElements('package')) {
+    add(e);
+  }
+  for (final e in doc.findAllElements('engine')) {
+    add(e);
+  }
+  // The commands block: the container's own attributes are part of it (the old
+  // _commandsBlock matched the literal `<commands>` and missed them), together
+  // with each <command>'s attributes and trimmed text.
+  for (final container in doc.findAllElements('commands')) {
+    commands.add(_canonElement(container));
+    add(container);
+  }
+  parts.sort();
+  return _ManifestShape(parts.join('\n'), files, commands);
+}
+
+/// [xml] as a [ManifestShape], or null when it is non-empty but not
+/// well-formed XML (the caller fails closed).
+_ManifestShape? _manifestShapeOrNull(String xml) {
+  try {
+    return _manifestShape(xml);
+  } on XmlException {
+    return null;
+  }
+}
+
+/// Compares two manifest contents. Returns null when they judge the same
+/// scope, else a reason for the message. A non-empty side that is not
+/// well-formed XML fails closed with a reason (the caller answers
+/// required=true), so a gate that cannot read its own manifest never answers
+/// "no" (issue #114).
+String? _compareManifests(String before, String after) {
+  if (before.isEmpty && after.isEmpty) return null;
+  if (before.isEmpty || after.isEmpty) return 'was added or removed';
+  final b = _manifestShapeOrNull(before);
+  final a = _manifestShapeOrNull(after);
+  if (b == null || a == null) return 'is not valid XML (fail closed)';
+  if (b.digest == a.digest) return null;
+  if (!_sameList(b.files, a.files)) return 'judges a different file set';
+  if (!_sameList(b.commands, a.commands)) {
+    return 'runs a different test command';
+  }
+  return 'judges a different scope or command';
+}
+
+/// Whether two lists are the same sequence.
+bool _sameList(List<String> before, List<String> after) {
   if (before.length != after.length) return false;
   for (var i = 0; i < before.length; i += 1) {
     if (before[i] != after[i]) return false;
   }
   return true;
+}
+
+/// Canonical serialization of [element]: tag, sorted attributes, direct text,
+/// and sorted canonical children. Comments (not elements) and whitespace-only
+/// text are ignored, so a formatting-only edit compares equal.
+String _canonElement(XmlElement element) {
+  final attrs = <String>[
+    for (final attribute in element.attributes)
+      '${attribute.name.local}=${attribute.value}',
+  ]..sort();
+  final children = <String>[
+    for (final child in element.children.whereType<XmlElement>())
+      _canonElement(child),
+  ]..sort();
+  final text = _directText(element);
+  final head =
+      element.name.local + (attrs.isEmpty ? '' : '[${attrs.join(' ')}]');
+  if (children.isEmpty) return text.isEmpty ? head : '$head:$text';
+  return '$head{${children.join('|')}}${text.isEmpty ? '' : ':$text'}';
+}
+
+/// The direct text of [element]: the text before its first element child,
+/// trimmed. Text after a child belongs to that child's tail, not this element.
+String _directText(XmlElement element) {
+  final buffer = StringBuffer();
+  for (final node in element.children) {
+    if (node is XmlElement) break;
+    if (node is XmlText) buffer.write(node.value);
+  }
+  return buffer.toString().trim();
 }
