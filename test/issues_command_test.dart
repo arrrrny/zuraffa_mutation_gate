@@ -304,4 +304,83 @@ void main() {
       contains('mutation_issues: 1 survivor(s) — 1 opened, 0 updated'),
     );
   });
+
+  test('U12: a JSON mutation report is parsed and filed', () async {
+    // The JSON report shape the mutation engines publish; the issues command
+    // must grade it exactly like the xunit one (bug: it only parsed xunit).
+    File('${root.path}/mutation-test-report.json').writeAsStringSync(
+      '{"files":[{"path":"lib/a.dart","mutations":'
+      '[{"status":"survived","line":12,"mutator":"builtin.op.leq",'
+      '"detail":"i <= 0 -> i < 0"}]}]}',
+    );
+    final filer = FakeFiler();
+
+    final code = await GateCommand(log: (_) {}, issueBackend: filer).run(
+      <String>[
+        '--root',
+        root.path,
+        'issues',
+        '--report',
+        'mutation-test-report.json',
+      ],
+    );
+
+    expect(code, 0);
+    expect(filer.created, hasLength(1));
+  });
+
+  test('U13: --root resolves the repository and scopes gh to it', () async {
+    // The harness root becomes a git repo whose origin is a GitHub URL, so the
+    // `--root` path exercises repo resolution end to end: a `zmutation_gate
+    // --root <other> issues` must file in that repo, not the cwd.
+    Process.runSync('git', ['-C', root.path, 'init', '-q']);
+    Process.runSync('git', [
+      '-C',
+      root.path,
+      'remote',
+      'add',
+      'origin',
+      'https://github.com/acme/widget.git',
+    ]);
+    writeReport(report(<String>[survived('lib/a.dart', 12, 'builtin.op.leq')]));
+
+    final calls = <List<String>>[];
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> arguments,
+    ) async {
+      calls.add(<String>[executable, ...arguments]);
+      if (arguments.contains('api')) return ProcessResult(0, 0, '[]', '');
+      if (arguments.isNotEmpty && arguments[0] == 'label') {
+        return ProcessResult(0, 0, '', '');
+      }
+      return ProcessResult(0, 0, '', ''); // issue create
+    }
+
+    final code =
+        await GateCommand(
+          log: (_) {},
+          issueBackend: GhSurvivorIssueBackend(runner: runner),
+        ).run(<String>[
+          '--root',
+          root.path,
+          'issues',
+          '--report',
+          'mutation-test.xunit.xml',
+        ]);
+
+    expect(code, 0);
+    // The listing hit the repo resolved from --root, not the cwd.
+    expect(
+      calls.any((c) => c.any((e) => e.contains('repos/acme/widget/issues'))),
+      isTrue,
+      reason: 'the listing should hit repos/acme/widget/issues',
+    );
+    // And the create was scoped to it.
+    expect(
+      calls.any((c) => c.contains('--repo') && c.contains('acme/widget')),
+      isTrue,
+      reason: 'create should pass --repo acme/widget',
+    );
+  });
 }

@@ -185,4 +185,25 @@ void main() {
       <String>['a', 'z'],
     );
   });
+
+  test('U9: volatile timeout seconds do not enter the mutantKey', () {
+    // The xunit report carries the wall-clock elapsed in the timeout detail, so
+    // two runs of one mutant that timed out after 12 s vs 47 s must be the SAME
+    // survivor, not two issues.
+    final twelve = survived(
+      'lib/src/a.dart',
+      12,
+      'builtin.timeout',
+      detail: 'The test command timed out after 12 s',
+    );
+    final fortySeven = survived(
+      'lib/src/a.dart',
+      12,
+      'builtin.timeout',
+      detail: 'The test command timed out after 47 s',
+    );
+
+    expect(mutantKey(twelve), mutantKey(fortySeven));
+    expect(survivorMarker(twelve), survivorMarker(fortySeven));
+  });
 }

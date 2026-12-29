@@ -38,32 +38,112 @@ Future<ProcessResult> _runGh(String executable, List<String> arguments) =>
 
 /// The `gh`-backed implementation every repo uses.
 final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
-  const GhSurvivorIssueBackend({this.runner = _runGh});
+  const GhSurvivorIssueBackend({this.runner = _runGh, this.repo, this.label});
 
   /// The process seam; `Process.run` unless a test supplies its own.
   final GhRunner runner;
 
-  @override
-  Future<Set<String>> openMarkers(String label) async {
-    final result = await runner('gh', <String>[
-      'issue',
-      'list',
-      '--label',
-      label,
-      '--state',
-      'open',
-      '--limit',
-      '1000',
-      '--json',
-      'body',
-    ]);
+  /// The `owner/name` every gh call is scoped to, or null to let gh resolve the
+  /// repository from the working directory (`--root .` default). `_fileIssues`
+  /// fills it from `git -C <root> remote get-url origin` when `--root` points
+  /// outside the cwd, so `zmutation_gate --root /other issues` files in `/other`.
+  final String? repo;
+
+  /// The label this backend files under; `comment` filters the listing by it.
+  /// The interface keeps `comment(marker, body)` clean — the label is set on
+  /// the instance by `_fileIssues`, never on the call.
+  final String? label;
+
+  /// The open issues carrying [label], paginated and pull-request free.
+  ///
+  /// A repo-scoped backend reads `repos/{repo}/issues` with `gh api
+  /// --paginate --slurp` — that feed carries pull requests, so they are skipped.
+  /// A cwd-scoped one uses `gh issue list`, which already excludes PRs, with
+  /// `--paginate` and `--label`. Neither path truncates at 1000.
+  Future<List<Map<String, Object?>>> _openIssues(String? label) async {
+    final scoped = repo != null && repo!.isNotEmpty;
+    if (scoped) {
+      final query =
+          'repos/${repo!}/issues?state=open'
+          '${label == null ? '' : '&labels=${Uri.encodeComponent(label)}'}'
+          '&per_page=100';
+      final result = await runner('gh', <String>[
+        'api',
+        '--paginate',
+        '--slurp',
+        query,
+      ]);
+      if (result.exitCode != 0) {
+        throw StateError('gh api failed: ${result.stderr}'.trim());
+      }
+      return _flattenIssues(jsonDecode(result.stdout as String));
+    }
+    final args = <String>['issue', 'list'];
+    if (label != null) {
+      args.addAll(['--label', label]);
+    }
+    args.addAll(['--state', 'open', '--paginate', '--json', 'number,body']);
+    final result = await runner('gh', args);
     if (result.exitCode != 0) {
       throw StateError('gh issue list failed: ${result.stderr}'.trim());
     }
-    final bodies = jsonDecode(result.stdout as String) as List<Object?>;
+    return (jsonDecode(result.stdout as String) as List<Object?>)
+        .map((e) => e as Map<String, Object?>)
+        .toList();
+  }
+
+  /// Flattens a slurped `gh api --paginate` payload (an array of pages) into
+  /// issues, dropping pull requests. Handles a flat single page and `[]`.
+  List<Map<String, Object?>> _flattenIssues(Object? decoded) {
+    final List<Object?> pages;
+    if (decoded is! List<Object?>) {
+      pages = <Object?>[decoded];
+    } else if (decoded.isEmpty) {
+      pages = <Object?>[];
+    } else if (decoded.first is List<Object?>) {
+      pages = decoded; // --slurp wraps each page
+    } else {
+      pages = <Object?>[decoded]; // a single flat page
+    }
+    final items = <Map<String, Object?>>[];
+    for (final page in pages) {
+      if (page is! List<Object?>) continue;
+      for (final item in page) {
+        if (item is! Map<String, Object?>) continue;
+        if (item.containsKey('pull_request')) {
+          continue; // /issues feed: skip PRs
+        }
+        items.add(item);
+      }
+    }
+    return items;
+  }
+
+  /// The `--repo` pair, or empty when the backend is cwd-scoped.
+  List<String> _scopedArgs() => (repo != null && repo!.isNotEmpty)
+      ? <String>['--repo', repo!]
+      : <String>[];
+
+  /// Writes [body] to a unique temp file and runs [write] with it, always
+  /// removing the temp dir — on success and on failure. No fixed paths, no leaks.
+  Future<void> _withBodyFile(
+    String body,
+    Future<void> Function(File file) write,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('mutation_survivor_');
+    try {
+      final file = File('${temp.path}/body.md')..writeAsStringSync(body);
+      await write(file);
+    } finally {
+      if (temp.existsSync()) temp.deleteSync(recursive: true);
+    }
+  }
+
+  @override
+  Future<Set<String>> openMarkers(String label) async {
     final markers = <String>{};
-    for (final body in bodies) {
-      final text = (body as Map<String, Object?>)['body'] as String? ?? '';
+    for (final issue in await _openIssues(label)) {
+      final text = issue['body'] as String? ?? '';
       for (final match in RegExp(
         r'<!-- mutation-survivor: [0-9a-f]{16} -->',
       ).allMatches(text)) {
@@ -82,70 +162,99 @@ final class GhSurvivorIssueBackend implements SurvivorIssueBackend {
     // `--label` fails the whole call when the label does not exist yet, and the
     // survivor record — the artifact the next pass reads — is then lost. Create
     // it first, tolerating "already exists".
-    await runner('gh', <String>['label', 'create', label, '--force']);
-    final marker =
-        RegExp(r'<!-- mutation-survivor: [0-9a-f]{16} -->')
-            .firstMatch(body)
-            ?.group(0)
-            ?.split(': ')
-            .last
-            .replaceAll(' -->', '') ??
-        'new';
-    final file = File(
-      '${Directory.systemTemp.path}/mutation-survivor-$marker.md',
-    )..writeAsStringSync(body);
-    final result = await runner('gh', <String>[
-      'issue',
+    await runner('gh', <String>[
+      'label',
       'create',
-      '--title',
-      title,
-      '--body-file',
-      file.path,
-      '--label',
       label,
+      '--force',
+      ..._scopedArgs(),
     ]);
-    if (result.exitCode != 0) {
-      throw StateError('gh issue create failed: ${result.stderr}'.trim());
-    }
+    await _withBodyFile(body, (File file) async {
+      final result = await runner('gh', <String>[
+        'issue',
+        'create',
+        '--title',
+        title,
+        '--body-file',
+        file.path,
+        '--label',
+        label,
+        ..._scopedArgs(),
+      ]);
+      if (result.exitCode != 0) {
+        throw StateError('gh issue create failed: ${result.stderr}'.trim());
+      }
+    });
   }
 
   @override
   Future<void> comment(String marker, {required String body}) async {
-    final result = await runner('gh', <String>[
-      'issue',
-      'list',
-      '--state',
-      'open',
-      '--limit',
-      '1000',
-      '--json',
-      'number,body',
-    ]);
-    if (result.exitCode != 0) {
-      throw StateError('gh issue list failed: ${result.stderr}'.trim());
-    }
-    final issues = jsonDecode(result.stdout as String) as List<Object?>;
-    for (final raw in issues) {
-      final issue = raw as Map<String, Object?>;
+    for (final issue in await _openIssues(label)) {
       final text = issue['body'] as String? ?? '';
       if (!text.contains(marker)) continue;
-      final file = File(
-        '${Directory.systemTemp.path}/mutation-survivor-comment-'
-        '${issue['number']}.md',
-      )..writeAsStringSync(body);
-      final comment = await runner('gh', <String>[
-        'issue',
-        'comment',
-        '${issue['number']}',
-        '--body-file',
-        file.path,
-      ]);
-      if (comment.exitCode != 0) {
-        throw StateError('gh issue comment failed: ${comment.stderr}'.trim());
-      }
+      final number = issue['number'];
+      if (number is! int) continue;
+      await _withBodyFile(body, (File file) async {
+        final result = await runner('gh', <String>[
+          'issue',
+          'comment',
+          '$number',
+          '--body-file',
+          file.path,
+          ..._scopedArgs(),
+        ]);
+        if (result.exitCode != 0) {
+          throw StateError('gh issue comment failed: ${result.stderr}'.trim());
+        }
+      });
       return;
     }
   }
+}
+
+/// The configured backend, scoped to [root]'s repository and [label] when it
+/// is the `gh` one; a custom backend (a test double) passes through untouched.
+///
+/// `--root .` keeps the cwd scoping (gh resolves the repo) but still stamps
+/// [label] so `comment` filters by it; any other `--root` resolves `owner/name`
+/// from `git -C <root> remote get-url origin` so the filing happens there.
+SurvivorIssueBackend _scopedIssueBackend(
+  SurvivorIssueBackend configured,
+  String root,
+  String label,
+) {
+  if (configured is! GhSurvivorIssueBackend) return configured;
+  final current = configured.repo;
+  var repo = current;
+  if (root != '.' && (current == null || current.isEmpty)) {
+    repo = _githubRepoFromRoot(root);
+  }
+  return GhSurvivorIssueBackend(
+    runner: configured.runner,
+    repo: repo,
+    label: label,
+  );
+}
+
+/// `owner/name` from `git -C [root] remote get-url origin`, or null when the
+/// remote is absent or not a GitHub URL (the caller then falls back to the cwd).
+String? _githubRepoFromRoot(String root) {
+  final result = Process.runSync('git', [
+    '-C',
+    root,
+    'remote',
+    'get-url',
+    'origin',
+  ]);
+  if (result.exitCode != 0) return null;
+  final url = (result.stdout as String).trim();
+  final https = RegExp(
+    r'^https?://(?:www\.)?github\.com/([^/]+)/([^/#]+?)(?:\.git)?/?$',
+  );
+  final ssh = RegExp(r'^git@github\.com:([^/]+)/([^/#]+?)(?:\.git)?/?$');
+  final match = https.firstMatch(url) ?? ssh.firstMatch(url);
+  if (match == null) return null;
+  return '${match.group(1)}/${match.group(2)}';
 }
 
 /// Files one issue per distinct survivor of a sweep's report.
@@ -172,13 +281,19 @@ extension _GateCommandIssues on GateCommand {
       return _usage('no report at $reportPath');
     }
     final MutationGrade grade;
+    final text = file.readAsStringSync();
     try {
-      grade = MutationGrade.parse(file.readAsStringSync());
+      // The mutation engines publish either xunit XML or the JSON report; both
+      // grade to the same [MutationGrade]. Read once, dispatch on the shape.
+      grade = text.trimLeft().startsWith('{')
+          ? JsonMutationReport.parse(text, origin: file.path).grade
+          : MutationGrade.parse(text);
     } on FormatException catch (error) {
       return _usage(error.message);
     }
 
     final label = command.option('label')!;
+    final backend = _scopedIssueBackend(issueBackend, root, label);
     final issues = survivorIssues(grade, label: label);
     final dryRun = command.flag('dry-run');
     if (command.flag('json')) {
@@ -216,7 +331,7 @@ extension _GateCommandIssues on GateCommand {
 
     final Set<String> existing;
     try {
-      existing = await issueBackend.openMarkers(label);
+      existing = await backend.openMarkers(label);
     } on Object catch (error) {
       return _usage('cannot read open issues: $error');
     }
@@ -225,7 +340,7 @@ extension _GateCommandIssues on GateCommand {
     for (final issue in issues) {
       try {
         if (existing.contains(issue.marker)) {
-          await issueBackend.comment(
+          await backend.comment(
             issue.marker,
             body:
                 'Still surviving after the latest sweep — see the marker '
@@ -233,7 +348,7 @@ extension _GateCommandIssues on GateCommand {
           );
           updated++;
         } else {
-          await issueBackend.create(
+          await backend.create(
             title: issue.title,
             body: issue.body,
             label: label,

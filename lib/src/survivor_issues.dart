@@ -44,13 +44,21 @@ final class SurvivorIssue {
 String mutatorLabel(MutantResult mutant) =>
     mutant.mutator.replaceFirst(RegExp(r'^Line\d+_'), '');
 
+/// The volatile part of a timeout detail, masked so the key is stable across
+/// sweeps: the elapsed seconds are wall-clock, not mutant identity. Two runs of
+/// one mutant that timed out after 12 s vs 47 s are the same survivor.
+String _stableDetail(String detail) => detail.replaceAll(
+  RegExp(r'The test command timed out after \d+(?:\.\d+)? s'),
+  'The test command timed out after <n> s',
+);
+
 /// The identity of one mutant, stable across sweeps.
 ///
 /// The line moves when the file above it changes, and that is correct: a
 /// survivor is reported at the place a reader must look. The mutator and the
 /// mutated text are what make it the same mutant rather than a neighbour.
 String mutantKey(MutantResult mutant) =>
-    '${mutant.file}:${mutant.line ?? 0}:${mutant.mutator}:${mutant.detail}';
+    '${mutant.file}:${mutant.line ?? 0}:${mutant.mutator}:${_stableDetail(mutant.detail)}';
 
 /// The dedupe marker for [mutant].
 String survivorMarker(MutantResult mutant) =>
