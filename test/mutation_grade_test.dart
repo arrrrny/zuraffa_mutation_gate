@@ -2,10 +2,6 @@ import 'dart:convert';
 
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
-// JsonMutationReport is a public class but deliberately not re-exported by the
-// barrel (`show MutantResult, MutationGrade`), so the test reaches it at its
-// source library. The names unify with the barrel's re-exports (same library).
-import 'package:zuraffa_mutation_gate/src/mutation_grade.dart';
 
 const _report = '''
 <?xml version="1.0" encoding="UTF-8"?>
