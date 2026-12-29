@@ -276,28 +276,21 @@ extension _GateCommandRun4 on GateCommand {
         runConfig != null &&
         reportPath == null &&
         shardSpec == null) {
-      if (needsLocalConsent) {
-        stderr.writeln('mutation_gate: $_localFullRefusal');
-        return 2;
-      }
-      return await _guarded(
-            () => _runPackages(
-              scope: scope,
-              configPath: effectiveConfig,
-              files: shardFiles,
-              outDir: options.option('out')!,
-              minKillRate: minKillRate,
-              json: options.flag('json'),
-              failFast: options.flag('fail-fast'),
-              strict: options.flag('strict'),
-              weights: weights,
-              commandTimeout: commandTimeout,
-              checkoutRoot: root,
-              runner: sweep,
-            ),
-            root: root,
-          ) ??
-          2;
+      return await _runFederated(
+        scope: scope,
+        configPath: effectiveConfig,
+        shardFiles: shardFiles,
+        outDir: options.option('out')!,
+        minKillRate: minKillRate,
+        json: options.flag('json'),
+        failFast: options.flag('fail-fast'),
+        strict: options.flag('strict'),
+        weights: weights,
+        commandTimeout: commandTimeout,
+        root: root,
+        sweep: sweep,
+        needsLocalConsent: needsLocalConsent,
+      );
     }
 
     String? source;

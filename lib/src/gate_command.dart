@@ -20,12 +20,14 @@ import 'workspace.dart';
 
 part 'gate_command/parser.dart';
 part 'gate_command/run_command.dart';
+part 'gate_command/run_federated.dart';
 part 'gate_command/shard_plan.dart';
 part 'gate_command/aggregate.dart';
 part 'gate_command/certify.dart';
 part 'gate_command/survey.dart';
 part 'gate_command/measure_weights.dart';
 part 'gate_command/packages.dart';
+part 'gate_command/packages_manifest.dart';
 part 'gate_command/working_tree_guard.dart';
 part 'gate_command/delta.dart';
 part 'gate_command/tree_guard.dart';
