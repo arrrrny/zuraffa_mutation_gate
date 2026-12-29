@@ -127,14 +127,14 @@ extension _GateCommandMeasure on GateCommand {
       final where = error.path == null ? '' : ' (${error.path})';
       return _usage('${error.message}$where');
     }
-    final scopeFiles = _resolvedScopeFiles(scope, scopeFile.path, root);
+    final scopeFiles = _resolvedScopeFiles(scope, scopeFile.path, packageDir);
     if (scopeFiles == null) return 2;
     if (scopeFiles.isEmpty) {
       return _usage('${scopeFile.path} names no scoped file');
     }
     final weights = global.option('weights') == null
         ? const MutationWeights(<String, int>{})
-        : _weights(global.option('weights'), root);
+        : _weights(global.option('weights'), packageDir);
     final artifactRoot = '$worktreeRoot/$name-measure';
     final plan = MeasurePlan.create(
       packageDir: packageDir,
@@ -182,6 +182,9 @@ extension _GateCommandMeasure on GateCommand {
     final pending = plan.pending(
       exists: (String path) => File(path).existsSync(),
       force: command.flag('force'),
+      expectedHead: head,
+      readText: (String path) =>
+          File(path).existsSync() ? File(path).readAsStringSync() : null,
     );
     final skipped = plan.shards.length - pending.length;
     log(
@@ -227,7 +230,7 @@ extension _GateCommandMeasure on GateCommand {
       for (var worker = 0; worker < plan.parallel; worker++) sweepNext(),
     ]);
 
-    final (summaryCode, summary) = _measureSummary(plan, scopeFiles);
+    final (summaryCode, summary) = _measureSummary(plan, partition, scopeFiles);
     if (summary != null) log(summary);
     if (summaryCode != 0) return summaryCode;
     if (command.flag('grade')) {
@@ -258,13 +261,6 @@ extension _GateCommandMeasure on GateCommand {
       return 0;
     }
     Directory(shard.artifacts).createSync(recursive: true);
-    File(shard.configPath).writeAsStringSync(
-      partition.emitConfig(
-        scope: scope,
-        shardIndex: shard.index,
-        commandTimeout: commandTimeout,
-      ),
-    );
     // A report from an earlier run is not this run's evidence. With --force
     // (or a namespace collision) the shard already has one, and a sweep that
     // fails before writing a new one would otherwise leave the old report to
@@ -283,6 +279,21 @@ extension _GateCommandMeasure on GateCommand {
     final prepared = await _prepareWorktree(packageDir, shard.worktree, head);
     if (prepared != 0) return prepared;
 
+    // The manifest is written after the worktree exists, because the namespace
+    // is read against it: a manifest that reaches into a sibling package
+    // (`../sibling/lib/a.dart`) must be re-rooted to a `..`-free spelling and
+    // swept from that root, not from the worktree it cannot resolve from.
+    final namespace = ScopeNamespace.of(shard.worktree, files);
+    File(shard.configPath).writeAsStringSync(
+      namespace.translateManifest(
+        partition.emitConfig(
+          scope: scope,
+          shardIndex: shard.index,
+          commandTimeout: commandTimeout,
+        ),
+      ),
+    );
+
     log(
       'mutation_gate: measure — shard ${shard.index} '
       '(${files.length} file(s), ${partition.units[shard.index].length} '
@@ -299,11 +310,15 @@ extension _GateCommandMeasure on GateCommand {
       // in both places, and the runner's signature stays what tests fake.
       code = await IOOverrides.runZoned(
         () => engineArgs.isEmpty
-            ? sweepRunner(shard.configPath, shard.artifacts, shard.worktree)
+            ? sweepRunner(
+                shard.configPath,
+                shard.artifacts,
+                namespace.sweepRoot,
+              )
             : _sweep(
                 shard.configPath,
                 shard.artifacts,
-                shard.worktree,
+                namespace.sweepRoot,
                 engineArgs: engineArgs,
               ),
         stdout: () => tee,
@@ -378,7 +393,11 @@ extension _GateCommandMeasure on GateCommand {
   /// The one-line per-shard summary a finished measurement prints, and the
   /// exit code its evidence implies. A report that is not valid XML is a
   /// configuration error (AGENTS.md rule 3): code 2, diagnostic on stderr.
-  (int, String?) _measureSummary(MeasurePlan plan, List<String> scopeFiles) {
+  (int, String?) _measureSummary(
+    MeasurePlan plan,
+    ShardPlan partition,
+    List<String> scopeFiles,
+  ) {
     var mutants = 0;
     var survived = 0;
     var missing = 0;
@@ -393,12 +412,20 @@ extension _GateCommandMeasure on GateCommand {
         missing += 1;
         continue;
       }
+      final namespace = ScopeNamespace.of(
+        shard.worktree,
+        partition.shards[shard.index],
+      );
       final MutationGrade grade;
       try {
         final source = report.readAsStringSync();
         grade = report.path.endsWith('.json')
-            ? JsonMutationReport.parse(source, origin: report.path).grade
-            : MutationGrade.parse(source);
+            ? namespace
+                  .mapReport(
+                    JsonMutationReport.parse(source, origin: report.path),
+                  )
+                  .grade
+            : namespace.mapGrade(MutationGrade.parse(source));
       } on FormatException catch (error) {
         stderr.writeln(
           'mutation_gate: measure — cannot grade ${report.path}: '

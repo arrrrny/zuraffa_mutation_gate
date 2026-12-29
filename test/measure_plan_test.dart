@@ -162,4 +162,72 @@ void main() {
       },
     );
   });
+
+  group('MeasureShard.finished head check', () {
+    final headPlan = MeasurePlan.create(
+      packageDir: '/repos/zuraffa_core',
+      name: 'zuraffa_core',
+      artifactRoot: '/sweeps/zuraffa_core-measure',
+      worktreeRoot: '/sweeps',
+      count: 2,
+      parallel: 2,
+    );
+
+    test('a report whose head differs from expectedHead is pending', () {
+      final shard = headPlan.shards[0];
+      final present = <String>{
+        shard.reportPath,
+        '${shard.artifacts}/mutation-test-report.json',
+        shard.headPath,
+      };
+      final pending = headPlan.pending(
+        exists: (String path) => present.contains(path),
+        readText: (String path) => path == shard.headPath ? 'old-sha\n' : null,
+        expectedHead: 'new-sha',
+      );
+      expect(pending.map((MeasureShard shard) => shard.index), [0, 1]);
+    });
+
+    test('a report whose head matches expectedHead is skipped', () {
+      final shard = headPlan.shards[0];
+      final present = <String>{
+        shard.reportPath,
+        '${shard.artifacts}/mutation-test-report.json',
+        shard.headPath,
+      };
+      final pending = headPlan.pending(
+        exists: (String path) => present.contains(path),
+        readText: (String path) => path == shard.headPath ? 'new-sha\n' : null,
+        expectedHead: 'new-sha',
+      );
+      expect(pending.map((MeasureShard shard) => shard.index), [1]);
+    });
+
+    test('a report with no mutation-run.head marker is pending when expectedHead is supplied', () {
+      final shard = headPlan.shards[0];
+      final present = <String>{
+        shard.reportPath,
+        '${shard.artifacts}/mutation-test-report.json',
+      };
+      final pending = headPlan.pending(
+        exists: (String path) => present.contains(path),
+        readText: (String path) => null,
+        expectedHead: 'new-sha',
+      );
+      expect(pending.map((MeasureShard shard) => shard.index), contains(0));
+    });
+
+    test('without expectedHead the existence-only result is unchanged', () {
+      final shard = headPlan.shards[0];
+      final present = <String>{
+        shard.reportPath,
+        '${shard.artifacts}/mutation-test-report.json',
+        shard.headPath,
+      };
+      final pending = headPlan.pending(
+        exists: (String path) => present.contains(path),
+      );
+      expect(pending.map((MeasureShard shard) => shard.index), [1]);
+    });
+  });
 }

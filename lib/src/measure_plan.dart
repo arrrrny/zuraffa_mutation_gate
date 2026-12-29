@@ -55,8 +55,25 @@ final class MeasureShard {
   String get headPath => '$artifacts/mutation-run.head';
 
   /// Whether a previous run already finished this shard.
-  bool finished(bool Function(String path) exists) =>
-      exists(reportPath) || exists('$artifacts/mutation-test-report.json');
+  ///
+  /// With [expectedHead] and [readText], a report counts as finished only when
+  /// its `mutation-run.head` marker equals [expectedHead]: a report from an
+  /// older commit, or one with no marker, is not this run's evidence and the
+  /// shard has to be swept again. Without them the existence-only behaviour is
+  /// kept, so every existing caller stays valid.
+  bool finished(
+    bool Function(String path) exists, {
+    String? expectedHead,
+    String? Function(String path)? readText,
+  }) {
+    if (!exists(reportPath) &&
+        !exists('$artifacts/mutation-test-report.json')) {
+      return false;
+    }
+    if (expectedHead == null || readText == null) return true;
+    if (!exists(headPath)) return false;
+    return readText(headPath)?.trim() == expectedHead;
+  }
 }
 
 /// One package's measurement: the shard set plus the width it runs at.
@@ -134,9 +151,17 @@ final class MeasurePlan {
   List<MeasureShard> pending({
     required bool Function(String path) exists,
     bool force = false,
+    String? expectedHead,
+    String? Function(String path)? readText,
   }) => <MeasureShard>[
     for (final shard in shards)
-      if (force || !shard.finished(exists)) shard,
+      if (force ||
+          !shard.finished(
+            exists,
+            expectedHead: expectedHead,
+            readText: readText,
+          ))
+        shard,
   ];
 }
 
