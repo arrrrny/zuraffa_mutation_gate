@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:test/test.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 /// The committed partition table must describe the committed scope.
 ///
@@ -37,7 +38,9 @@ void main() {
             'without it they fall back to file counts',
       );
 
-      final scoped = _entries(scope.readAsStringSync(), 'file');
+      final scoped = MutationScope.parse(
+        scope.readAsStringSync(),
+      ).explicitFiles.map(MutationScope.normalizePath).toList()..sort();
       expect(scoped, isNotEmpty, reason: 'the scope lists no files');
 
       final table = <String, int>{};
@@ -71,12 +74,6 @@ void main() {
       );
     });
   });
-}
-
-/// The text of every `<tag>…</tag>` in [xml], trimmed.
-List<String> _entries(String xml, String tag) {
-  final matches = RegExp('<$tag>([^<]*)</$tag>').allMatches(xml);
-  return matches.map((RegExpMatch m) => m.group(1)!.trim()).toList()..sort();
 }
 
 /// The package root, resolved from the package URI rather than the process
