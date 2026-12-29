@@ -15,8 +15,9 @@ extension _GateCommandAggregate1 on GateCommand {
     ArgResults options,
     List<String> scopeFiles,
     String checkoutRoot,
-    MutationWeights? weights,
-  ) async {
+    MutationWeights? weights, {
+    int minKillRate = 100,
+  }) async {
     final directory = Directory(_rooted(checkoutRoot, shardDir));
     if (!directory.existsSync()) {
       return _usage('no shard report directory at $shardDir');
@@ -137,6 +138,10 @@ extension _GateCommandAggregate1 on GateCommand {
     final totals =
         '${aggregate.mutants} mutants, ${aggregate.undetected} undetected, '
         '${aggregate.blocked} blocked';
+    final rate = GateCommand.killRate(
+      aggregate.mutants,
+      aggregate.undetected + aggregate.blocked,
+    );
     // Issue #93: INCOMPLETE (exit 3) when shards short the plan or left no report.
     final plannedAgg = plannedMutants(scopeFiles, weights);
     final code = aggregateIncomplete(entries, plannedAgg, aggregate);
@@ -172,6 +177,10 @@ extension _GateCommandAggregate1 on GateCommand {
         'mutants': aggregate.mutants,
         'undetected': aggregate.undetected,
         'blocked': aggregate.blocked,
+        'killRate': rate,
+        'minKillRate': minKillRate,
+        'shardCount': aggregate.shards.length,
+        'expectedShards': expectedShards,
         'problems': <String>[
           ...problems,
           ...strictMissing,
@@ -182,8 +191,7 @@ extension _GateCommandAggregate1 on GateCommand {
             problems.isEmpty &&
             strictMissing.isEmpty &&
             !zeroFailure &&
-            aggregate.undetected == 0 &&
-            aggregate.blocked == 0,
+            rate >= minKillRate,
       });
     }
     if (problems.isNotEmpty) {
@@ -217,8 +225,11 @@ extension _GateCommandAggregate1 on GateCommand {
       );
       return 1;
     }
-    if (aggregate.undetected > 0 || aggregate.blocked > 0) {
-      stderr.writeln('mutation_gate: FAIL — $totals');
+    if (rate < minKillRate) {
+      stderr.writeln(
+        'mutation_gate: FAIL — $totals (kill rate $rate% is below the '
+        '--min-kill-rate floor of $minKillRate%)',
+      );
       return 1;
     }
     if (!json) {

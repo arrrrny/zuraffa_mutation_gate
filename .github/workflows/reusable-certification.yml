@@ -259,6 +259,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAX_AGE_HOURS: ${{ inputs.max-age-hours }}
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
         run: |
           set -uo pipefail
           statuses="$(mktemp)"
@@ -279,6 +280,7 @@ jobs:
               --head "$GITHUB_SHA" \
               --statuses "$statuses" \
               --max-age-hours "$MAX_AGE_HOURS" \
+              --min-kill-rate "$MIN_KILL_RATE" \
               --github-output "$decision"; then
             cat "$decision" >> "$GITHUB_OUTPUT"
           else

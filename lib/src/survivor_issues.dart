@@ -34,15 +34,39 @@ final class SurvivorIssue {
   String get key => mutantKey(mutant);
 }
 
-/// The mutator name to show a reader, without the line the testcase repeats.
+/// The mutator in canonical form: the one identity both report shapes share.
+///
+/// The xunit testcase repeats the line and carries the ordinal
+/// (`Line12_builtin.op.leq_0`); the JSON report keeps the mutator verbatim and
+/// carries neither (`builtin.op.leq`). `mutantKey` hashed the raw value, so the
+/// same mutant filed from either report got a different marker and duplicated
+/// its issue. Canonicalize once, here: strip the line prefix, and read an
+/// ordinalless mutator as `_0` — the JSON shape's default ordinal, the same
+/// mutant the xunit spells `_0`. The ordinal is never dropped when present:
+/// `builtin.function.arg3_0` and `arg3_1` are distinct survivors.
+String _canonicalMutator(String mutator) {
+  final stripped = mutator.replaceFirst(RegExp(r'^Line\d+_'), '');
+  return RegExp(r'_\d+$').hasMatch(stripped) ? stripped : '${stripped}_0';
+}
+
+/// The mutator name to show a reader, in canonical form.
 ///
 /// `mutation_test` names a testcase `Line148_builtin.op.eq_0`: the line is
-/// already in [MutantResult.location], so it is stripped here. The trailing
-/// ordinal is NOT: two different mutants of one mutator on one line
-/// (`builtin.function.arg3_0` / `arg3_1`) are distinct survivors, and dropping
-/// the ordinal would file them as one.
-String mutatorLabel(MutantResult mutant) =>
-    mutant.mutator.replaceFirst(RegExp(r'^Line\d+_'), '');
+/// already in [MutantResult.location], so it is stripped here. An ordinalless
+/// mutator (the JSON shape) is shown as `_0`, the same spelling the xunit
+/// testcase carries, so one mutant names identically however it was reported.
+/// The trailing ordinal is kept when present: two different mutants of one
+/// mutator on one line (`builtin.function.arg3_0` / `arg3_1`) are distinct
+/// survivors, and dropping the ordinal would file them as one.
+String mutatorLabel(MutantResult mutant) => _canonicalMutator(mutant.mutator);
+
+/// The volatile part of a timeout detail, masked so the key is stable across
+/// sweeps: the elapsed seconds are wall-clock, not mutant identity. Two runs of
+/// one mutant that timed out after 12 s vs 47 s are the same survivor.
+String _stableDetail(String detail) => detail.replaceAll(
+  RegExp(r'The test command timed out after \d+(?:\.\d+)? s'),
+  'The test command timed out after <n> s',
+);
 
 /// The identity of one mutant, stable across sweeps.
 ///
@@ -50,7 +74,7 @@ String mutatorLabel(MutantResult mutant) =>
 /// survivor is reported at the place a reader must look. The mutator and the
 /// mutated text are what make it the same mutant rather than a neighbour.
 String mutantKey(MutantResult mutant) =>
-    '${mutant.file}:${mutant.line ?? 0}:${mutant.mutator}:${mutant.detail}';
+    '${mutant.file}:${mutant.line ?? 0}:${_canonicalMutator(mutant.mutator)}:${_stableDetail(mutant.detail)}';
 
 /// The dedupe marker for [mutant].
 String survivorMarker(MutantResult mutant) =>

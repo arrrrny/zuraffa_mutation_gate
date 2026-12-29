@@ -547,6 +547,70 @@ void main() {
       );
     });
 
+    test('--path ignores an untracked file under the slice', () async {
+      // An untracked file is the sweep's own output, not a mutant: whole-tree
+      // mode already ignores them and the scoped guard must match it.
+      _write(root, 'lib/kept.dart', '// kept\n');
+      _write(root, 'lib/untracked.dart', '// untracked output\n');
+      _git(root, <String>['add', 'lib/kept.dart']);
+      _git(root, <String>['commit', '-qm', 'lib']);
+
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--root', root.path, 'tree-guard', '--path', 'lib']);
+
+      expect(code, 0);
+    });
+
+    test(
+      '--path still fails on a modified tracked file under the slice',
+      () async {
+        // The fix must not over-suppress: a tracked edit inside the slice is
+        // still a leftover mutant and still refuses the sweep.
+        _write(root, 'lib/kept.dart', '// kept\n');
+        _write(root, 'lib/untracked.dart', '// untracked output\n');
+        _git(root, <String>['add', 'lib/kept.dart']);
+        _git(root, <String>['commit', '-qm', 'lib']);
+        _write(root, 'lib/kept.dart', '// leftover mutant\n');
+
+        final code = await GateCommand(log: (_) {})
+            .run(<String>['--root', root.path, 'tree-guard', '--path', 'lib']);
+
+        expect(code, 3);
+      },
+    );
+
+    test(
+      '--restore --path restores the slice and leaves the untracked file',
+      () async {
+        _write(root, 'lib/kept.dart', '// kept\n');
+        _write(root, 'lib/untracked.dart', '// untracked output\n');
+        _git(root, <String>['add', 'lib/kept.dart']);
+        _git(root, <String>['commit', '-qm', 'lib']);
+        _write(root, 'lib/kept.dart', '// leftover mutant\n');
+
+        final code = await GateCommand(log: (_) {}).run(<String>[
+          '--root',
+          root.path,
+          'tree-guard',
+          '--path',
+          'lib',
+          '--restore',
+        ]);
+
+        expect(code, 0);
+        expect(
+          File('${root.path}/lib/kept.dart').readAsStringSync(),
+          '// kept\n',
+        );
+        // The untracked file is the sweep's output: the guard never deletes it.
+        expect(File('${root.path}/lib/untracked.dart').existsSync(), isTrue);
+        expect(
+          File('${root.path}/lib/untracked.dart').readAsStringSync(),
+          '// untracked output\n',
+        );
+      },
+    );
+
     test(
       'a scoped listing names each entry, and no rename source field',
       () async {

@@ -66,8 +66,8 @@ void main() {
 
     expect(issues, hasLength(2));
     expect(issues.map((issue) => issue.title), <String>[
-      'mutation survivor: lib/src/a.dart:10 builtin.op.leq',
-      'mutation survivor: lib/src/b.dart:3 builtin.string.empty',
+      'mutation survivor: lib/src/a.dart:10 builtin.op.leq_0',
+      'mutation survivor: lib/src/b.dart:3 builtin.string.empty_0',
     ]);
   });
 
@@ -183,6 +183,49 @@ void main() {
           .where((issue) => issue.mutant.location == 'lib/src/a.dart:9')
           .map((issue) => issue.mutant.mutator),
       <String>['a', 'z'],
+    );
+  });
+
+  test('U9: volatile timeout seconds do not enter the mutantKey', () {
+    // The xunit report carries the wall-clock elapsed in the timeout detail, so
+    // two runs of one mutant that timed out after 12 s vs 47 s must be the SAME
+    // survivor, not two issues.
+    final twelve = survived(
+      'lib/src/a.dart',
+      12,
+      'builtin.timeout',
+      detail: 'The test command timed out after 12 s',
+    );
+    final fortySeven = survived(
+      'lib/src/a.dart',
+      12,
+      'builtin.timeout',
+      detail: 'The test command timed out after 47 s',
+    );
+
+    expect(mutantKey(twelve), mutantKey(fortySeven));
+    expect(survivorMarker(twelve), survivorMarker(fortySeven));
+  });
+
+  test('U10: the JSON and xunit spellings of one mutant share a marker', () {
+    // The JSON report keeps the mutator bare (`builtin.op.leq`); the xunit
+    // testcase repeats the line and the ordinal (`Line12_builtin.op.leq_0`).
+    // They are one mutant, so they must file one issue with one marker.
+    final jsonSpelling = survived('lib/a.dart', 12, 'builtin.op.leq');
+    final xunitSpelling = survived('lib/a.dart', 12, 'Line12_builtin.op.leq_0');
+
+    expect(mutantKey(jsonSpelling), mutantKey(xunitSpelling));
+    expect(survivorMarker(jsonSpelling), survivorMarker(xunitSpelling));
+    expect(mutatorLabel(jsonSpelling), 'builtin.op.leq_0');
+    expect(mutatorLabel(xunitSpelling), 'builtin.op.leq_0');
+
+    // Two ordinals on one line stay distinct — the canonical form does not
+    // collapse `arg3_0` / `arg3_1`.
+    expect(
+      survivorMarker(survived('lib/a.dart', 12, 'builtin.function.arg3_0')),
+      isNot(
+        survivorMarker(survived('lib/a.dart', 12, 'builtin.function.arg3_1')),
+      ),
     );
   });
 }
