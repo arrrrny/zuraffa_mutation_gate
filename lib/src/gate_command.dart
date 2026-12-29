@@ -282,7 +282,7 @@ final class GateCommand {
       'sync' => _sync(command, options, root),
       'measure' => _measure(command, options, root, hostedCi: hostedCi),
       'issues' => _fileIssues(command, root),
-      'exclusions' => _exclusions(command, root),
+      'exclusions' => _exclusions(command, options, root),
       'certify' => _certify(command, root),
       _ => _usage('unknown command ${command.name}'),
     };
