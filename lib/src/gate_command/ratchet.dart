@@ -90,6 +90,19 @@ extension _GateCommandRatchet on GateCommand {
     final weightsBackup = weightsFile.existsSync()
         ? weightsFile.readAsStringSync()
         : null;
+    final ledgerBackup = ledgerFile?.readAsStringSync();
+    // The three reverts below restore the same five core backups; the ledger
+    // is appended only after them, so only the budget path restores that too.
+    void revert() {
+      _ratchetRestore(
+        registryBackup,
+        manifestBackup,
+        weightsBackup,
+        root,
+        registryName,
+      );
+    }
+
     final work = Directory.systemTemp.createTempSync('mutation_ratchet_');
     try {
       // 1. CENSUS: count each backlog file's mutants, so the batch is chosen by
@@ -151,6 +164,7 @@ extension _GateCommandRatchet on GateCommand {
       final batchNamespace = ScopeNamespace.of(root, batchFiles);
       final batchSource = batchNamespace.translateManifest(
         _ratchetBatchManifest(
+          this,
           batchFiles,
           manifestFile.readAsStringSync(),
           root,
@@ -171,13 +185,7 @@ extension _GateCommandRatchet on GateCommand {
         root: root,
       );
       if (reweigh != 0) {
-        _ratchetRestore(
-          registryBackup,
-          manifestBackup,
-          weightsBackup,
-          root,
-          registryName,
-        );
+        revert();
         stderr.writeln(
           'mutation_ratchet: could not re-measure the weights — batch '
           'reverted',
@@ -185,18 +193,24 @@ extension _GateCommandRatchet on GateCommand {
         return 1;
       }
 
-      // The out dir is emptied first: a report from an earlier run must be
-      // impossible to mistake for this one's, or a sweep that dies before
-      // writing a report is graded against the stale one and lands green.
-      //
-      // It is rooted at sweepRoot and absolute, not at [root] relative to the
-      // gate cwd: the sweep engine runs with cwd = sweepRoot, so a relative out
-      // dir would be written under sweepRoot while the gate reads it under the
-      // package root — the multi-package MISSING REPORT (issue #86). One absolute
-      // path, handed to the engine as `-o` and read back by _findReport, keeps
-      // single- and multi-package batches on the same report location.
+      // Only this run's stale report artifacts are removed; a tracked manifest
+      // or fixture (`shard-scope.xml`) is not a report and survives. Rooted at
+      // sweepRoot/absolute, handed to `-o`, read back by _findReport (#86).
       final outDir = Directory('${batchNamespace.sweepRoot}/mutation-out');
-      if (outDir.existsSync()) outDir.deleteSync(recursive: true);
+      if (outDir.existsSync()) {
+        for (final entity in outDir.listSync()) {
+          if (entity is File) {
+            final name = entity.uri.pathSegments.last;
+            final isReport =
+                (name.startsWith('mutation-test') &&
+                    (name.endsWith('.xml') ||
+                        name.endsWith('.json') ||
+                        name.endsWith('.html'))) ||
+                (name.startsWith('report') && name.endsWith('.xml'));
+            if (isReport) entity.deleteSync();
+          }
+        }
+      }
       final int sweepExit;
       var unrestored = const <String>[];
       try {
@@ -220,13 +234,7 @@ extension _GateCommandRatchet on GateCommand {
         // batch cannot be recorded as landed clean on top of it. The registry,
         // manifest and weights go back like a survivor run, the unrestored
         // path is named in the survivors report, and the verdict is a failure.
-        _ratchetRestore(
-          registryBackup,
-          manifestBackup,
-          weightsBackup,
-          root,
-          registryName,
-        );
+        revert();
         File(_rooted(root, _ratchetReport)).writeAsStringSync(
           'UNRESTORED SOURCE\n'
           'File: ${unrestored.join(', ')}\n'
@@ -245,13 +253,7 @@ extension _GateCommandRatchet on GateCommand {
         batchNamespace,
       );
       if (survivors.isNotEmpty) {
-        _ratchetRestore(
-          registryBackup,
-          manifestBackup,
-          weightsBackup,
-          root,
-          registryName,
-        );
+        revert();
         File(
           _rooted(root, _ratchetReport),
         ).writeAsStringSync(survivors.map((String row) => '$row\n\n').join());
@@ -285,6 +287,16 @@ extension _GateCommandRatchet on GateCommand {
       final budgetName = command.option('budget-constant')!;
       final budgetLine = RegExp('const int $budgetName = \\d+;');
       if (!budgetLine.hasMatch(inventorySource)) {
+        // Only this path can owe a ledger restore (it appends above).
+        _ratchetRestore(
+          registryBackup,
+          manifestBackup,
+          weightsBackup,
+          root,
+          registryName,
+          ledgerBackup: ledgerBackup,
+          ledgerFile: ledgerFile,
+        );
         stderr.writeln('mutation_ratchet: no $budgetName constant to lower');
         return 1;
       }
@@ -311,95 +323,107 @@ extension _GateCommandRatchet on GateCommand {
 List<String> _ratchetRows(File registry) =>
     _sweptRows(registry).toList()..sort();
 
-/// The census manifest: the backlog files, with a command that never runs.
-///
-/// `mutation_test` rejects a config with no verification command, and the
-/// census is `--dry`, which records every mutant Undetected and executes no
-/// command at all (issue #130).
-String _ratchetCensusManifest(List<String> files, String root) =>
-    _ratchetManifestText(files, 'true', root: root);
+/// The census manifest: the backlog files under a command that never runs
+/// (`--dry`, issue #130). File entries are escaped like every other emit.
+String _ratchetCensusManifest(List<String> files, String root) {
+  final entries = [
+    for (final file in files)
+      '    <file>${MutationScope.escapeText(file)}</file>',
+  ].join('\n');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'
+      '<mutations version="1.2">\n'
+      '  <files>\n'
+      '$entries\n'
+      '  </files>\n'
+      '  <commands>\n'
+      '    <command group="test" expected-return="0" '
+      'working-directory="$root">true</command>\n'
+      '  </commands>\n'
+      '</mutations>\n';
+}
 
-/// The sweep manifest: the promoted files under the scope's own commands,
-/// with `working-directory` resolved to this package.
-///
-/// The manifest lives in a temp dir, so `.` would point at a directory with no
-/// `pubspec.yaml` and mutation_test would abort before grading.
+/// The sweep manifest: promoted files under the scope's own commands, with
+/// `<command>`s repointed at [root] by masked offset (exclude/package kept).
 String _ratchetBatchManifest(
+  GateCommand command,
   List<String> files,
   String manifestSource,
   String root,
 ) {
-  final commands = _commandsBlock(manifestSource);
-  final patched = commands.contains('working-directory="')
-      ? commands.replaceAll(
-          RegExp(r'working-directory="[^"]*"'),
-          'working-directory="$root"',
-        )
-      : commands.replaceFirst(
-          '<command ',
-          '<command working-directory="$root" ',
-        );
-  return _ratchetManifestText(files, patched, rawCommands: true, root: root);
-}
-
-String _ratchetManifestText(
-  List<String> files,
-  String commands, {
-  bool rawCommands = false,
-  required String root,
-}) {
-  final buffer = StringBuffer()
-    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
-    ..writeln('<mutations version="1.2">')
-    ..writeln('  <files>');
-  for (final file in files) {
-    buffer.writeln('    <file>$file</file>');
+  final scope = MutationScope.parse(manifestSource);
+  final subset = command._routedSubset(scope, files);
+  final masked = _maskedXml(subset);
+  final workingDirectory = RegExp(r'\bworking-directory="[^"]*"');
+  var result = subset;
+  final tags = RegExp(r'<command\b[^>]*>').allMatches(masked).toList();
+  for (final match in tags.reversed) {
+    final tag = match.group(0)!;
+    final rewritten = workingDirectory.hasMatch(tag)
+        ? tag.replaceFirst(workingDirectory, 'working-directory="$root"')
+        : tag.replaceFirst('<command', '<command working-directory="$root"');
+    result = result.replaceRange(match.start, match.end, rewritten);
   }
-  buffer.writeln('  </files>');
-  if (rawCommands) {
-    buffer.writeln('  $commands');
-  } else {
-    buffer
-      ..writeln('  <commands>')
-      ..writeln(
-        '    <command group="test" expected-return="0" '
-        'working-directory="$root">$commands</command>',
-      )
-      ..writeln('  </commands>');
-  }
-  buffer.writeln('</mutations>');
-  return buffer.toString();
+  return result;
 }
 
 /// Moves [path] from the backlog registry into the scope manifest.
 void _ratchetPromote(String path, String root, String registryName) {
   final manifest = File(_rooted(root, _ratchetManifest));
   final source = manifest.readAsStringSync();
-  if (!source.contains('<file>$path</file>')) {
+  if (!MutationScope.parse(source).explicitFiles.contains(path)) {
+    // Insert into the real `<files>` block via a length-preserving mask: a
+    // `</files>` in a comment is not the close; the entry keeps the indent.
+    final masked = _maskedXml(source);
+    final closing = masked.indexOf('</files>');
+    if (closing < 0) {
+      throw StateError('mutation-scope.xml has no </files> block');
+    }
+    var indentStart = closing;
+    while (indentStart > 0 &&
+        (source[indentStart - 1] == ' ' || source[indentStart - 1] == '\t')) {
+      indentStart--;
+    }
+    final indent = source.substring(indentStart, closing);
     manifest.writeAsStringSync(
-      source.replaceFirst('  </files>', '    <file>$path</file>\n  </files>'),
+      source.replaceRange(
+        indentStart,
+        closing,
+        '$indent<file>${MutationScope.escapeText(path)}</file>\n$indent',
+      ),
     );
   }
+  // Drop the promoted row: a bare `<path>` and a `<path>\t<reason>` row
+  // both match on the first column, exactly as `_sweptRows` parses the ledger,
+  // so the filter cannot drift from the ledger parser; comments and other rows
+  // stay.
   final registry = File(_rooted(root, registryName));
   final kept = <String>[
     for (final line in registry.readAsLinesSync())
-      if (!line.startsWith('$path\t')) line,
+      if (line.trim().isEmpty ||
+          line.trimLeft().startsWith('#') ||
+          line.split('\t').first.trim() != path)
+        line,
   ];
   registry.writeAsStringSync(kept.isEmpty ? '' : '${kept.join('\n')}\n');
 }
 
-/// Puts the registry, the manifest and the weights table back.
+/// Puts the registry, manifest, weights table and swept ledger back.
 void _ratchetRestore(
   String registry,
   String manifest,
   String? weights,
   String root,
-  String registryName,
-) {
+  String registryName, {
+  String? ledgerBackup,
+  File? ledgerFile,
+}) {
   File(_rooted(root, registryName)).writeAsStringSync(registry);
   File(_rooted(root, _ratchetManifest)).writeAsStringSync(manifest);
   if (weights != null) {
     File(_rooted(root, _ratchetWeights)).writeAsStringSync(weights);
+  }
+  if (ledgerBackup != null && ledgerFile != null) {
+    ledgerFile.writeAsStringSync(ledgerBackup);
   }
 }
 
