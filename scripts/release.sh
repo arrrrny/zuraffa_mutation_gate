@@ -136,6 +136,12 @@ gate_in() {
     run dart analyze --fatal-infos
     run dart run api_summary --check
     run dart test -j 2
+    (
+      cd example
+      run dart pub get
+      run dart analyze --fatal-infos
+      run dart run bin/zuraffa_mutation_gate_example.dart
+    )
     run dart pub publish --dry-run
   )
   if $DRY_RUN; then
