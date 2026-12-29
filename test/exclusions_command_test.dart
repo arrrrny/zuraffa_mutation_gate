@@ -607,6 +607,26 @@ void main() {
     expect(readRegistry(), contains('lib/src/a.dart\twhy'));
   });
 
+  // Review finding on this PR (zuraffa-review[bot], exclusions.dart:224): a
+  // malformed JSON report with no XML fallback must not record `excluded` —
+  // that would be a silent pass. It reads `no-report` and the row stays.
+  test('E26: a malformed JSON report with no XML fallback records '
+      '`no-report`, NOT `excluded`', () async {
+    writeRegistry('lib/src/a.dart\twhy\n');
+    final probe = FakeProbe(code: 0, jsonReport: '{ this is not json');
+
+    final (code, _) = await run(<String>[
+      '--probe',
+      'lib/src/a.dart',
+    ], probe: probe);
+
+    expect(code, 0);
+    expect(readLedger(), contains('lib/src/a.dart\tno-report\t'));
+    expect(readLedger(), isNot(contains('excluded')));
+    // An unreadable report never promotes: the row stays in the registry.
+    expect(readRegistry(), contains('lib/src/a.dart\twhy'));
+  });
+
   test('E22: a JSON mutation-test-report.json with one killed mutant is '
       '`promotable` and promotes the file', () async {
     writeRegistry('lib/src/a.dart\twhy\n');

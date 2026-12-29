@@ -221,13 +221,18 @@ extension _GateCommandExclusions on GateCommand {
       // a promotion — nothing was killed, so the file stays excluded — and a
       // child killed by the probe's own bound (124) is a timeout, while a
       // child that exits 2 on its own is a configuration error handled below.
+      // A report that exists but cannot be read (no XML fallback) is not a
+      // verdict either: recording `excluded` would be a silent pass, so it
+      // reads `noReport` like the other no-verdict outcomes.
       final verdict = report == null
           ? code == exitProbeTimeout
                 ? ExclusionVerdict.timeout
                 : ExclusionVerdict.noReport
-          : grade != null && grade.mutants.isNotEmpty && grade.survivors.isEmpty
+          : grade == null
+          ? ExclusionVerdict.noReport
+          : grade.mutants.isNotEmpty && grade.survivors.isEmpty
           ? ExclusionVerdict.promotable
-          : grade != null && grade.mutants.isEmpty
+          : grade.mutants.isEmpty
           ? ExclusionVerdict.noReport
           : ExclusionVerdict.excluded;
       final probe = ExclusionProbe(
