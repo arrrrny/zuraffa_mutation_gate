@@ -59,6 +59,7 @@
     <file>lib/src/shard_plan.dart</file>
     <file>lib/src/survivor_issues.dart</file>
     <file>lib/src/workspace.dart</file>
+    <file>lib/src/xml_mask.dart</file>
   </files>
   <!--
     Equivalent-mutant proofs. Each regex names the exact source region whose
