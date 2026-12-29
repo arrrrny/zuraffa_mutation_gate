@@ -27,6 +27,13 @@ const String _localFullRefusal =
     'for a Git-proven changed slice, or --allow-local-full to explicitly '
     'permit this full local run. Hosted CI needs neither option.';
 
+/// POSIX `timeout(1)` exit code: the child was killed by a wall-clock bound,
+/// not by a configuration error. A probe whose child was killed this way is a
+/// `timeout`; a child that exits 2 on its own is a config error and must never
+/// be recorded as one. The public `GateCommand.runChildProcess` keeps `2` on
+/// timeout unchanged; only the probe path (which asks for a bound) uses 124.
+const int exitProbeTimeout = 124;
+
 /// The changed-slice/consent pair one sweep invocation is judged by.
 ///
 /// A changed slice (`--changed-only`, `--changed-since`) is already bounded.
@@ -50,12 +57,63 @@ const String _localFullRefusal =
   return (changedSlice, needsLocalConsent);
 }
 
+/// Authorizes a child sweep over a gate-emitted changed-slice manifest.
+///
+/// The gate already computed the Git-proven slice into `changed-scope.xml`
+/// (or a shard of it); the child engine only sees that manifest and cannot
+/// distinguish it from a full local scope without explicit authorization.
+/// Without this, a local `--changed-since` / `--changed-only` sweep spawns the
+/// engine against the slice with neither consent flag and the engine refuses
+/// with `localFullRefusal` (exit 2) — the gate handed the child a slice it
+/// could not prove. Hosted CI is exempt and needs no flag; an invocation that
+/// already carries an authorization (`--allow-local-full` or `--changed-since`)
+/// is left untouched, because the engine treats the two as mutually exclusive.
+List<String> _changedSliceEngineArgs(
+  List<String> engineArgs, {
+  required bool changedSlice,
+  required bool hostedCi,
+}) {
+  if (!changedSlice || hostedCi) return engineArgs;
+  final alreadyAuthorized = engineArgs.any(
+    (String arg) =>
+        arg == '--allow-local-full' ||
+        arg == '--changed-since' ||
+        arg.startsWith('--changed-since='),
+  );
+  if (alreadyAuthorized) return engineArgs;
+  return <String>[...engineArgs, '--allow-local-full'];
+}
+
+/// The invocation that runs [executable] with [arguments] isolated in its own
+/// process group, so a teardown can signal the whole tree at once.
+///
+/// `setsid --wait` execs the target when it is not already a group leader (a
+/// fresh child never is), so the pid and the exit code stay the target's own.
+/// Without `setsid` (Windows, or a host without util-linux) the invocation is
+/// unchanged and [_signalTree]'s descendant walk covers teardown instead.
+(String, List<String>) _isolatedChildInvocation(
+  String executable,
+  List<String> arguments,
+) {
+  final setsid = _setsid;
+  return setsid == null
+      ? (executable, arguments)
+      : (setsid, <String>['--wait', executable, ...arguments]);
+}
+
 Future<int> _sweep(
   String configPath,
   String outputDir,
   String packageDir, {
   bool dry = false,
   List<String> engineArgs = const <String>[],
+
+  /// When non-null, this is an explicit probe bound: a child killed by it
+  /// returns [exitProbeTimeout] (124) so the caller can tell a real timeout
+  /// from a configuration error (exit 2). When null, the environment's
+  /// `MUTATION_SWEEP_TIMEOUT_SECONDS` bound applies and a timeout keeps the
+  /// historical exit 2.
+  Duration? timeout,
 }) {
   final arguments = _sweepArguments(
     configPath,
@@ -63,19 +121,16 @@ Future<int> _sweep(
     dry: dry,
     engineArgs: engineArgs,
   );
-  final setsid = _setsid;
-  return _runChildProcess(
-    // A dedicated process group is what makes teardown reliable: `kill(-pid)`
-    // then reaches every descendant at once, including one re-parented to
-    // init after its parent died, which no `pgrep -P` walk can find. setsid
-    // execs the target when it is not already a group leader (a fresh child
-    // never is), so the pid and the exit code stay the sweep's own.
-    setsid ?? Platform.resolvedExecutable,
-    setsid == null
-        ? arguments
-        : <String>['--wait', Platform.resolvedExecutable, ...arguments],
+  final (executable, isolated) = _isolatedChildInvocation(
+    Platform.resolvedExecutable,
+    arguments,
+  );
+  return _runChildProcessWithTimeoutFlag(
+    executable,
+    isolated,
     workingDirectory: packageDir,
-    timeout: _sweepTimeout(),
+    timeout: timeout ?? _sweepTimeout(),
+    timeoutExitCode: timeout != null ? exitProbeTimeout : 2,
   );
 }
 
@@ -110,6 +165,26 @@ Duration? _sweepTimeout() {
   return seconds == null || seconds < 1 ? null : Duration(seconds: seconds);
 }
 
+/// The public child runner: a sweep timeout is a configuration failure and
+/// answers `2`, exactly as before the probe path got its own bound.
+Future<int> _runChildProcess(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+  Duration? timeout,
+}) => _runChildProcessWithTimeoutFlag(
+  executable,
+  arguments,
+  workingDirectory: workingDirectory,
+  timeout: timeout,
+  timeoutExitCode: 2,
+);
+
+/// The internal child runner the probe path drives: when [timeout] fires the
+/// child's exit is reported as [timeoutExitCode] so the caller can distinguish
+/// a wall-clock kill (124) from a configuration error (2). Every other exit
+/// code is the child's own.
+///
 /// Runs [executable] and streams its output, instead of buffering it.
 ///
 /// The sweep is a long mutation run: `Process.run` held every line in RAM
@@ -118,15 +193,12 @@ Duration? _sweepTimeout() {
 /// against a half-mutated tree. This starts the child, forwards
 /// `SIGINT`/`SIGTERM` to it and its descendants, and bounds it with
 /// [timeout] when one is given.
-///
-/// Returns the child's exit code, `2` when the sweep timed out (a
-/// configuration failure: no verdict was produced), or the conventional
-/// `130`/`143` when a signal cut it short.
-Future<int> _runChildProcess(
+Future<int> _runChildProcessWithTimeoutFlag(
   String executable,
   List<String> arguments, {
   String? workingDirectory,
   Duration? timeout,
+  int timeoutExitCode = 2,
 }) async {
   final Process process;
   try {
@@ -217,7 +289,7 @@ Future<int> _runChildProcess(
       'mutation_gate: the sweep timed out after ${timeout!.inSeconds}s and '
       'was killed',
     );
-    return 2;
+    return timeoutExitCode;
   }
   if (received == ProcessSignal.sigint) return 130;
   if (received == ProcessSignal.sigterm) return 143;

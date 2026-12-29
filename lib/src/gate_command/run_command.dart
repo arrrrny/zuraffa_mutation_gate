@@ -57,13 +57,18 @@ extension _GateCommandRun4 on GateCommand {
       hostedCi: hostedCi,
     );
     final reportPath = options.option('report');
-    // One runner for this invocation: forwarded engine arguments are a
-    // process-level concern, so they go through the gate's own sweep. With
-    // none forwarded, the injected runner keeps the sweep it was given.
+    // Injected seam as-is; else authorize the child engine (issue #104).
+    final childArgs = _injectedSweep
+        ? engineArgs
+        : _changedSliceEngineArgs(
+            engineArgs,
+            changedSlice: changedSlice,
+            hostedCi: hostedCi,
+          );
     Future<int> sweep(String config, String out, String package) =>
-        engineArgs.isEmpty
+        childArgs.isEmpty
         ? sweepRunner(config, out, package)
-        : _sweep(config, out, package, engineArgs: engineArgs);
+        : _sweep(config, out, package, engineArgs: childArgs);
     // Diff scoping: a change confined to files outside the gated library trees
     // (docs, specs, tests) needs no mutation evidence, nor does one inside a
     // tree but under an `--exclude` glob (the proof layer a declaration says is
@@ -203,7 +208,13 @@ extension _GateCommandRun4 on GateCommand {
         _logSkip(options, 'shard $shardSpec owns no files');
         return 0;
       }
-      final shardNamespace = ScopeNamespace.of(root, shardFiles);
+      // The run shard must be the manifest the emitter writes: anchored at the
+      // manifest's own directory and namespaced on the full scope, so the two
+      // agree on sweepRoot even when only one shard holds a sibling entry.
+      final shardNamespace = ScopeNamespace.of(
+        _manifestDirectory(root, configPath),
+        scopeFiles,
+      );
       namespace = shardNamespace;
       final shardDir = Directory(_rooted(root, options.option('out')!))
         ..createSync(recursive: true);
@@ -271,26 +282,21 @@ extension _GateCommandRun4 on GateCommand {
         runConfig != null &&
         reportPath == null &&
         shardSpec == null) {
-      if (needsLocalConsent) {
-        stderr.writeln('mutation_gate: $_localFullRefusal');
-        return 2;
-      }
-      return await _guarded(
-            () => _runPackages(
-              scope: scope,
-              configPath: effectiveConfig,
-              files: shardFiles,
-              outDir: options.option('out')!,
-              minKillRate: minKillRate,
-              json: options.flag('json'),
-              failFast: options.flag('fail-fast'),
-              commandTimeout: commandTimeout,
-              checkoutRoot: root,
-              runner: sweep,
-            ),
-            root: root,
-          ) ??
-          2;
+      return await _runFederated(
+        scope: scope,
+        configPath: effectiveConfig,
+        shardFiles: shardFiles,
+        outDir: options.option('out')!,
+        minKillRate: minKillRate,
+        json: options.flag('json'),
+        failFast: options.flag('fail-fast'),
+        strict: options.flag('strict'),
+        weights: weights,
+        commandTimeout: commandTimeout,
+        root: root,
+        sweep: sweep,
+        needsLocalConsent: needsLocalConsent,
+      );
     }
 
     String? source;
@@ -367,10 +373,14 @@ extension _GateCommandRun4 on GateCommand {
       }
     }
 
-    // Issue #93: planned != completed is INCOMPLETE (exit 3), never a
-    // kill-rate failure; null planned (no census) cannot be decided here, so
-    // the normal verdict applies.
-    final planned = plannedMutants(shardFiles, weights);
+    // Issue #93/#120: completed < planned is INCOMPLETE (exit 3); planned mass
+    // honors <lines> whitelists and completed > planned counts as complete.
+    final planned = plannedMutantsForManifest(
+      reportPath != null ? configPath : effectiveConfig,
+      root,
+      shardFiles,
+      weights,
+    );
 
     if (structured != null) {
       // The report is written in the sweep's spelling; the scope and the
@@ -415,8 +425,9 @@ extension _GateCommandRun4 on GateCommand {
     }
 
     if (evidence != null) {
-      final incomplete = incompleteExit(planned, evidence.tests, 'the sweep');
-      if (incomplete != 0) return incomplete;
+      final json = options.flag('json');
+      final inc = _exitOptions(planned, evidence.tests, json: json, log: log);
+      if (inc != 0) return inc;
       if (options.flag('allow-zero-mutants') && evidence.isEmpty) {
         final rawEvidence = options.option('zero-mutant-evidence');
         final evidencePath = rawEvidence == null
@@ -428,10 +439,21 @@ extension _GateCommandRun4 on GateCommand {
           namespace: namespace,
         );
         if (uncovered.isEmpty) {
-          log(
-            'mutation_gate: pass — the scope owns only zero-mutant files, with '
-            'completeness evidence for each',
-          );
+          if (options.flag('json')) {
+            _logJson(<String, Object?>{
+              'passed': true,
+              'total': 0,
+              'killed': 0,
+              'undetected': 0,
+              'blocked': 0,
+              'allowZeroMutants': true,
+            });
+          } else {
+            log(
+              'mutation_gate: pass — the scope owns only zero-mutant files, with '
+              'completeness evidence for each',
+            );
+          }
           return 0;
         }
         stderr.writeln(
@@ -474,40 +496,22 @@ extension _GateCommandRun4 on GateCommand {
         }
       }
       if (!evidence.passed) {
+        final rate = GateCommand.killRate(evidence.tests, evidence.notKilled);
         final parsedRows = _tryRows(xunit);
         final rows = parsedRows == null ? null : namespace.mapGrade(parsedRows);
-        if (rows != null) {
-          // The whole list, not the stdout excerpt: a survivor that scrolls
-          // off the terminal is still one a fixes round must see.
-          final artifact =
-              File(
-                  _rooted(
-                    root,
-                    '${options.option('out')!}/mutation-survivors.json',
-                  ),
-                )
-                ..parent.createSync(recursive: true)
-                ..writeAsStringSync(
-                  const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-                    'total': evidence.tests,
-                    'notKilled': evidence.notKilled,
-                    'survivors': <Map<String, Object?>>[
-                      for (final survivor in rows.survivors)
-                        _mutantJson(survivor),
-                    ],
-                  }),
-                );
-          if (!options.flag('json')) {
-            for (final survivor in rows.survivors.take(20)) {
-              log('survived  $survivor');
-            }
-            if (rows.survivors.length > 20) {
-              log(
-                '... ${rows.survivors.length - 20} more survivor(s) in '
-                '${artifact.path}',
-              );
-            }
-          }
+        // A pass under a floor below 100 leaves no artifact and no excerpt: a
+        // stale mutation-survivors.json reads as a failure to scripts, and
+        // the gate itself is green.
+        if (rows != null && rate < minKillRate) {
+          writeSurvivorsArtifact(
+            root: root,
+            out: options.option('out')!,
+            total: evidence.tests,
+            notKilled: evidence.notKilled,
+            survivors: rows.survivors,
+            log: log,
+            json: options.flag('json'),
+          );
         }
       }
       if (evidence.tests == 0) {

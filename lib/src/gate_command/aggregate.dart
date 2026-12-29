@@ -1,5 +1,50 @@
 part of '../gate_command.dart';
 
+/// The aggregate's planned mass: the sum of the per-shard manifest plans, each
+/// shard's own `shard-scope.xml` honoring its `<lines begin end/>` whitelists
+/// (issue #120's aggregate gap — the aggregate must not plan whole-file mass).
+///
+/// A shard without a manifest plans whole-file over its swept files, the
+/// pre-aggregate behavior. When the census cannot decide any shard's plan, or
+/// the weights are absent, the total is null and the caller grades normally
+/// instead of inventing a verdict; a shard manifest that exists but is
+/// undecidable falls back to the whole-scope total rather than a partial sum.
+int? _aggregatePlannedMass(
+  List<String> entries,
+  List<String> scopeFiles,
+  MutationWeights? weights,
+) {
+  if (weights == null) return null;
+  final allManifest = entries.every(
+    (entry) => File('$entry/shard-scope.xml').existsSync(),
+  );
+  if (!allManifest) {
+    // Not every shard carries a shard manifest: fall back to the whole-scope
+    // plan (the pre-#120 aggregate behavior) so shards without a manifest keep
+    // the old verdict. The per-shard sum below is what fixes the over-plan.
+    return plannedMutants(scopeFiles, weights);
+  }
+  var total = 0;
+  for (final entry in entries) {
+    final plan = plannedMutantsForManifest(
+      'shard-scope.xml',
+      entry,
+      _shardFiles(entry),
+      weights,
+    );
+    if (plan == null) return plannedMutants(scopeFiles, weights);
+    total += plan;
+  }
+  return total;
+}
+
+/// The files a shard directory swept, as its `mutation-shard-files` lists them;
+/// empty when the shard carries none.
+List<String> _shardFiles(String entry) {
+  final files = File('$entry/mutation-shard-files');
+  return files.existsSync() ? files.readAsLinesSync() : const <String>[];
+}
+
 extension _GateCommandAggregate1 on GateCommand {
   /// Grades a sharded sweep from the artifacts it left on disk.
   ///
@@ -15,8 +60,9 @@ extension _GateCommandAggregate1 on GateCommand {
     ArgResults options,
     List<String> scopeFiles,
     String checkoutRoot,
-    MutationWeights? weights,
-  ) async {
+    MutationWeights? weights, {
+    int minKillRate = 100,
+  }) async {
     final directory = Directory(_rooted(checkoutRoot, shardDir));
     if (!directory.existsSync()) {
       return _usage('no shard report directory at $shardDir');
@@ -137,9 +183,21 @@ extension _GateCommandAggregate1 on GateCommand {
     final totals =
         '${aggregate.mutants} mutants, ${aggregate.undetected} undetected, '
         '${aggregate.blocked} blocked';
+    final rate = GateCommand.killRate(
+      aggregate.mutants,
+      aggregate.undetected + aggregate.blocked,
+    );
     // Issue #93: INCOMPLETE (exit 3) when shards short the plan or left no report.
-    final plannedAgg = plannedMutants(scopeFiles, weights);
-    final code = aggregateIncomplete(entries, plannedAgg, aggregate);
+    // The plan is the sum of the per-shard manifest plans so a line-planned
+    // shard is not over-planned as whole-file mass (issue #120, aggregate path).
+    final plannedAgg = _aggregatePlannedMass(entries, scopeFiles, weights);
+    final code = aggregateIncomplete(
+      entries,
+      plannedAgg,
+      aggregate,
+      json: json,
+      log: log,
+    );
     if (code != 0) return code;
     final problems = aggregate.problems(
       expectedShards: expectedShards,
@@ -172,6 +230,10 @@ extension _GateCommandAggregate1 on GateCommand {
         'mutants': aggregate.mutants,
         'undetected': aggregate.undetected,
         'blocked': aggregate.blocked,
+        'killRate': rate,
+        'minKillRate': minKillRate,
+        'shardCount': aggregate.shards.length,
+        'expectedShards': expectedShards,
         'problems': <String>[
           ...problems,
           ...strictMissing,
@@ -182,8 +244,7 @@ extension _GateCommandAggregate1 on GateCommand {
             problems.isEmpty &&
             strictMissing.isEmpty &&
             !zeroFailure &&
-            aggregate.undetected == 0 &&
-            aggregate.blocked == 0,
+            rate >= minKillRate,
       });
     }
     if (problems.isNotEmpty) {
@@ -217,8 +278,11 @@ extension _GateCommandAggregate1 on GateCommand {
       );
       return 1;
     }
-    if (aggregate.undetected > 0 || aggregate.blocked > 0) {
-      stderr.writeln('mutation_gate: FAIL — $totals');
+    if (rate < minKillRate) {
+      stderr.writeln(
+        'mutation_gate: FAIL — $totals (kill rate $rate% is below the '
+        '--min-kill-rate floor of $minKillRate%)',
+      );
       return 1;
     }
     if (!json) {
@@ -300,14 +364,32 @@ extension _GateCommandStructured1 on GateCommand {
       zeroMutantFiles: missing,
     );
     // Issue #93: a structured report short of planned is INCOMPLETE (exit 3).
-    final incomplete = structuredGate(planned, graded);
+    final incomplete = structuredGate(
+      planned,
+      graded,
+      json: options.flag('json'),
+      log: log,
+    );
     if (incomplete != 0) return incomplete;
     if (options.flag('allow-zero-mutants') && graded.mutants.isEmpty) {
       if (graded.zeroMutantFiles.isEmpty) {
-        log(
-          'mutation_gate: pass — the scope owns only zero-mutant files, with '
-          'completeness evidence for each',
-        );
+        if (options.flag('json')) {
+          _logJson(<String, Object?>{
+            'passed': true,
+            'total': 0,
+            'killed': 0,
+            'excluded': 0,
+            'survived': 0,
+            'zeroMutantFiles': const <String>[],
+            'survivors': const <Object?>[],
+            'allowZeroMutants': true,
+          });
+        } else {
+          log(
+            'mutation_gate: pass — the scope owns only zero-mutant files, with '
+            'completeness evidence for each',
+          );
+        }
         return 0;
       }
       stderr.writeln(
@@ -336,7 +418,10 @@ extension _GateCommandStructured1 on GateCommand {
         log(line);
       }
     }
-    if (!graded.passed) {
+    // A pass under the floor writes no artifact: a stale
+    // mutation-survivors.json reads as a failure to scripts even though the
+    // gate exited 0.
+    if (!graded.passed && GateCommand.gradeKillRate(graded) < minKillRate) {
       final artifact =
           File(
               _rooted(

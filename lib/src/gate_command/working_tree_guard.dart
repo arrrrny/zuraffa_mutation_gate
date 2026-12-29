@@ -83,7 +83,17 @@ final class _WorkingTreeGuard {
   /// did not). A guard that cannot read the tree must never be read as "clean".
   final bool known;
 
-  const _WorkingTreeGuard(this.root, this.dirty, {this.known = true});
+  /// Whether [dirty] counts untracked files, as passed to [begin];
+  /// the restore uses the same setting so it never mistakes an untracked
+  /// file for a leftover tracked mutation.
+  final bool includeUntracked;
+
+  const _WorkingTreeGuard(
+    this.root,
+    this.dirty, {
+    this.known = true,
+    this.includeUntracked = true,
+  });
 
   /// The guard for the checkout at [directory] (default: the process working
   /// directory), or null when it is not a git work tree (or git is not
@@ -113,9 +123,18 @@ final class _WorkingTreeGuard {
       includeUntracked: includeUntracked,
     );
     if (dirty == null) {
-      return _WorkingTreeGuard(trimmed, const <String>[], known: false);
+      return _WorkingTreeGuard(
+        trimmed,
+        const <String>[],
+        known: false,
+        includeUntracked: includeUntracked,
+      );
     }
-    return _WorkingTreeGuard(trimmed, dirty);
+    return _WorkingTreeGuard(
+      trimmed,
+      dirty,
+      includeUntracked: includeUntracked,
+    );
   }
 
   /// Puts every tracked file back the way HEAD has it, returning whether the
@@ -134,7 +153,11 @@ final class _WorkingTreeGuard {
     required void Function(String line) log,
     List<String> paths = const <String>[],
   }) async {
-    final changed = await _dirty(root, paths);
+    final changed = await _dirty(
+      root,
+      paths,
+      includeUntracked: includeUntracked,
+    );
     if (changed == null) {
       stderr.writeln(
         'mutation_gate: could not read the tree at $root; a sweep there '
@@ -152,7 +175,7 @@ final class _WorkingTreeGuard {
         await _git(<String>['checkout', '--', path], directory: root);
       }
     }
-    final left = await _dirty(root, paths);
+    final left = await _dirty(root, paths, includeUntracked: includeUntracked);
     if (left == null || left.isNotEmpty) {
       log(
         'mutation_gate: could not restore ${left?.length ?? 0} tracked '

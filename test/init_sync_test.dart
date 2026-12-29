@@ -260,6 +260,26 @@ void main() {
       );
     });
 
+    test(
+      '--workspace certification caller turns auto-workspace on, exactly',
+      () async {
+        write('pubspec.yaml', 'name: root\nworkspace:\n  - packages/foo\n');
+        write('packages/foo/pubspec.yaml', 'name: foo\n');
+        write('lib/src/root.dart', 'int root() => 1;\n');
+        write('packages/foo/lib/src/foo.dart', 'int foo() => 1;\n');
+
+        final (code, _, _) = await run(<String>['init', '--workspace']);
+
+        expect(code, 0);
+        expect(
+          read('.github/workflows/mutation-certification.yml'),
+          contains('      auto-workspace: true\n'),
+          reason:
+              'the certification caller must carry the workspace toggle too',
+        );
+      },
+    );
+
     test('a failed weights census fails init, not only the census', () async {
       write('lib/src/a.dart', 'int a() => 1;\n');
       final command = GateCommand(
@@ -499,6 +519,100 @@ void main() {
       );
     }, skip: Platform.isWindows);
 
+    test(
+      'sync keeps <lines/> and trailing comments, prunes ghosts in every block',
+      () async {
+        write('lib/src/a.dart', 'int a() => 1;\n');
+        write('lib/src/b.dart', 'int b() => 1;\n');
+        write(
+          'mutation-scope.xml',
+          '<mutations version="1.2">\n'
+              '  <files>\n'
+              '    <file>lib/src/a.dart<lines begin="1" end="5"/></file>\n'
+              '    <file>lib/src/b.dart</file> <!-- keep -->\n'
+              '    <file>lib/src/gone.dart</file> <!-- old -->\n'
+              '  </files>\n'
+              '  <files>\n'
+              '    <file>lib/src/gone2.dart</file>\n'
+              '  </files>\n'
+              '</mutations>\n',
+        );
+
+        final (code, _, _) = await run(<String>['sync']);
+
+        expect(code, 0);
+        final synced = read('mutation-scope.xml');
+        // the <lines/> entry is preserved verbatim, exactly once
+        expect(
+          RegExp(r'<file>lib/src/a\.dart<lines begin="1" end="5"/></file>')
+              .allMatches(synced)
+              .length,
+          1,
+          reason: 'an entry carrying <lines/> is an entry, not a non-file line',
+        );
+        // the trailing-comment entry is preserved verbatim, exactly once
+        expect(
+          RegExp(r'<file>lib/src/b\.dart</file> <!-- keep -->')
+              .allMatches(synced)
+              .length,
+          1,
+          reason:
+              'a trailing comment rides on its kept entry, never duplicated',
+        );
+        // ghosts are gone from BOTH blocks, but the removed entry's comment survives
+        expect(synced, isNot(contains('gone.dart')));
+        expect(synced, isNot(contains('gone2.dart')));
+        expect(synced, contains('<!-- old -->'));
+        expect(synced, contains('<!-- keep -->'));
+      },
+    );
+
+    test(
+      'sync inserts new entries into the last <files> block, never duplicating',
+      () async {
+        write('lib/src/a.dart', 'int a() => 1;\n');
+        write('lib/src/b.dart', 'int b() => 1;\n');
+        write('lib/src/c.dart', 'int c() => 1;\n');
+        write(
+          'mutation-scope.xml',
+          '<mutations version="1.2">\n'
+              '  <files>\n'
+              '    <file>lib/src/a.dart</file>\n'
+              '  </files>\n'
+              '  <files>\n'
+              '    <file>lib/src/b.dart</file>\n'
+              '  </files>\n'
+              '</mutations>\n',
+        );
+
+        final (code, _, _) = await run(<String>['sync']);
+
+        expect(code, 0);
+        final synced = read('mutation-scope.xml');
+        expect(
+          RegExp(r'<file>lib/src/a\.dart</file>').allMatches(synced).length,
+          1,
+          reason: 'an entry the manifest already carries is never duplicated',
+        );
+        expect(
+          RegExp(r'<file>lib/src/b\.dart</file>').allMatches(synced).length,
+          1,
+        );
+        expect(
+          RegExp(r'<file>lib/src/c\.dart</file>').allMatches(synced).length,
+          1,
+        );
+        // the new entry lands at the end of the LAST <files> block
+        final lastBlock = synced.substring(synced.lastIndexOf('<files>'));
+        expect(lastBlock, contains('<file>lib/src/c.dart</file>'));
+        expect(
+          synced.substring(0, synced.lastIndexOf('<files>')),
+          isNot(contains('<file>lib/src/c.dart</file>')),
+          reason: 'the first block is untouched',
+        );
+      },
+    );
+
     test('--workspace discovers federated packages', () async {
       write('pubspec.yaml', 'name: root\nworkspace:\n  - packages/foo\n');
       write('packages/foo/pubspec.yaml', 'name: foo\n');
@@ -592,6 +706,27 @@ void main() {
       expect(code, 2);
       expect(err, contains('no manifest'));
     });
+
+    test(
+      'sync --workflow without a manifest writes nothing and exits 2',
+      () async {
+        final (code, _, err) = await run(<String>['sync', '--workflow']);
+
+        expect(code, 2);
+        expect(err, contains('no manifest'));
+        expect(
+          File('${project.path}/.github/workflows/mutation.yml').existsSync(),
+          isFalse,
+          reason: 'a usage error leaves no workflow behind',
+        );
+        expect(
+          File('${project.path}/.github/workflows/mutation-certification.yml')
+              .existsSync(),
+          isFalse,
+          reason: 'the certification caller is written only after the manifest exists',
+        );
+      },
+    );
 
     test('a malformed manifest fails closed', () async {
       write('mutation-scope.xml', '<mutations><files>');
@@ -725,6 +860,98 @@ void main() {
             .existsSync(),
         isFalse,
       );
+    });
+
+    test('sync --workspace --workflow writes the certification caller with auto-workspace', () async {
+      write(
+        'mutation-scope.xml',
+        '<mutations version="1.2"><files>'
+            '<file>lib/src/a.dart</file></files></mutations>\n',
+      );
+      write('lib/src/a.dart', 'int a() => 1;\n');
+      write('pubspec.yaml', 'name: root\nworkspace:\n  - packages/foo\n');
+      write('packages/foo/pubspec.yaml', 'name: foo\n');
+
+      final (code, _, _) = await run(<String>[
+        'sync',
+        '--workspace',
+        '--workflow',
+      ]);
+
+      expect(code, 0);
+      expect(
+        read('.github/workflows/mutation-certification.yml'),
+        contains('      auto-workspace: true\n'),
+        reason: 'sync --workspace propagates the toggle to the certification caller',
+      );
+    });
+  });
+
+  group('export-only barrel detection with raw/triple-quoted strings', () {
+    test('a raw export URI ending in a backslash does not hide a barrel from exclusion', () async {
+      // The raw string r'a\' holds a literal backslash and the quote after it
+      // closes the string. The old tracker does not know the raw prefix, reads
+      // \' as an escape, never closes the string, swallows the following comment
+      // and leaves a non-export chunk — wrongly counting this real barrel as a
+      // source file (in the sweep). The fix strips the comment and excludes it.
+      write('lib/src/keep_plain.dart', 'int plain() => 1;\n');
+      write(
+        'lib/src/raw_barrel.dart',
+        "export r'a\\';\n// a comment here\nexport 'b.dart';\n",
+      );
+
+      final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+      expect(code, 0);
+      expect(read('mutation-scope.xml'), isNot(contains('raw_barrel.dart')));
+      expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
+    });
+
+    test(
+      'a triple-quoted string with // inside does not hide a declaration',
+      () async {
+        write(
+          'lib/src/weird_triple.dart',
+          "export 'a.dart';\nfinal s = '''// not a comment\nint x = 1;''';\n",
+        );
+
+        final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+        expect(code, 0);
+        expect(read('mutation-scope.xml'), contains('weird_triple.dart'));
+      },
+    );
+
+    test(
+      'a real barrel with a // in a block comment is still excluded',
+      () async {
+        write('lib/src/keep_plain.dart', 'int plain() => 1;\n');
+        write('lib/src/real_barrel.dart', "export 'a.dart';\n/* // note */\n");
+
+        final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+        expect(code, 0);
+        expect(read('mutation-scope.xml'), isNot(contains('real_barrel.dart')));
+        expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
+      },
+    );
+
+    test('a real barrel with a triple-quoted export holding an apostrophe is excluded', () async {
+      // The apostrophe inside '''it's.dart''' desyncs the old quote tracker
+      // into a string that swallows the following // comment, so the old
+      // scanner leaves a non-export chunk and wrongly counts this real barrel
+      // as a source file. The fix strips the comment and excludes it.
+      write('lib/src/keep_plain.dart', 'int plain() => 1;\n');
+      write(
+        'lib/src/triple_barrel.dart',
+        "export '''it's.dart''';\n// a comment here\nexport 'b.dart';\n",
+      );
+
+      final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+      expect(code, 0);
+      expect(read('mutation-scope.xml'), isNot(contains('triple_barrel.dart')));
+      expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
     });
   });
 }

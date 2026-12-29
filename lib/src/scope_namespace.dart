@@ -166,25 +166,29 @@ final class ScopeNamespace {
         rewrite: toSweep,
       );
     }
-    return document.replaceAllMapped(RegExp(r'<command\b[^>]*>'), (
-      Match match,
-    ) {
+    // The <command> rewrite splices the original at the masked offsets through
+    // the shared helper, so the working-directory decode/re-escape and the
+    // "never inside a comment or CDATA" invariant live in one place.
+    return replaceMasked(document, RegExp(r'<command\b[^>]*>'), (Match match) {
       final element = match.group(0)!;
       final attribute = RegExp(r'\bworking-directory="([^"]*)"')
           .firstMatch(element);
       final declared = attribute == null ? '.' : attribute.group(1)!;
-      if (declared.startsWith('/')) return element;
-      final mapped = toSweep(declared.isEmpty ? '.' : declared);
-      if (attribute == null) {
-        return element.replaceFirst(
-          '<command',
-          '<command working-directory="${_escapeAttribute(mapped)}"',
-        );
-      }
-      return element.replaceFirst(
-        attribute.group(0)!,
-        'working-directory="${_escapeAttribute(mapped)}"',
-      );
+      // The attribute is still XML-escaped in the source: decode it before
+      // mapping, or an entity in a working directory would be swept as a
+      // literal `&amp;` and re-escaped into `&amp;amp;`.
+      final decoded = MutationScope.decodeText(declared);
+      if (decoded.startsWith('/')) return element;
+      final mapped = toSweep(decoded.isEmpty ? '.' : decoded);
+      return attribute == null
+          ? element.replaceFirst(
+              '<command',
+              '<command working-directory="${_escapeAttribute(mapped)}"',
+            )
+          : element.replaceFirst(
+              attribute.group(0)!,
+              'working-directory="${_escapeAttribute(mapped)}"',
+            );
     });
   }
 

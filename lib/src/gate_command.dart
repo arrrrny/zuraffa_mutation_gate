@@ -20,12 +20,14 @@ import 'workspace.dart';
 
 part 'gate_command/parser.dart';
 part 'gate_command/run_command.dart';
+part 'gate_command/run_federated.dart';
 part 'gate_command/shard_plan.dart';
 part 'gate_command/aggregate.dart';
 part 'gate_command/certify.dart';
 part 'gate_command/survey.dart';
 part 'gate_command/measure_weights.dart';
 part 'gate_command/packages.dart';
+part 'gate_command/packages_manifest.dart';
 part 'gate_command/working_tree_guard.dart';
 part 'gate_command/delta.dart';
 part 'gate_command/tree_guard.dart';
@@ -284,7 +286,7 @@ final class GateCommand {
       'sync' => _sync(command, options, root),
       'measure' => _measure(command, options, root, hostedCi: hostedCi),
       'issues' => _fileIssues(command, root),
-      'exclusions' => _exclusions(command, root),
+      'exclusions' => _exclusions(command, options, root),
       'certify' => _certify(command, root),
       _ => _usage('unknown command ${command.name}'),
     };
@@ -383,7 +385,14 @@ final class GateCommand {
 
     final aggregateDir = options.option('aggregate-shards');
     if (aggregateDir != null) {
-      return _aggregateShards(aggregateDir, options, scopeFiles, root, weights);
+      return _aggregateShards(
+        aggregateDir,
+        options,
+        scopeFiles,
+        root,
+        weights,
+        minKillRate: minKillRate,
+      );
     }
 
     final changedOut = options.option('emit-changed-config');
@@ -394,6 +403,7 @@ final class GateCommand {
         configPath,
         scope,
         scopeFiles,
+        commandTimeout,
         root,
       );
     }
@@ -485,6 +495,7 @@ final class GateCommand {
         scopeFiles,
         weights,
         commandTimeout,
+        configPath,
         root,
       );
     }

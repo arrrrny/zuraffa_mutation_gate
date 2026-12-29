@@ -96,6 +96,12 @@ jobs:
           fi
           PCT=$(awk -v c="$COVERED" -v t="$TOTAL" 'BEGIN { printf "%.2f", c * 100 / t }')
           echo "coverage: zuraffa_mutation_gate $COVERED / $TOTAL executable lines ($PCT%) >= $FLOOR%"
+      - name: Example
+        working-directory: example
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart run bin/zuraffa_mutation_gate_example.dart
       - name: Publish dry run
         run: dart pub publish --dry-run
 

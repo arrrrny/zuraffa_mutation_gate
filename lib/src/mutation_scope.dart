@@ -4,6 +4,9 @@ import 'package:xml/xml.dart';
 
 import 'workspace.dart';
 
+import 'xml_mask.dart' show maskedNonMarkup, wellFormedComments;
+export 'xml_mask.dart' show maskedNonMarkup, wellFormedComments;
+
 /// The sweep config a repo keeps in `mutation-scope.xml` (`mutation_test`'s
 /// own format), read as the gate needs it: an explicit `<file>` list or
 /// `<include>` globs, plus the `<exclude><regex>` equivalent-mutant proofs.
@@ -64,6 +67,7 @@ final class MutationScope {
     '.zorphy.dart',
     '.g.dart',
     '.zfa.dart',
+    '.freezed.dart',
   ];
 
   /// Whether [path] is generated output rather than hand-written source.
@@ -150,23 +154,58 @@ final class MutationScope {
       raw,
       (String path, String entry) => wanted.contains(path) ? entry : null,
     );
+    // A manifest scoped only by `<include>`/`<directories>` has no `<files>`
+    // block; mutation_test 2.x reads `<files>`, so emit concrete entries.
+    final scoped = explicitFiles.isEmpty
+        ? _materializeFileEntries(filtered, wanted)
+        : filtered;
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
-    final unrouted = filtered.replaceAll(
+    final unrouted = replaceMasked(
+      scoped,
       RegExp(
         r'[ \t]*<package\b[^>]*(?:/>|>.*?</package>)[ \t]*\n?',
         dotAll: true,
       ),
-      '',
+      (Match _) => '',
     );
-    final pinned = unrouted.replaceFirstMapped(
+    final pinned = replaceMasked(
+      unrouted,
       RegExp(r'<mutations(?![^>]*\bversion=)'),
       (Match _) => '<mutations version="1.2"',
     );
     final routed = blocks.isEmpty
         ? pinned
-        : pinned.replaceFirst('</mutations>', '$blocks\n</mutations>');
+        : replaceMasked(
+            pinned,
+            RegExp(r'</mutations>'),
+            (Match _) => '$blocks\n</mutations>',
+          );
     return wellFormedComments(routed);
+  }
+
+  /// Replaces the `<include>` / `<directories>` scope elements of [xml] with a
+  /// concrete sorted `<files>` block; `zuraffa_mutation_test` 2.x reads
+  /// `<files>` not `<include>`, so a glob-only subset is materialized.
+  String _materializeFileEntries(String xml, Set<String> wanted) {
+    final withoutScopeElements = replaceMasked(
+      xml,
+      RegExp(
+        r'[ \t]*<(include|directories)\b[^>]*(?:/>|>.*?</(?:include|directories)>)[ \t]*\n?',
+        dotAll: true,
+      ),
+      (Match _) => '',
+    );
+    final buffer = StringBuffer()..writeln('  <files>');
+    for (final file in wanted.toList()..sort()) {
+      buffer.writeln('    <file>${escapeText(file)}</file>');
+    }
+    buffer.writeln('  </files>');
+    return replaceMasked(
+      withoutScopeElements,
+      RegExp(r'</mutations>'),
+      (Match _) => '${buffer.toString()}</mutations>',
+    );
   }
 
   /// Rewrites the `<file>` entries of every `<files>` element in [raw].
@@ -316,6 +355,15 @@ final class MutationScope {
       for (final element in document.findAllElements('include'))
         if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
     ];
+    // `<directories><directory>` scopes like an include glob in mutation_test
+    // 2.x: a directory recurses, becoming `<dir>/**` (trailing `/` stripped).
+    for (final container in document.findAllElements('directories')) {
+      for (final element in container.findElements('directory')) {
+        final directory = normalizePath(element.innerText.trim())
+            .replaceFirst(RegExp(r'/+$'), '');
+        if (directory.isNotEmpty) includes.add('$directory/**');
+      }
+    }
     // Exclusion proofs live under <exclude> only: <rules><regex> is a custom
     // mutation rule, and reading every <regex> turned it into an exclusion
     // that masked real survivors.
@@ -394,15 +442,19 @@ final class MutationScope {
     return resolved;
   }
 
-  /// The explicit `<file>` entries that exist on disk, sorted.
+  /// The explicit `<file>` entries that exist on disk and that [admits]
+  /// accepts, sorted.
   ///
-  /// Resolved against the filesystem rather than against a `lib/` scan, because
-  /// a repo-root manifest names paths from the repo root (`zorphy/lib/...`)
-  /// while the package that runs the gate may sit in a subdirectory.
+  /// A generated entry (`.g.dart`, `.freezed.dart`, etc.) is dropped here when
+  /// `includeGenerated` is false (the default), even when it exists on disk:
+  /// a sweep never mutates builder output.
+  ///
+  /// Resolved against the filesystem rather than a `lib/` scan: a repo-root
+  /// manifest names paths from the repo root while the gate may sit in a subdir.
   List<String> resolveOnDisk() {
     final resolved = <String>[
       for (final file in explicitFiles.map(normalizePath))
-        if (!isExcluded(file) && File(file).existsSync()) file,
+        if (admits(file) && File(file).existsSync()) file,
     ]..sort();
     return resolved;
   }
@@ -526,55 +578,22 @@ final class ScopeExclusion {
   }
 }
 
-/// Makes every XML comment in [xml] legal, keeping its text.
-///
-/// `mutation_test` accepts comments XML forbids: the scope documents options
-/// as `--strict`, `--measure-weights`, `--command-timeout`, and `--` may not
-/// appear inside a comment body. `package:xml` parses it anyway, which is
-/// exactly why an emitted config looked fine while `xmllint` and every other
-/// conforming parser reject it. A comment body may also not END with `-`,
-/// since the closing delimiter would read as `--->`. The repo's own scope file
-/// is never touched; only an emitted copy is rewritten.
-///
-/// CDATA sections are copied through byte-identical and never rewritten: a
-/// `<command>` may legally carry CDATA (the only way to put a `<` in a shell
-/// command), and a literal `<!--` inside it is not a comment opener to the
-/// XML parser. Rewriting across it would pair that opener with the next real
-/// comment's `-->` and corrupt the document.
-String wellFormedComments(String xml) {
-  final cdata = RegExp(r'<!\[CDATA\[[\s\S]*?\]\]>');
+/// Rewrites [pattern] matches in the non-markup view of [original], splicing
+/// the ORIGINAL text at the masked offsets so comments/CDATA are never rewritten.
+String replaceMasked(
+  String original,
+  RegExp pattern,
+  String Function(Match match) replacement,
+) {
+  final masked = maskedNonMarkup(original);
   final buffer = StringBuffer();
   var last = 0;
-  for (final match in cdata.allMatches(xml)) {
-    buffer.write(_rewriteComments(xml.substring(last, match.start)));
-    buffer.write(match.group(0));
+  for (final match in pattern.allMatches(masked)) {
+    buffer
+      ..write(original.substring(last, match.start))
+      ..write(replacement(match));
     last = match.end;
   }
-  buffer.write(_rewriteComments(xml.substring(last)));
+  buffer.write(original.substring(last));
   return buffer.toString();
 }
-
-String _rewriteComments(String xml) =>
-    xml.replaceAllMapped(RegExp(r'<!--([\s\S]*?)-->'), (Match match) {
-      var body = match
-          .group(1)!
-          .replaceAllMapped(
-            RegExp(r'-{2,}'),
-            (Match run) => run.group(0)!.split('').join(' '),
-          );
-      if (body.endsWith('-')) {
-        body = '$body ';
-      }
-      return '<!--$body-->';
-    });
-
-/// [xml] with every comment and CDATA section blanked to spaces.
-///
-/// Offsets and line breaks are preserved, so a match against the masked text
-/// maps back onto the original byte for byte. Shared with the namespace
-/// translation, which rewrites the same path-bearing elements this library
-/// parses.
-String maskedNonMarkup(String xml) => xml.replaceAllMapped(
-  RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
-  (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
-);

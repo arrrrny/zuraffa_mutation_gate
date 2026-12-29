@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
@@ -574,6 +576,107 @@ void main() {
         );
       },
     );
+
+    test('recognizes .freezed.dart as generated', () {
+      expect(MutationScope.isGenerated('lib/a.freezed.dart'), isTrue);
+      expect(MutationScope.isGenerated('lib/deep/a.freezed.dart'), isTrue);
+      expect(MutationScope.isGenerated('lib/a.dart'), isFalse);
+    });
+
+    test('resolveOnDisk honors includeGenerated', () {
+      final root = Directory.systemTemp.createTempSync('mutation_scope_');
+      final previous = Directory.current;
+      Directory.current = root.path;
+      try {
+        Directory('lib/generated').createSync(recursive: true);
+        File('lib/generated/a.g.dart').writeAsStringSync('// generated');
+        File('lib/hand.dart').writeAsStringSync('// hand');
+
+        final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/generated/a.g.dart</file>
+    <file>lib/hand.dart</file>
+  </files>
+</mutations>
+''');
+
+        expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
+
+        expect(scope.withGenerated(include: true).resolveOnDisk(), <String>[
+          'lib/generated/a.g.dart',
+          'lib/hand.dart',
+        ]);
+      } finally {
+        Directory.current = previous;
+        root.deleteSync(recursive: true);
+      }
+    });
+
+    test('parse reads <directories><directory> entries as include globs', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <directories>
+    <directory>lib/src</directory>
+    <directory>lib/generated/</directory>
+  </directories>
+</mutations>
+''');
+
+      expect(scope.includePatterns, <String>['lib/src/**', 'lib/generated/**']);
+      expect(
+        scope.resolve(<String>[
+          'lib/src/foo.dart',
+          'lib/src/deep/bar.dart',
+          'lib/generated/x.dart',
+          'test/a.dart',
+        ]),
+        <String>[
+          'lib/generated/x.dart',
+          'lib/src/deep/bar.dart',
+          'lib/src/foo.dart',
+        ],
+      );
+    });
+
+    test('emitSubset materializes an <include> manifest as a concrete <files> block', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <include>lib/**/*.dart</include>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>[
+        'lib/src/b.dart',
+        'lib/src/a.dart',
+      ]);
+
+      expect(subset, contains('<files>'));
+      expect(subset, contains('<file>lib/src/a.dart</file>'));
+      expect(subset, contains('<file>lib/src/b.dart</file>'));
+      expect(subset, isNot(contains('<include')));
+      final a = subset.indexOf('<file>lib/src/a.dart</file>');
+      final b = subset.indexOf('<file>lib/src/b.dart</file>');
+      expect(a, lessThan(b), reason: 'the kept files are sorted');
+      expect(() => XmlDocument.parse(subset), returnsNormally);
+    });
+
+    test('emitSubset materializes a <directories> manifest as a concrete <files> block', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <directories>
+    <directory>lib/src</directory>
+  </directories>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/src/a.dart']);
+
+      expect(subset, contains('<files>'));
+      expect(subset, contains('<file>lib/src/a.dart</file>'));
+      expect(subset, isNot(contains('<directories')));
+      expect(() => XmlDocument.parse(subset), returnsNormally);
+    });
   });
 
   group('ScopeExclusion', () {
@@ -590,6 +693,84 @@ void main() {
         'a.* (dotAll) — reason: unobservable — owner: gate',
       );
       expect(const ScopeExclusion(pattern: 'b').toString(), 'b');
+    });
+  });
+
+  group('XML masking (issue #115)', () {
+    // A comment or CDATA that MENTIONS a tag the rewrites target must survive
+    // byte-identical: the rewrites splice the original at non-markup offsets,
+    // never inside a comment or CDATA section.
+
+    test(
+      'emitSubset leaves a comment mentioning <package>/<mutations> intact',
+      () {
+        final scope = MutationScope.parse('''
+<mutations>
+  <files>
+    <file>pkg/lib/a.dart</file>
+  </files>
+  <!-- ghost <package root="ghost"/> <mutations> </mutations> -->
+  <package root="pkg" test-command="dart test"/>
+</mutations>
+''');
+        const comment =
+            '<!-- ghost <package root="ghost"/> <mutations> </mutations> -->';
+
+        final subset = scope.emitSubset(<String>['pkg/lib/a.dart']);
+
+        expect(
+          subset,
+          contains(comment),
+          reason: 'the commented <package>/<mutations> must be byte-identical',
+        );
+        expect(
+          subset,
+          contains('<package root="pkg" test-command="dart test"/>'),
+        );
+        expect(RegExp(r'version=').allMatches(subset).length, 1);
+      },
+    );
+
+    test(
+      'emitSubset leaves a CDATA mentioning <mutations>/</mutations> intact',
+      () {
+        final scope = MutationScope.parse('''
+<mutations>
+  <files>
+    <file>pkg/lib/a.dart</file>
+    <![CDATA[ <mutations> </mutations> <package root="x"/> ]]>
+  </files>
+  <package root="pkg" test-command="dart test"/>
+</mutations>
+''');
+        const cdata =
+            '<![CDATA[ <mutations> </mutations> <package root="x"/> ]]>';
+
+        final subset = scope.emitSubset(<String>['pkg/lib/a.dart']);
+
+        expect(
+          subset,
+          contains(cdata),
+          reason: 'the CDATA must be byte-identical',
+        );
+        expect(
+          subset,
+          contains('<package root="pkg" test-command="dart test"/>'),
+        );
+        expect(() => XmlDocument.parse(subset), returnsNormally);
+      },
+    );
+
+    test('wellFormedComments rewrites a comment holding a CDATA-looking opener '
+        'and keeps the following real CDATA', () {
+      const input = '<!-- note <![CDATA[ a--b --><real/><![CDATA[ y ]]></root>';
+      final output = wellFormedComments(input);
+      // The comment body's `--` run is rewritten (`a--b` -> `a- -b`); the
+      // real CDATA and <real/> survive untouched (the old regex let the
+      // fake opener swallow them and left `a--b` un-rewritten).
+      expect(output, contains('<!-- note <![CDATA[ a- -b -->'));
+      expect(output, contains('<real/><![CDATA[ y ]]></root>'));
+      expect(output, isNot(contains('a--b')));
     });
   });
 }
