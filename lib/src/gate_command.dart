@@ -30,6 +30,7 @@ part 'gate_command/working_tree_guard.dart';
 part 'gate_command/delta.dart';
 part 'gate_command/tree_guard.dart';
 part 'gate_command/ratchet.dart';
+part 'gate_command/ratchet_helpers.dart';
 part 'gate_command/auto_scope.dart';
 part 'gate_command/init.dart';
 part 'gate_command/sync.dart';
@@ -278,7 +279,7 @@ final class GateCommand {
     return switch (command.name) {
       'delta' => _delta(command, root),
       'tree-guard' => _treeGuard(command, root),
-      'ratchet' => _ratchet(command, root),
+      'ratchet' => _ratchet(command, options, root),
       'init' => _init(command, options, root),
       'sync' => _sync(command, options, root),
       'measure' => _measure(command, options, root, hostedCi: hostedCi),

@@ -23,7 +23,15 @@ const String _ratchetReport = 'mutation-ratchet-survivors.md';
 /// keep the promotion only when nothing survived. A file that cannot be
 /// promoted stays a declared to-do — nothing is ever excluded here.
 extension _GateCommandRatchet on GateCommand {
-  Future<int> _ratchet(ArgResults command, String root) async {
+  Future<int> _ratchet(
+    ArgResults command,
+    ArgResults global,
+    String root,
+  ) async {
+    // The engine consent and --engine-arg forwarding (issue 122): every sweep
+    // and census the ratchet runs gets the same engine arguments the top-level
+    // gate would pass. Empty is the common case and the existing seams.
+    final engineArgs = _sweepEngineArguments(global, hostedCi: hostedCi);
     final budget = int.tryParse(command.option('budget')!);
     if (budget == null || budget < 1) {
       return _usage('--budget needs a positive number of mutants');
@@ -115,6 +123,7 @@ extension _GateCommandRatchet on GateCommand {
         censusWeights,
         '${work.path}/census',
         censusScope.path,
+        engineArgs: engineArgs,
         allowDirty: true,
         packageDir: root,
         root: root,
@@ -180,6 +189,7 @@ extension _GateCommandRatchet on GateCommand {
         _rooted(root, _ratchetWeights),
         '${work.path}/reweigh',
         _rooted(root, _ratchetManifest),
+        engineArgs: engineArgs,
         allowDirty: true,
         packageDir: root,
         root: root,
@@ -191,6 +201,56 @@ extension _GateCommandRatchet on GateCommand {
           'reverted',
         );
         return 1;
+      }
+
+      // Refuse before mutating when the batch's swept sources already carry a
+      // tracked modification: a pre-existing edit must not be swept over, and
+      // the restore must not clobber it. The manifest/registry/weights/ledger
+      // are excluded (this run already wrote them) and the paths are
+      // repo-root-relative, which is what the guard compares against the work
+      // tree. Untracked swept files are left to the restore, which reports
+      // them UNRESTORED — that is not a pre-existing edit.
+      final metadata = <String>{
+        _repoTarget(root, _ratchetManifest),
+        _repoTarget(root, registryName),
+        _repoTarget(root, _ratchetWeights),
+        if (ledgerFile != null) _repoTarget(root, ledgerFile.path),
+      };
+      final guardPaths = <String>[
+        for (final f in batchFiles)
+          if (!metadata.contains(_repoTarget(root, f))) _repoTarget(root, f),
+      ];
+      final guard = await _WorkingTreeGuard.begin(
+        directory: root,
+        paths: guardPaths,
+      );
+      if (guard != null && !guard.known) {
+        revert();
+        stderr.writeln(
+          'mutation_ratchet: could not read the work tree at $root — '
+          'refusing to sweep, batch reverted',
+        );
+        return 1;
+      }
+      if (guard != null) {
+        final trackedDirty = await _trackedDirty(guard.root, guardPaths);
+        if (trackedDirty == null) {
+          revert();
+          stderr.writeln(
+            'mutation_ratchet: could not read the work tree at $root — '
+            'refusing to sweep, batch reverted',
+          );
+          return 1;
+        }
+        if (trackedDirty.isNotEmpty) {
+          revert();
+          stderr.writeln(
+            'mutation_ratchet: the batch sources have uncommitted changes '
+            '(${trackedDirty.join(', ')}) — refusing to sweep over them, '
+            'batch reverted',
+          );
+          return 1;
+        }
       }
 
       // Only this run's stale report artifacts are removed; a tracked manifest
@@ -214,11 +274,20 @@ extension _GateCommandRatchet on GateCommand {
       final int sweepExit;
       var unrestored = const <String>[];
       try {
-        sweepExit = await sweepRunner(
-          batchManifest.path,
-          outDir.path,
-          batchNamespace.sweepRoot,
-        );
+        // Forward the engine arguments when there are any; otherwise use the
+        // injected seam the tests drive (the real _sweep would bypass it).
+        sweepExit = engineArgs.isEmpty
+            ? await sweepRunner(
+                batchManifest.path,
+                outDir.path,
+                batchNamespace.sweepRoot,
+              )
+            : await _sweep(
+                batchManifest.path,
+                outDir.path,
+                batchNamespace.sweepRoot,
+                engineArgs: engineArgs,
+              );
       } finally {
         // A sweep writes mutants into the real sources; it must leave none
         // behind before the verdict is read, however the sweep ended. `lib` is
@@ -270,7 +339,7 @@ extension _GateCommandRatchet on GateCommand {
         _ratchetAppendSwept(ledgerFile, root, batchFiles);
         log(
           'mutation_ratchet: ${batchFiles.length} file(s) joined '
-          '${ledgerFile.path.substring(root.length + 1)}',
+          '${_relativePath(root, ledgerFile.path)}',
         );
       }
 
@@ -322,49 +391,6 @@ extension _GateCommandRatchet on GateCommand {
 /// is how one of them silently starts counting a comment as a path.
 List<String> _ratchetRows(File registry) =>
     _sweptRows(registry).toList()..sort();
-
-/// The census manifest: the backlog files under a command that never runs
-/// (`--dry`, issue #130). File entries are escaped like every other emit.
-String _ratchetCensusManifest(List<String> files, String root) {
-  final entries = [
-    for (final file in files)
-      '    <file>${MutationScope.escapeText(file)}</file>',
-  ].join('\n');
-  return '<?xml version="1.0" encoding="UTF-8"?>\n'
-      '<mutations version="1.2">\n'
-      '  <files>\n'
-      '$entries\n'
-      '  </files>\n'
-      '  <commands>\n'
-      '    <command group="test" expected-return="0" '
-      'working-directory="$root">true</command>\n'
-      '  </commands>\n'
-      '</mutations>\n';
-}
-
-/// The sweep manifest: promoted files under the scope's own commands, with
-/// `<command>`s repointed at [root] by masked offset (exclude/package kept).
-String _ratchetBatchManifest(
-  GateCommand command,
-  List<String> files,
-  String manifestSource,
-  String root,
-) {
-  final scope = MutationScope.parse(manifestSource);
-  final subset = command._routedSubset(scope, files);
-  final masked = _maskedXml(subset);
-  final workingDirectory = RegExp(r'\bworking-directory="[^"]*"');
-  var result = subset;
-  final tags = RegExp(r'<command\b[^>]*>').allMatches(masked).toList();
-  for (final match in tags.reversed) {
-    final tag = match.group(0)!;
-    final rewritten = workingDirectory.hasMatch(tag)
-        ? tag.replaceFirst(workingDirectory, 'working-directory="$root"')
-        : tag.replaceFirst('<command', '<command working-directory="$root"');
-    result = result.replaceRange(match.start, match.end, rewritten);
-  }
-  return result;
-}
 
 /// Moves [path] from the backlog registry into the scope manifest.
 void _ratchetPromote(String path, String root, String registryName) {
@@ -444,11 +470,25 @@ Future<List<String>> _ratchetRestoreTree(
   List<String> entries,
 ) async {
   final unrestored = <String>[];
-  final lib = await Process.run('git', <String>[
-    'checkout',
-    '--',
-    'lib',
-  ], workingDirectory: root);
+  // Reset the index before every checkout: `git checkout -- <path>` copies the
+  // INDEX over the work tree, so a sweep that staged a mutation would
+  // otherwise restore the mutation. The reset puts the index back to HEAD
+  // first, then the checkout restores the committed content.
+  Future<ProcessResult> restorePath(String pathspec) async {
+    await Process.run('git', <String>[
+      'reset',
+      '-q',
+      '--',
+      pathspec,
+    ], workingDirectory: root);
+    return Process.run('git', <String>[
+      'checkout',
+      '--',
+      pathspec,
+    ], workingDirectory: root);
+  }
+
+  final lib = await restorePath('lib');
   // A repo without a `lib` directory has nothing that pathspec could restore,
   // and git answers non-zero for it: only a real tree counts as a failure.
   if (lib.exitCode != 0 && Directory(_rooted(root, 'lib')).existsSync()) {
@@ -467,11 +507,7 @@ Future<List<String>> _ratchetRestoreTree(
         path.contains('*')) {
       continue;
     }
-    final result = await Process.run('git', <String>[
-      'checkout',
-      '--',
-      path,
-    ], workingDirectory: root);
+    final result = await restorePath(path);
     if (result.exitCode != 0) {
       // A path that is not on disk has nothing to put back: `git checkout`
       // fails on it ("did not match any file(s) known to git"), and that is
@@ -486,64 +522,6 @@ Future<List<String>> _ratchetRestoreTree(
     }
   }
   return unrestored;
-}
-
-/// The survivors of the sweep's report, or one named finding when it cannot be
-/// read.
-///
-/// A truncated report is a finding, not an empty sweep: grading nothing and
-/// reporting a clean ratchet is the silent pass this package exists to refuse.
-/// [namespace] maps the report's sweep-spelled rows back to the manifest
-/// entries the batch was chosen from.
-List<String> _ratchetSurvivors(
-  String outDir,
-  int sweepExit,
-  ScopeNamespace namespace,
-) {
-  final report = _findReport(outDir);
-  if (report == null) {
-    return <String>[
-      'MISSING REPORT\n'
-          'File: $outDir\n'
-          'Mutation: the sweep wrote no report, so no mutant was graded\n'
-          'Sweep exit: $sweepExit',
-    ];
-  }
-  final MutationGrade grade;
-  try {
-    grade = namespace.mapGrade(MutationGrade.parse(report.readAsStringSync()));
-  } on FormatException {
-    return <String>['UNREADABLE REPORT\nFile: ${report.path}'];
-  }
-  return <String>[
-    for (final mutant in grade.survivors)
-      'File: ${mutant.file}\n'
-          'Line: ${mutant.line ?? 0}\n'
-          'Mutation: ${mutant.mutator}',
-  ];
-}
-
-/// [entry] (relative to the manifest beside [root]) as a repo-root-relative
-/// path, which is what a swept ledger stores.
-///
-/// A manifest is one package's view of a repo: `lib/a.dart` is
-/// `<package>/lib/a.dart` from the root, and `../sibling/lib/b.dart` is
-/// `sibling/lib/b.dart`. Resolving the two forms the same way is what lets the
-/// queue compare a manifest entry against a ledger row.
-String _repoTarget(String root, String entry) {
-  final segments = Directory(root).absolute.uri.pathSegments
-      .where((String segment) => segment.isNotEmpty);
-  final package = segments.isEmpty ? '' : segments.last;
-  final parts = <String>[];
-  for (final segment in '$package/$entry'.split('/')) {
-    if (segment.isEmpty || segment == '.') continue;
-    if (segment == '..') {
-      if (parts.isNotEmpty) parts.removeLast();
-      continue;
-    }
-    parts.add(segment);
-  }
-  return parts.join('/');
 }
 
 /// Appends [entries] to the swept ledger as repo-root-relative rows.
@@ -586,15 +564,3 @@ List<String> _ratchetUngraded(
       if (!graded.contains(_repoTarget(root, entry))) entry,
   ];
 }
-
-/// The rows of a swept ledger: one path per line, `#` comments and blank lines
-/// skipped, the path alone when a row carries a tab-separated note.
-///
-/// One parser for the queue and for the remaining-count recompute: two copies
-/// of this filter drifted apart the moment one of them was refactored, and a
-/// ledger read two ways reports a gap the inventory test will not reproduce.
-Set<String> _sweptRows(File ledgerFile) => <String>{
-  for (final line in ledgerFile.readAsLinesSync())
-    if (line.trim().isNotEmpty && !line.trimLeft().startsWith('#'))
-      line.split('\t').first.trim(),
-};
