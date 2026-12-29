@@ -228,4 +228,19 @@ void main() {
       ),
     );
   });
+
+  test('U11: an empty mutator stays empty', () {
+    // A malformed report can carry no mutator name; canonicalizing it must
+    // not invent an ordinal (`_0`) out of nothing.
+    final empty = survived('lib/b.dart', 4, '');
+
+    expect(mutatorLabel(empty), '');
+    expect(mutantKey(empty), 'lib/b.dart:4::');
+    expect(
+      survivorIssues(MutationGrade(mutants: <MutantResult>[empty]))
+          .single
+          .title,
+      isNot(contains('_0')),
+    );
+  });
 }

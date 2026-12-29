@@ -42,11 +42,14 @@ final class SurvivorIssue {
 /// same mutant filed from either report got a different marker and duplicated
 /// its issue. Canonicalize once, here: strip the line prefix, and read an
 /// ordinalless mutator as `_0` — the JSON shape's default ordinal, the same
-/// mutant the xunit spells `_0`. The ordinal is never dropped when present:
-/// `builtin.function.arg3_0` and `arg3_1` are distinct survivors.
+/// mutant the xunit spells `_0`. An empty mutator stays empty: there is no
+/// mutator name to give an ordinal to. The ordinal is never dropped when
+/// present: `builtin.function.arg3_0` and `arg3_1` are distinct survivors.
 String _canonicalMutator(String mutator) {
   final stripped = mutator.replaceFirst(RegExp(r'^Line\d+_'), '');
-  return RegExp(r'_\d+$').hasMatch(stripped) ? stripped : '${stripped}_0';
+  return stripped.isEmpty || RegExp(r'_\d+$').hasMatch(stripped)
+      ? stripped
+      : '${stripped}_0';
 }
 
 /// The mutator name to show a reader, in canonical form.
