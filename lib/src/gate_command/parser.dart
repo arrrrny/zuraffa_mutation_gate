@@ -435,58 +435,8 @@ ArgParser _buildParser() => ArgParser()
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
-  ..addCommand(
-    'init',
-    ArgParser()
-      ..addFlag(
-        'workspace',
-        negatable: false,
-        help: 'Discover the federated packages under packages/ too.',
-      )
-      ..addFlag(
-        'weights',
-        negatable: false,
-        help:
-            'Census the new scope and write mutation-weights.txt beside the '
-            'manifest.',
-      )
-      ..addFlag(
-        'workflow',
-        defaultsTo: true,
-        help:
-            'Write the .github/workflows/mutation.yml caller (--no-workflow '
-            'skips it).',
-      )
-      ..addFlag(
-        'force',
-        negatable: false,
-        help: 'Overwrite files that already exist.',
-      )
-      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
-  )
-  ..addCommand(
-    'sync',
-    ArgParser()
-      ..addFlag(
-        'workspace',
-        negatable: false,
-        help: 'Discover the federated packages under packages/ too.',
-      )
-      ..addFlag(
-        'workflow',
-        negatable: false,
-        help:
-            'Also reconcile the canonical caller workflows '
-            '(.github/workflows/mutation.yml and '
-            'mutation-certification.yml).',
-      )
-      ..addFlag(
-        'dry-run',
-        negatable: false,
-        help: 'Print the entries that would change and write nothing.',
-      )
-      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
-  )
+  ..addCommand('init', _initParser())
+  ..addCommand('sync', _syncParser())
   ..addCommand(
     'measure',
     ArgParser()

@@ -1,5 +1,36 @@
 part of '../gate_command.dart';
 
+/// The `sync` subcommand's argument surface.
+///
+/// It lives beside the handler that reads it, in the same part module, so the
+/// CLI parser stays under its module ceiling and an option cannot drift from
+/// the code that consumes it.
+ArgParser _syncParser() => ArgParser()
+  ..addOption(
+    'ref',
+    defaultsTo: 'master',
+    help: 'Git tag or commit SHA to pin reusable workflow uses: refs to.',
+  )
+  ..addFlag(
+    'workspace',
+    negatable: false,
+    help: 'Discover the federated packages under packages/ too.',
+  )
+  ..addFlag(
+    'workflow',
+    negatable: false,
+    help:
+        'Also reconcile the canonical caller workflows '
+        '(.github/workflows/mutation.yml and '
+        'mutation-certification.yml).',
+  )
+  ..addFlag(
+    'dry-run',
+    negatable: false,
+    help: 'Print the entries that would change and write nothing.',
+  )
+  ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+
 extension _GateCommandSync on GateCommand {
   /// `zmutation_gate sync`: reconcile a manifest with the tree.
   ///
@@ -15,6 +46,12 @@ extension _GateCommandSync on GateCommand {
     // rewritten: `sync --workflow` without a manifest is a usage error (exit
     // 2) and must leave no workflow behind.
     final configPath = global.option('config')!;
+    final ref = (command.option('ref') ?? 'master').trim();
+    if (ref.isEmpty || RegExp(r'\s').hasMatch(ref)) {
+      return _usage(
+        '--ref needs a non-empty tag or commit SHA without whitespace',
+      );
+    }
     final manifestFile = File(_rooted(root, configPath));
     if (!manifestFile.existsSync()) {
       return _usage('no manifest at $configPath');
@@ -31,6 +68,7 @@ extension _GateCommandSync on GateCommand {
       _syncCallerWorkflows(
         root: root,
         workspace: command.flag('workspace'),
+        ref: ref,
         dryRun: command.flag('dry-run'),
       );
     }
@@ -118,12 +156,16 @@ extension _GateCommandSyncWorkflows on GateCommand {
   void _syncCallerWorkflows({
     required String root,
     required bool workspace,
+    required String ref,
     required bool dryRun,
   }) {
     final expected = <String, String>{
-      '.github/workflows/mutation.yml': _callerWorkflow(workspace: workspace),
+      '.github/workflows/mutation.yml': _callerWorkflow(
+        workspace: workspace,
+        ref: ref,
+      ),
       '.github/workflows/mutation-certification.yml':
-          _certificationCallerWorkflow(workspace: workspace),
+          _certificationCallerWorkflow(workspace: workspace, ref: ref),
     };
     for (final MapEntry<String, String> entry in expected.entries) {
       final file = File(_rooted(root, entry.key));
