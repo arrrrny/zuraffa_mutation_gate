@@ -83,18 +83,33 @@ final class _WorkingTreeGuard {
   /// did not). A guard that cannot read the tree must never be read as "clean".
   final bool known;
 
-  const _WorkingTreeGuard(this.root, this.dirty, {this.known = true});
+  /// Whether [dirty] counts untracked files, as passed to [begin];
+  /// the restore uses the same setting so it never mistakes an untracked
+  /// file for a leftover tracked mutation.
+  final bool includeUntracked;
+
+  const _WorkingTreeGuard(
+    this.root,
+    this.dirty, {
+    this.known = true,
+    this.includeUntracked = true,
+  });
 
   /// The guard for the checkout at [directory] (default: the process working
   /// directory), or null when it is not a git work tree (or git is not
   /// installed).
   ///
   /// [paths] scopes the guard to the slice a sweep mutates, repo-relative;
-  /// empty guards the whole tree. Returns a guard with `known: false` when git
-  /// could not answer, so the caller can say "cannot tell" instead of "clean".
+  /// empty guards the whole tree. [includeUntracked] counts untracked files
+  /// as dirty (the tree-guard's contract); the ratchet passes false, because
+  /// it sweeps only tracked batch files and restores only tracked paths — an
+  /// untracked file is neither a pre-existing edit nor something the restore
+  /// clobbers. Returns a guard with `known: false` when git could not answer,
+  /// so the caller can say "cannot tell" instead of "clean".
   static Future<_WorkingTreeGuard?> begin({
     String? directory,
     List<String> paths = const <String>[],
+    bool includeUntracked = true,
   }) async {
     final root = await _git(<String>[
       'rev-parse',
@@ -102,11 +117,24 @@ final class _WorkingTreeGuard {
     ], directory: directory);
     if (root == null || root.trim().isEmpty) return null;
     final trimmed = root.trim();
-    final dirty = await _dirty(trimmed, paths);
+    final dirty = await _dirty(
+      trimmed,
+      paths,
+      includeUntracked: includeUntracked,
+    );
     if (dirty == null) {
-      return _WorkingTreeGuard(trimmed, const <String>[], known: false);
+      return _WorkingTreeGuard(
+        trimmed,
+        const <String>[],
+        known: false,
+        includeUntracked: includeUntracked,
+      );
     }
-    return _WorkingTreeGuard(trimmed, dirty);
+    return _WorkingTreeGuard(
+      trimmed,
+      dirty,
+      includeUntracked: includeUntracked,
+    );
   }
 
   /// Puts every tracked file back the way HEAD has it, returning whether the
@@ -125,7 +153,11 @@ final class _WorkingTreeGuard {
     required void Function(String line) log,
     List<String> paths = const <String>[],
   }) async {
-    final changed = await _dirty(root, paths);
+    final changed = await _dirty(
+      root,
+      paths,
+      includeUntracked: includeUntracked,
+    );
     if (changed == null) {
       stderr.writeln(
         'mutation_gate: could not read the tree at $root; a sweep there '
@@ -143,7 +175,7 @@ final class _WorkingTreeGuard {
         await _git(<String>['checkout', '--', path], directory: root);
       }
     }
-    final left = await _dirty(root, paths);
+    final left = await _dirty(root, paths, includeUntracked: includeUntracked);
     if (left == null || left.isNotEmpty) {
       log(
         'mutation_gate: could not restore ${left?.length ?? 0} tracked '
@@ -165,7 +197,11 @@ final class _WorkingTreeGuard {
   /// needs back; `-z` also separates the two fields of a rename/copy entry,
   /// which are consumed as one. Whole-tree mode keeps the plainer list it always
   /// printed.
-  static Future<List<String>?> _dirty(String root, List<String> paths) async {
+  static Future<List<String>?> _dirty(
+    String root,
+    List<String> paths, {
+    bool includeUntracked = true,
+  }) async {
     if (paths.isEmpty) {
       final status = await _git(<String>[
         'status',
@@ -178,14 +214,10 @@ final class _WorkingTreeGuard {
           if (line.trim().isNotEmpty) line.trim(),
       ];
     }
-    final status = await _git(<String>[
-      'status',
-      '--porcelain',
-      '--untracked-files=no',
-      '-z',
-      '--',
-      ...paths,
-    ], directory: root);
+    final args = <String>['status', '--porcelain', '-z'];
+    if (!includeUntracked) args.add('--untracked-files=no');
+    args.addAll(<String>['--', ...paths]);
+    final status = await _git(args, directory: root);
     if (status == null) return null;
     final fields = status.split('\u0000');
     final entries = <String>[];

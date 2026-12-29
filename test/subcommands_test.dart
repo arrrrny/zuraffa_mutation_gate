@@ -883,6 +883,14 @@ void main() {
       int sweepExit = 0,
       bool sweepKillsConfig = false,
       bool sweepSurvivesConfig = false,
+      // An exact XML body the sweep writes instead of the default/survivor XML.
+      String? sweepXml,
+      // An exact JSON body the sweep writes as mutation-test-report.json instead
+      // of any XML (issue 122: the ratchet must read the structured report).
+      String? sweepJson,
+      // Stage the mutated batch file with `git add` during the sweep, so the
+      // restore must `git reset` the index before `checkout` (issue 122).
+      bool stageMutation = false,
     }) async {
       var dryCalls = 0;
       final captured = _CapturedStdout();
@@ -919,7 +927,34 @@ void main() {
             File('${root.path}/$mutatePath').writeAsStringSync('// mutated\n');
           }
           if (throwSweep) throw StateError('sweep died');
+          if (stageMutation) {
+            // Stage the mutation so the restore must reset the index before
+            // `checkout`, otherwise the checkout would restore the staged
+            // mutation instead of the committed one (issue 122).
+            if (mutateTracked) {
+              Process.runSync('git', <String>[
+                'add',
+                '--',
+                'lib/src/kept.dart',
+              ], workingDirectory: root.path);
+            }
+            if (mutatePath != null) {
+              Process.runSync('git', <String>[
+                'add',
+                '--',
+                mutatePath,
+              ], workingDirectory: root.path);
+            }
+          }
           Directory(out).createSync(recursive: true);
+          if (sweepJson != null) {
+            File('$out/mutation-test-report.json').writeAsStringSync(sweepJson);
+            return sweepExit;
+          }
+          if (sweepXml != null) {
+            File('$out/mutation-test.xunit.xml').writeAsStringSync(sweepXml);
+            return sweepExit;
+          }
           if (!writeSweepReport) return sweepExit;
           File('$out/mutation-test.xunit.xml').writeAsStringSync(
             survivor
@@ -1397,14 +1432,14 @@ void main() {
     });
 
     group('a swept ledger is the queue', () {
-      /// The ledger row for [entry]: a manifest is one package's view, and the
-      /// ledger stores repo-root-relative paths.
-      String row(String entry) {
-        final package = Directory(root.path).uri.pathSegments
-            .where((String segment) => segment.isNotEmpty)
-            .last;
-        return '$package/$entry';
-      }
+      /// The ledger row for [entry]: the ledger stores repo-root-relative paths.
+      ///
+      /// This group's root is the git top-level (setUp inits it), so the fixed
+      /// `_repoTarget` yields the entry itself — the old helper prepended the
+      /// directory name, which the issue-122 fix removed. The nested
+      /// `packages/foo` case (prefix kept) and the repo-root case (no prefix)
+      /// are covered by their own tests in the issue-122 group.
+      String row(String entry) => entry;
 
       String ledger() =>
           File('${root.path}/mutation-swept.txt').readAsStringSync();
@@ -2107,6 +2142,424 @@ void main() {
         expect(report, contains('File: ../sibling/lib/src/untracked.dart'));
       });
     });
+
+    group('the issue 122 ratchet fixes', () {
+      // A 0-mutant xunit report: no <testcase>, so MutationGrade.parse yields
+      // an empty mutant list — a batch that must NOT be treated as clean.
+      const zeroMutantXml = '<testsuites><testsuite></testsuite></testsuites>';
+
+      // A JSON report with one killed mutant for [file].
+      String jsonKilled(String file, {int line = 1}) =>
+          '{"files":[{"path":"$file","mutations":'
+          '[{"status":"killed","line":$line,"mutator":"op.leq"}]}]}';
+
+      // A JSON report with one surviving mutant for [file].
+      String jsonSurvived(String file, {int line = 1}) =>
+          '{"files":[{"path":"$file","mutations":'
+          '[{"status":"survived","line":$line,"mutator":"op.leq"}]}]}';
+
+      // A JSON report with zero mutants (empty mutation list).
+      String jsonEmpty(String file) =>
+          '{"files":[{"path":"$file","mutations":[]}]}';
+
+      test('a JSON clean batch lands cleanly', () async {
+        final (code, output, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          sweepJson: jsonKilled('lib/src/cheap.dart'),
+        );
+
+        expect(code, 0, reason: 'a JSON report must be graded, not MISSING');
+        expect(
+          File('${root.path}/mutation-scope.xml').readAsStringSync(),
+          contains('<file>lib/src/cheap.dart</file>'),
+          reason: 'the clean batch promoted the file',
+        );
+        expect(output.join('\n'), contains('batch landed cleanly'));
+      });
+
+      test('a JSON report with one survivor fails and reverts', () async {
+        // kept.dart is tracked, so the revert is observable; the batch is the
+        // single backlog row.
+        _write(root, 'mutation-sweep-backlog.txt', 'lib/src/kept.dart\tslow\n');
+        final manifestBefore = File('${root.path}/mutation-scope.xml')
+            .readAsStringSync();
+        final registryBefore = File('${root.path}/mutation-sweep-backlog.txt')
+            .readAsStringSync();
+        final weightsBefore = File('${root.path}/mutation-weights.txt')
+            .readAsStringSync();
+
+        final (code, _, err) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{'lib/src/kept.dart': 1},
+          mutateTracked: true,
+          sweepJson: jsonSurvived('lib/src/kept.dart'),
+        );
+
+        expect(code, 1);
+        expect(err, contains('survivors'));
+        final report = File('${root.path}/mutation-ratchet-survivors.md')
+            .readAsStringSync();
+        expect(report, contains('File: lib/src/kept.dart'));
+        expect(report, contains('Mutation: op.leq'));
+        // The batch reverted and the tree restored.
+        expect(
+          File('${root.path}/mutation-scope.xml').readAsStringSync(),
+          manifestBefore,
+        );
+        expect(
+          File('${root.path}/mutation-sweep-backlog.txt').readAsStringSync(),
+          registryBefore,
+        );
+        expect(
+          File('${root.path}/mutation-weights.txt').readAsStringSync(),
+          weightsBefore,
+        );
+        expect(
+          File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+          '// kept\n',
+        );
+      });
+
+      test(
+        'a 0-mutant XML report fails with EMPTY REPORT and reverts',
+        () async {
+          // The strong reproduction: the old code read this XML, saw 0 mutants
+          // and returned an empty survivor list, so the batch LANCED clean.
+          _write(
+            root,
+            'mutation-sweep-backlog.txt',
+            'lib/src/kept.dart\tslow\n',
+          );
+          final manifestBefore = File('${root.path}/mutation-scope.xml')
+              .readAsStringSync();
+          final registryBefore = File('${root.path}/mutation-sweep-backlog.txt')
+              .readAsStringSync();
+          final weightsBefore = File('${root.path}/mutation-weights.txt')
+              .readAsStringSync();
+
+          final (code, _, err) = await ratchet(
+            <String>['--budget', '10'],
+            mass: <String, int>{'lib/src/kept.dart': 1},
+            mutateTracked: true,
+            sweepXml: zeroMutantXml,
+          );
+
+          expect(code, 1, reason: 'a 0-mutant batch must fail, not land clean');
+          expect(err, contains('EMPTY REPORT'));
+          final report = File('${root.path}/mutation-ratchet-survivors.md')
+              .readAsStringSync();
+          expect(report, contains('EMPTY REPORT'));
+          expect(report, contains('0 mutants'));
+          // The batch reverted, including the tree the sweep mutated.
+          expect(
+            File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            manifestBefore,
+          );
+          expect(
+            File('${root.path}/mutation-sweep-backlog.txt').readAsStringSync(),
+            registryBefore,
+          );
+          expect(
+            File('${root.path}/mutation-weights.txt').readAsStringSync(),
+            weightsBefore,
+          );
+          expect(
+            File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+            '// kept\n',
+          );
+        },
+      );
+
+      test(
+        'a 0-mutant JSON report fails with EMPTY REPORT and reverts',
+        () async {
+          _write(
+            root,
+            'mutation-sweep-backlog.txt',
+            'lib/src/kept.dart\tslow\n',
+          );
+          final manifestBefore = File('${root.path}/mutation-scope.xml')
+              .readAsStringSync();
+
+          final (code, _, err) = await ratchet(
+            <String>['--budget', '10'],
+            mass: <String, int>{'lib/src/kept.dart': 1},
+            mutateTracked: true,
+            sweepJson: jsonEmpty('lib/src/kept.dart'),
+          );
+
+          expect(code, 1);
+          expect(err, contains('EMPTY REPORT'));
+          final report = File('${root.path}/mutation-ratchet-survivors.md')
+              .readAsStringSync();
+          expect(report, contains('EMPTY REPORT'));
+          expect(
+            File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            manifestBefore,
+          );
+          expect(
+            File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+            '// kept\n',
+          );
+        },
+      );
+
+      test('at the repo root the ledger stores the entry with no package prefix', () async {
+        // root == the git top-level here, so the ledger row must be the bare
+        // entry; the old _repoTarget prepended the directory name.
+        _write(root, 'lib/src/fresh.dart', '// fresh\n');
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/fresh.dart']),
+        );
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          'lib/src/fresh.dart\tslow\n',
+        );
+        _write(root, 'mutation-weights.txt', 'lib/src/fresh.dart 1\n');
+        _write(root, 'mutation-swept.txt', '# empty\n');
+
+        final (code, _, _) = await ratchet(
+          <String>['--swept', 'mutation-swept.txt', '--budget', '10'],
+          mass: <String, int>{'lib/src/fresh.dart': 1},
+          sweepKillsConfig: true,
+        );
+
+        expect(code, 0);
+        final rows = File('${root.path}/mutation-swept.txt')
+            .readAsStringSync()
+            .split('\n')
+            .where((String line) => line.isNotEmpty && !line.startsWith('#'))
+            .toList();
+        expect(rows, contains('lib/src/fresh.dart'));
+        expect(
+          rows,
+          isNot(
+            contains(
+              '${Directory(root.path).uri.pathSegments.last}/lib/src/fresh.dart',
+            ),
+          ),
+          reason: 'the repo root must not prefix the ledger row',
+        );
+      });
+
+      test('_ratchetRestoreTree reverts a staged git add mutation in lib/', () async {
+        // The sweep mutates lib/src/kept.dart AND stages it; the restore must
+        // reset the index before checkout, or the checkout restores the staged
+        // mutation and the batch lands with a mutated source on disk.
+        _write(root, 'mutation-sweep-backlog.txt', 'lib/src/kept.dart\tslow\n');
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{'lib/src/kept.dart': 1},
+          mutateTracked: true,
+          stageMutation: true,
+          sweepKillsConfig: true,
+        );
+
+        expect(code, 0);
+        expect(
+          File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+          '// kept\n',
+          reason: 'the staged mutation must be reset and reverted',
+        );
+      });
+
+      test(
+        'a dirty non-batch lib/ file refuses the sweep and survives',
+        () async {
+          // kept.dart is not in the batch but lives under lib/, which the
+          // restore puts back wholesale: the pre-check must cover the restore
+          // set, or the sweep would silently revert the author's edit (review
+          // finding on PR #142). The fake sweep mutates kept.dart, so on the
+          // old guard the batch would land and the edit would be reverted.
+          File('${root.path}/lib/src/kept.dart')
+              .writeAsStringSync('// author edit\n');
+
+          final (code, _, err) = await ratchet(
+            <String>['--budget', '10'],
+            mass: <String, int>{
+              'lib/src/cheap.dart': 5,
+              'lib/src/heavy.dart': 20,
+            },
+            mutateTracked: true,
+            sweepKillsConfig: true,
+          );
+
+          expect(code, 1);
+          expect(err, contains('refusing to sweep over them'));
+          expect(err, contains('lib/src/kept.dart'));
+          // The refusal reverted the promotion, so cheap.dart was not landed.
+          expect(
+            File('${root.path}/mutation-scope.xml').readAsStringSync(),
+            isNot(contains('<file>lib/src/cheap.dart</file>')),
+          );
+          // The pre-existing edit survived untouched — the sweep never ran.
+          expect(
+            File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+            '// author edit\n',
+          );
+        },
+      );
+
+      test('a dirty tracked file outside the restore set does not refuse the sweep', () async {
+        // The guard covers the restore set (lib + the batch), nothing wider:
+        // a dirty tracked file the sweep neither mutates nor restores must
+        // not block it (the whole-tree guard made every unrelated edit block
+        // a sweep).
+        _write(root, 'test/scratch.dart', '// scratch\n');
+        _git(root, <String>['add', '-A']);
+        _git(root, <String>['commit', '-qm', 'scratch']);
+        File('${root.path}/test/scratch.dart')
+            .writeAsStringSync('// author edit\n');
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          sweepKillsConfig: true,
+        );
+
+        expect(
+          code,
+          0,
+          reason: 'outside the restore set is none of the ratchet\'s business',
+        );
+        expect(
+          File('${root.path}/mutation-scope.xml').readAsStringSync(),
+          contains('<file>lib/src/cheap.dart</file>'),
+          reason: 'the clean batch landed',
+        );
+      });
+
+      test('an untracked non-batch lib/ file does not refuse the sweep', () async {
+        // Untracked files are unrestorable-sibling territory, not pre-existing
+        // edits: the guard counts tracked changes only (issue 122 contract).
+        File('${root.path}/lib/src/scratch.dart')
+            .writeAsStringSync('// scratch\n');
+
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          sweepKillsConfig: true,
+        );
+
+        expect(code, 0);
+        expect(
+          File('${root.path}/mutation-scope.xml').readAsStringSync(),
+          contains('<file>lib/src/cheap.dart</file>'),
+          reason: 'the clean batch landed',
+        );
+        expect(
+          File('${root.path}/lib/src/scratch.dart').existsSync(),
+          isTrue,
+          reason: 'the untracked file is left alone',
+        );
+      });
+
+      test('_repoTarget keeps the packages/ prefix under a nested package', () async {
+        // Monorepo: git root = repo, package = repo/packages/foo. The ledger
+        // row for packages/foo/lib/src/a.dart must keep the packages/ prefix;
+        // the old basename-based _repoTarget dropped it (foo/lib/src/a.dart).
+        final repo = Directory.systemTemp.createTempSync('ratchet_nested_');
+        addTearDown(() {
+          if (repo.existsSync()) repo.deleteSync(recursive: true);
+        });
+        final pkg = Directory('${repo.path}/packages/foo')
+          ..createSync(recursive: true);
+        _write(pkg, 'lib/src/a.dart', '// a\n');
+        _write(
+          pkg,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/a.dart']),
+        );
+        _write(pkg, 'mutation-sweep-backlog.txt', 'lib/src/a.dart\tslow\n');
+        _write(pkg, 'mutation-weights.txt', 'lib/src/a.dart 1\n');
+        _write(pkg, 'mutation-swept.txt', '# empty\n');
+        _write(
+          pkg,
+          'test/mutation_scope_inventory_test.dart',
+          'const int mutationBacklogBudget = 1;\n',
+        );
+        _git(repo, <String>['init', '-q']);
+        _git(repo, <String>['config', 'user.email', 't@t']);
+        _git(repo, <String>['config', 'user.name', 't']);
+        _git(repo, <String>['add', '-A']);
+        _git(repo, <String>['commit', '-qm', 'fixture']);
+
+        final lines = <String>[];
+        final captured = _CapturedStdout();
+        final command = GateCommand(
+          log: lines.add,
+          drySweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            final files = _configFiles(File(config).readAsStringSync());
+            final rows = StringBuffer('<testsuites><testsuite>');
+            for (final f in files) {
+              // The census needs the original line to compute each mutant's
+              // span; the verdict is irrelevant to it, so the detail carries.
+              rows.write(
+                '<testcase classname="${_attrEscape(f)}:1" name="builtin.op.leq">'
+                '<failure type="undetected">Original line: int x = 1;\n'
+                'Mutation: int x = 2;</failure></testcase>',
+              );
+            }
+            rows.write('</testsuite></testsuites>');
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync(rows.toString());
+            return 0;
+          },
+          sweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            final files = _configFiles(File(config).readAsStringSync());
+            final rows = StringBuffer('<testsuites><testsuite>');
+            for (final f in files) {
+              rows.write(
+                '<testcase classname="${_attrEscape(f)}:1" name="builtin.op.leq"/>',
+              );
+            }
+            rows.write('</testsuite></testsuites>');
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync(rows.toString());
+            return 0;
+          },
+        );
+        final code = await IOOverrides.runZoned(
+          () => command.run(<String>[
+            '--root',
+            pkg.path,
+            'ratchet',
+            '--swept',
+            'mutation-swept.txt',
+            '--budget',
+            '10',
+          ]),
+          stderr: () => captured,
+        );
+        final err = captured.buffer.toString();
+        await captured.close();
+
+        expect(code, 0, reason: 'stderr: $err');
+        final rows = File('${pkg.path}/mutation-swept.txt')
+            .readAsStringSync()
+            .split('\n')
+            .where((String line) => line.isNotEmpty && !line.startsWith('#'))
+            .toList();
+        expect(rows, contains('packages/foo/lib/src/a.dart'));
+        expect(rows, isNot(contains('foo/lib/src/a.dart')));
+      });
+    });
   });
 
   group('zmutation_gate --emit-shard-plan', () {
@@ -2463,5 +2916,185 @@ void main() {
           .readAsStringSync();
       expect(report, contains('File: ../sibling/lib/src/shared.dart'));
     });
+  });
+
+  group('the issue 122 ratchet fixes (real gate)', () {
+    late Directory repo;
+    late String gateScript;
+
+    // A fake zuraffa_mutation_test that records its argv to FAKE_ENGINE_LOG and
+    // writes a clean report (dry runs carry the original line so the census can
+    // compute spans). Real-gate tests only: the in-process harness injects its
+    // own seam, which cannot observe engineArgs forwarding.
+    final String recordingEngineSource = '''
+      import 'dart:io';
+      void main(List<String> args) {
+        final log = Platform.environment['FAKE_ENGINE_LOG'];
+        if (log != null) {
+          File(log).writeAsStringSync('\$args\\n', mode: FileMode.append);
+        }
+        var out = '';
+        var config = '';
+        var dry = false;
+        for (var i = 0; i < args.length; i++) {
+          final a = args[i];
+          if (a == '-o' || a == '--output') { out = args[++i]; }
+          else if (a == '-d') { dry = true; }
+          else if (a == '-f' || a == '--format') { i++; }
+          else if (!a.startsWith('-')) { config = a; }
+        }
+        final dest = out.startsWith('/') ? out : '\${Directory.current.path}/\$out';
+        Directory(dest).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(File(config).readAsStringSync())
+            .map((m) => m.group(1)!).toList();
+        final buf = StringBuffer('<testsuites><testsuite>');
+        for (final f in files) {
+          if (dry) {
+            buf.write('<testcase classname="\$f:1" name="builtin.op.leq">'
+                '<failure type="undetected">Original line: int x = 1;\\nMutation: int x = 2;</failure></testcase>');
+          } else {
+            buf.write('<testcase classname="\$f:1" name="builtin.op.leq"/>');
+          }
+        }
+        buf.write('</testsuite></testsuites>');
+        File('\$dest/mutation-test.xunit.xml').writeAsStringSync(buf.toString());
+        exit(0);
+      }
+    ''';
+
+    Future<ProcessResult> runGate(
+      List<String> extra, {
+      Map<String, String>? env,
+    }) => Process.run(
+      Platform.resolvedExecutable,
+      ['run', gateScript, 'ratchet', ...extra],
+      workingDirectory: repo.path,
+      environment: env == null ? null : {...Platform.environment, ...env},
+    );
+
+    setUp(() async {
+      final root = Directory.systemTemp.createTempSync('iss122_rt_');
+      repo = Directory('${root.path}/repo')..createSync();
+      final fakeEngine = '${repo.path}/fake_engine';
+      Directory(fakeEngine).createSync();
+      File('$fakeEngine/pubspec.yaml').writeAsStringSync('''
+        name: zuraffa_mutation_test
+        environment:
+          sdk: ^3.13.0
+        executables:
+          zuraffa_mutation_test: bin/zuraffa_mutation_test.dart
+      ''');
+      File('$fakeEngine/bin/zuraffa_mutation_test.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(recordingEngineSource);
+      // The repo is the single package and depends on the fake engine, so the
+      // gate sweeps it with the fake engine as its zuraffa_mutation_test.
+      File('${repo.path}/pubspec.yaml').writeAsStringSync('''
+        name: repo
+        environment:
+          sdk: ^3.13.0
+        dependencies:
+          zuraffa_mutation_test:
+            path: fake_engine
+      ''');
+      _write(repo, 'lib/a.dart', '// a\n');
+      _write(repo, 'mutation-scope.xml', _manifest(files: ['lib/a.dart']));
+      _write(repo, 'mutation-sweep-backlog.txt', 'lib/a.dart\tslow\n');
+      _write(repo, 'mutation-weights.txt', 'lib/a.dart 1\n');
+      _write(repo, 'mutation-swept.txt', '# empty\n');
+      _write(
+        repo,
+        'test/mutation_scope_inventory_test.dart',
+        'const int mutationBacklogBudget = 1;\n',
+      );
+      _git(repo, ['init', '-q']);
+      _git(repo, ['config', 'user.email', 't@t']);
+      _git(repo, ['config', 'user.name', 't']);
+      _git(repo, ['add', '-A']);
+      _git(repo, ['commit', '-qm', 'fixture']);
+      gateScript = '${await _packageRoot()}/bin/zmutation_gate.dart';
+      Process.runSync('dart', [
+        'pub',
+        'get',
+        '--offline',
+      ], workingDirectory: repo.path);
+    });
+    tearDown(() {
+      if (repo.existsSync()) repo.deleteSync(recursive: true);
+    });
+
+    test('root == "." logs the ledger name without truncating it', () async {
+      // No --root: root is "." (the cwd == git top-level). The ledger log must
+      // say "mutation-swept.txt", not "tation-swept.txt", and the ledger row
+      // is the bare entry (repo root, no package prefix).
+      final result = await runGate([
+        '--allow-local-full',
+        '--swept',
+        'mutation-swept.txt',
+        '--budget',
+        '10',
+      ]);
+      expect(result.exitCode, 0, reason: 'stderr: ${result.stderr}');
+      expect(result.stdout, contains('joined mutation-swept.txt'));
+      // The buggy path truncated the ledger name to 'tation-swept.txt'; match
+      // the full joined line so the correct name's substring can't false-pass.
+      expect(result.stdout, isNot(contains('joined tation-swept.txt')));
+      final rows = File('${repo.path}/mutation-swept.txt')
+          .readAsStringSync()
+          .split('\n')
+          .where((String l) => l.isNotEmpty && !l.startsWith('#'))
+          .toList();
+      expect(rows, contains('lib/a.dart'));
+      expect(
+        rows,
+        isNot(
+          contains('${Directory(repo.path).uri.pathSegments.last}/lib/a.dart'),
+        ),
+      );
+    });
+
+    test(
+      '--allow-local-full --engine-arg reaches the census and the batch sweep',
+      () async {
+        final log = '${repo.path}/engine-argv.log';
+        final result = await runGate(
+          [
+            '--allow-local-full',
+            '--engine-arg=--concurrency=2',
+            '--budget',
+            '10',
+          ],
+          env: {'FAKE_ENGINE_LOG': log},
+        );
+        expect(result.exitCode, 0, reason: 'stderr: ${result.stderr}');
+        expect(
+          File(log).existsSync(),
+          isTrue,
+          reason: 'the fake engine never ran',
+        );
+        final invocations = File(log).readAsStringSync().trim().split('\n');
+        expect(invocations, isNotEmpty);
+        for (final inv in invocations) {
+          expect(
+            inv,
+            contains('--allow-local-full'),
+            reason: 'invocation: $inv',
+          );
+          expect(inv, contains('--concurrency=2'), reason: 'invocation: $inv');
+        }
+        // The census (dry, -d) and the batch sweep both received the forwarded
+        // engine arguments via _measureWeights and _sweep.
+        final hasCensus = invocations.any((String i) {
+          final toks = i.replaceAll('[', '').replaceAll(']', '').split(', ');
+          return toks.contains('-d');
+        });
+        expect(
+          hasCensus,
+          isTrue,
+          reason: 'expected a census invocation with -d: $invocations',
+        );
+      },
+    );
   });
 }

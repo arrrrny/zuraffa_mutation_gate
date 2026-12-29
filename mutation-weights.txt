@@ -19,6 +19,7 @@ lib/src/gate_command/packages_manifest.dart 28
 lib/src/gate_command/parser.dart 174
 lib/src/gate_command/process.dart 115
 lib/src/gate_command/ratchet.dart 179
+lib/src/gate_command/ratchet_helpers.dart 30
 lib/src/gate_command/run_command.dart 194
 lib/src/gate_command/run_federated.dart 2
 lib/src/gate_command/shard_plan.dart 140

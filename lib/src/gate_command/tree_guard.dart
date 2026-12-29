@@ -42,7 +42,11 @@ extension _GateCommandTreeGuard on GateCommand {
       );
     }
 
-    final guard = await _WorkingTreeGuard.begin(directory: root, paths: paths);
+    final guard = await _WorkingTreeGuard.begin(
+      directory: root,
+      paths: paths,
+      includeUntracked: false,
+    );
     if (guard == null) {
       log('mutation_gate: not a git work tree — nothing to guard');
       return 0;
