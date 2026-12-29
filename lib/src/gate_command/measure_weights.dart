@@ -72,6 +72,10 @@ extension _GateCommandMeasureWeights1 on GateCommand {
               entity.deleteSync();
             }
           }
+          // The structured report is a report too: a stale one from an earlier
+          // run must not be mistaken for this census' (issue #123).
+          final staleJson = File('${out.path}/mutation-test-report.json');
+          if (staleJson.existsSync()) staleJson.deleteSync();
         }
         var sweepConfig = configPath;
         if (namespace.translated) {
@@ -100,7 +104,8 @@ extension _GateCommandMeasureWeights1 on GateCommand {
                 dry: true,
                 engineArgs: engineArgs,
               ));
-        final report = _findReport(sweepDir);
+        final jsonReport = _findJsonReport(sweepDir);
+        final report = jsonReport ?? _findReport(sweepDir);
         if (report != null) {
           reportPath = report.path;
           reportSource = report.readAsStringSync();
@@ -119,15 +124,28 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       );
       return 2;
     }
-    final rows = _tryRows(source);
-    if (rows == null) {
-      stderr.writeln(
-        'mutation_gate: $reportPath is not a mutation_test report, so no '
-        'mass can be counted',
+    final MutationGrade grade;
+    if (_findJsonReport(sweepDir) != null) {
+      // The structured report names every file and carries original/mutated,
+      // so the census and its span math read it directly instead of waiting
+      // for an xunit sibling. `source` is that document's text.
+      grade = namespace.mapGrade(
+        JsonMutationReport.parse(
+          source,
+          origin: _findJsonReport(sweepDir)!.path,
+        ).grade,
       );
-      return 2;
+    } else {
+      final rows = _tryRows(source);
+      if (rows == null) {
+        stderr.writeln(
+          'mutation_gate: $reportPath is not a mutation_test report, so no '
+          'mass can be counted',
+        );
+        return 2;
+      }
+      grade = namespace.mapGrade(rows);
     }
-    final grade = namespace.mapGrade(rows);
     final counts = <String, int>{};
     // The same census rows carry the line each mutant sits on, which is what
     // lets a budget-aware plan divide one file instead of assigning it whole.
