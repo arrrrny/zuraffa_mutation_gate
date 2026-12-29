@@ -13,6 +13,7 @@ extension _GateCommandSurvey1 on GateCommand {
     String sweepDir,
     String configPath,
     List<String> scopeFiles, {
+    required List<String> engineArgs,
     required bool json,
     required String root,
   }) async {
@@ -39,7 +40,15 @@ extension _GateCommandSurvey1 on GateCommand {
     config.writeAsStringSync(survey.manifest);
 
     final exit = await _guarded(
-      () => sweepRunner(config.path, outDir, root),
+      // Forwarded engine arguments are a process-level concern, exactly as in
+      // the --run path: with none, the injected/default runner keeps the sweep
+      // it was given; with any, the real sweep runs so they reach the child.
+      // Without this, the gate's own --allow-local-full consent never reached
+      // mutation_test and a full local survey was refused by the child
+      // (issue #101).
+      () => engineArgs.isEmpty
+          ? sweepRunner(config.path, outDir, root)
+          : _sweep(config.path, outDir, root, engineArgs: engineArgs),
       root: root,
     );
     if (exit == null) return 2;

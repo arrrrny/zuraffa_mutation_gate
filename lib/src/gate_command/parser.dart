@@ -564,3 +564,25 @@ List<String> _engineArguments(ArgResults options) {
   }
   return forwarded;
 }
+
+/// The engine arguments a child sweep must run with: every `--engine-arg`,
+/// plus the gate-level `--allow-local-full` consent forwarded to the child.
+///
+/// The gate's flags never reach the child — it enforces its own scope policy
+/// — so a full local sweep the gate just permitted would still be refused by
+/// the engine unless the consent is forwarded here too (issue #101). A changed
+/// slice is already bounded and hosted CI needs neither, so neither adds the
+/// flag; a duplicate `--allow-local-full` already in `--engine-arg` is not
+/// added twice.
+List<String> _sweepEngineArguments(ArgResults options) {
+  final forwarded = <String>[..._engineArguments(options)];
+  final changedSlice =
+      options.flag('changed-only') || options.option('changed-since') != null;
+  if (options.flag('allow-local-full') &&
+      !changedSlice &&
+      !_hostedCi &&
+      !forwarded.contains('--allow-local-full')) {
+    forwarded.add('--allow-local-full');
+  }
+  return forwarded;
+}

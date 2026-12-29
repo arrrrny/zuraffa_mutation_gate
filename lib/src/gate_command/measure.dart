@@ -28,7 +28,7 @@ extension _GateCommandMeasure on GateCommand {
   }) async {
     final List<String> engineArgs;
     try {
-      engineArgs = _engineArguments(global);
+      engineArgs = _sweepEngineArguments(global);
     } on FormatException catch (error) {
       return _usage(error.message);
     }

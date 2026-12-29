@@ -28,6 +28,7 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     String outPath,
     String sweepDir,
     String configPath, {
+    List<String> engineArgs = const <String>[],
     bool allowDirty = false,
     String packageDir = '.',
     String? root,
@@ -87,11 +88,18 @@ extension _GateCommandMeasureWeights1 on GateCommand {
             ),
           );
         }
-        final code = await drySweepRunner(
-          sweepConfig,
-          sweepDir,
-          namespace.sweepRoot,
-        );
+        // Forwarded engine arguments reach the census child the same way they reach
+        // a sweep: with none, the injected/default runner keeps the sweep it
+        // was given; with any, the real dry sweep runs so they arrive.
+        final code = await (engineArgs.isEmpty
+            ? drySweepRunner(sweepConfig, sweepDir, namespace.sweepRoot)
+            : _sweep(
+                sweepConfig,
+                sweepDir,
+                namespace.sweepRoot,
+                dry: true,
+                engineArgs: engineArgs,
+              ));
         final report = _findReport(sweepDir);
         if (report != null) {
           reportPath = report.path;
