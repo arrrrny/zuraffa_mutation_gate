@@ -729,20 +729,24 @@ void main() {
   });
 
   group('export-only barrel detection with raw/triple-quoted strings', () {
-    test(
-      'a raw string with an escaped quote does not hide a declaration',
-      () async {
-        write(
-          'lib/src/weird_raw.dart',
-          "export 'a.dart';\nfinal s = r'c:\\';\n",
-        );
+    test('a raw export URI ending in a backslash does not hide a barrel from exclusion', () async {
+      // The raw string r'a\' holds a literal backslash and the quote after it
+      // closes the string. The old tracker does not know the raw prefix, reads
+      // \' as an escape, never closes the string, swallows the following comment
+      // and leaves a non-export chunk — wrongly counting this real barrel as a
+      // source file (in the sweep). The fix strips the comment and excludes it.
+      write('lib/src/keep_plain.dart', 'int plain() => 1;\n');
+      write(
+        'lib/src/raw_barrel.dart',
+        "export r'a\\';\n// a comment here\nexport 'b.dart';\n",
+      );
 
-        final (code, _, _) = await run(<String>['init', '--no-workflow']);
+      final (code, _, _) = await run(<String>['init', '--no-workflow']);
 
-        expect(code, 0);
-        expect(read('mutation-scope.xml'), contains('weird_raw.dart'));
-      },
-    );
+      expect(code, 0);
+      expect(read('mutation-scope.xml'), isNot(contains('raw_barrel.dart')));
+      expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
+    });
 
     test(
       'a triple-quoted string with // inside does not hide a declaration',
