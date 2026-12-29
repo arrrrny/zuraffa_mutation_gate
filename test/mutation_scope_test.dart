@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
@@ -574,6 +576,107 @@ void main() {
         );
       },
     );
+
+    test('recognizes .freezed.dart as generated', () {
+      expect(MutationScope.isGenerated('lib/a.freezed.dart'), isTrue);
+      expect(MutationScope.isGenerated('lib/deep/a.freezed.dart'), isTrue);
+      expect(MutationScope.isGenerated('lib/a.dart'), isFalse);
+    });
+
+    test('resolveOnDisk honors includeGenerated', () {
+      final root = Directory.systemTemp.createTempSync('mutation_scope_');
+      final previous = Directory.current;
+      Directory.current = root.path;
+      try {
+        Directory('lib/generated').createSync(recursive: true);
+        File('lib/generated/a.g.dart').writeAsStringSync('// generated');
+        File('lib/hand.dart').writeAsStringSync('// hand');
+
+        final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/generated/a.g.dart</file>
+    <file>lib/hand.dart</file>
+  </files>
+</mutations>
+''');
+
+        expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
+
+        expect(scope.withGenerated(include: true).resolveOnDisk(), <String>[
+          'lib/generated/a.g.dart',
+          'lib/hand.dart',
+        ]);
+      } finally {
+        Directory.current = previous;
+        root.deleteSync(recursive: true);
+      }
+    });
+
+    test('parse reads <directories><directory> entries as include globs', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <directories>
+    <directory>lib/src</directory>
+    <directory>lib/generated/</directory>
+  </directories>
+</mutations>
+''');
+
+      expect(scope.includePatterns, <String>['lib/src/**', 'lib/generated/**']);
+      expect(
+        scope.resolve(<String>[
+          'lib/src/foo.dart',
+          'lib/src/deep/bar.dart',
+          'lib/generated/x.dart',
+          'test/a.dart',
+        ]),
+        <String>[
+          'lib/generated/x.dart',
+          'lib/src/deep/bar.dart',
+          'lib/src/foo.dart',
+        ],
+      );
+    });
+
+    test('emitSubset materializes an <include> manifest as a concrete <files> block', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <include>lib/**/*.dart</include>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>[
+        'lib/src/b.dart',
+        'lib/src/a.dart',
+      ]);
+
+      expect(subset, contains('<files>'));
+      expect(subset, contains('<file>lib/src/a.dart</file>'));
+      expect(subset, contains('<file>lib/src/b.dart</file>'));
+      expect(subset, isNot(contains('<include')));
+      final a = subset.indexOf('<file>lib/src/a.dart</file>');
+      final b = subset.indexOf('<file>lib/src/b.dart</file>');
+      expect(a, lessThan(b), reason: 'the kept files are sorted');
+      expect(() => XmlDocument.parse(subset), returnsNormally);
+    });
+
+    test('emitSubset materializes a <directories> manifest as a concrete <files> block', () {
+      final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <directories>
+    <directory>lib/src</directory>
+  </directories>
+</mutations>
+''');
+
+      final subset = scope.emitSubset(<String>['lib/src/a.dart']);
+
+      expect(subset, contains('<files>'));
+      expect(subset, contains('<file>lib/src/a.dart</file>'));
+      expect(subset, isNot(contains('<directories')));
+      expect(() => XmlDocument.parse(subset), returnsNormally);
+    });
   });
 
   group('ScopeExclusion', () {

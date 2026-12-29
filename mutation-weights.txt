@@ -37,6 +37,7 @@ lib/src/shard_aggregate.dart 97
 lib/src/shard_plan.dart 141
 lib/src/survivor_issues.dart 20
 lib/src/workspace.dart 89
+lib/src/xml_mask.dart 15
 # mutant-line lib/src/evidence_grade.dart 48 2
 # mutant-line lib/src/evidence_grade.dart 55 2
 # mutant-line lib/src/evidence_grade.dart 57 1
@@ -1498,6 +1499,17 @@ lib/src/workspace.dart 89
 # mutant-line lib/src/workspace.dart 223 1
 # mutant-line lib/src/workspace.dart 228 2
 # mutant-line lib/src/workspace.dart 230 1
+# mutant-line lib/src/xml_mask.dart 25 1
+# mutant-line lib/src/xml_mask.dart 26 2
+# mutant-line lib/src/xml_mask.dart 27 2
+# mutant-line lib/src/xml_mask.dart 31 2
+# mutant-line lib/src/xml_mask.dart 33 1
+# mutant-line lib/src/xml_mask.dart 36 2
+# mutant-line lib/src/xml_mask.dart 38 1
+# mutant-line lib/src/xml_mask.dart 40 1
+# mutant-line lib/src/xml_mask.dart 41 1
+# mutant-line lib/src/xml_mask.dart 43 1
+# mutant-line lib/src/xml_mask.dart 52 1
 # mutant-span lib/src/evidence_grade.dart 48 48
 # mutant-span lib/src/evidence_grade.dart 55 55
 # mutant-span lib/src/evidence_grade.dart 57 57
@@ -2959,3 +2971,14 @@ lib/src/workspace.dart 89
 # mutant-span lib/src/workspace.dart 223 223
 # mutant-span lib/src/workspace.dart 228 228
 # mutant-span lib/src/workspace.dart 230 231
+# mutant-span lib/src/xml_mask.dart 25 25
+# mutant-span lib/src/xml_mask.dart 26 26
+# mutant-span lib/src/xml_mask.dart 27 28
+# mutant-span lib/src/xml_mask.dart 31 31
+# mutant-span lib/src/xml_mask.dart 33 33
+# mutant-span lib/src/xml_mask.dart 36 36
+# mutant-span lib/src/xml_mask.dart 38 39
+# mutant-span lib/src/xml_mask.dart 40 40
+# mutant-span lib/src/xml_mask.dart 41 42
+# mutant-span lib/src/xml_mask.dart 43 43
+# mutant-span lib/src/xml_mask.dart 52 52
