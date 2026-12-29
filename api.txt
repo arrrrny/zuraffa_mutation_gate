@@ -66,7 +66,9 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     buildParser (method: ArgParser Function())
     run (method: Future<int> Function(List<String>))
   GhSurvivorIssueBackend (class extends Object implements SurvivorIssueBackend, final):
-    new (const constructor: GhSurvivorIssueBackend Function({Future<ProcessResult> Function(String, List<String>) runner}))
+    new (const constructor: GhSurvivorIssueBackend Function({String? label, String? repo, Future<ProcessResult> Function(String, List<String>) runner}))
+    label (getter: String?)
+    repo (getter: String?)
     runner (getter: Future<ProcessResult> Function(String, List<String>))
     comment (method: Future<void> Function(String, {required String body}))
     create (method: Future<void> Function({required String body, required String label, required String title}))
