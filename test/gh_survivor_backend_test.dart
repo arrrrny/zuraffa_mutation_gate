@@ -317,14 +317,16 @@ void main() {
       // `unknown flag: --paginate`. The shipped cwd argv must parse under real
       // gh. Only a flag-parse error fails; an auth/network error is not a flag
       // error, and gh being absent skips the check.
-      if (Process.runSync('bash', ['-c', 'command -v gh']).exitCode != 0)
+      if (Process.runSync('bash', ['-c', 'command -v gh']).exitCode != 0) {
         return;
+      }
       final result = await Process.run('gh', _cwdApiListing.sublist(1)).timeout(
         const Duration(seconds: 20),
         onTimeout: () => ProcessResult(0, 124, '', 'timeout'),
       );
-      if (result.exitCode == 124)
+      if (result.exitCode == 124) {
         return; // offline/unreachable: not a flag error
+      }
       final err = '${result.stderr}';
       expect(err.contains('unknown flag'), isFalse, reason: err);
       expect(err.contains('unknown command'), isFalse, reason: err);
