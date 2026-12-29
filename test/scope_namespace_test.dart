@@ -1,8 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:zuraffa_mutation_gate/src/mutation_grade.dart';
-import 'package:zuraffa_mutation_gate/src/scope_namespace.dart';
+import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 void main() {
   late Directory container;

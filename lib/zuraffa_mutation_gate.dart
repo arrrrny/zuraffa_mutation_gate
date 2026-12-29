@@ -27,10 +27,12 @@ export 'src/mutation_exclusions.dart'
         parseExclusionProbes,
         parseExclusions,
         renderProbe;
-export 'src/mutation_grade.dart' show MutantResult, MutationGrade;
+export 'src/mutation_grade.dart'
+    show JsonMutationReport, MutantResult, MutationGrade;
 export 'src/mutation_scope.dart'
     show MutationScope, ScopeExclusion, wellFormedComments;
 export 'src/mutation_survey.dart' show MutationSurvey;
+export 'src/scope_namespace.dart' show ScopeNamespace;
 export 'src/survivor_issues.dart'
     show
         SurvivorIssue,
@@ -40,6 +42,13 @@ export 'src/survivor_issues.dart'
         survivorIssues,
         survivorMarker;
 export 'src/mutation_weights.dart' show MutationWeights;
-export 'src/shard_aggregate.dart' show ShardAggregate, ShardEvidence;
+export 'src/shard_aggregate.dart'
+    show
+        CertificationDecision,
+        CertificationEvidence,
+        ShardAggregate,
+        ShardEvidence,
+        certificationContext,
+        decideCertification;
 export 'src/shard_plan.dart' show ShardPlan, ShardUnit;
 export 'src/workspace.dart' show Workspace, WorkspacePackage;

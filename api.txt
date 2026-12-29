@@ -3,7 +3,9 @@ environment:
 executables:
   zmutation_gate
 package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
+  certificationContext (static const getter: String = 'mutation/certification')
   survivorIssueLabel (static const getter: String = 'mutation-survivor')
+  decideCertification (function: CertificationDecision Function({required Iterable<CertificationEvidence> evidence, required String head, Duration maxAge = Duration(hours: 24), int minKillRate = 100, required DateTime now}))
   mutantKey (function: String Function(MutantResult))
   mutatorLabel (function: String Function(MutantResult))
   parseExclusionProbes (function: Map<String, ExclusionProbe> Function(String, List<ExclusionViolation>))
@@ -12,6 +14,28 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
   survivorIssues (function: List<SurvivorIssue> Function(MutationGrade, {String label = 'mutation-survivor'}))
   survivorMarker (function: String Function(MutantResult))
   wellFormedComments (function: String Function(String))
+  CertificationDecision (class extends Object, final):
+    new (const constructor: CertificationDecision Function({CertificationEvidence? certifying, required String reason, required bool shouldRun}))
+    certifying (getter: CertificationEvidence?)
+    reason (getter: String)
+    shouldRun (getter: bool)
+    toJson (method: Map<String, Object?> Function())
+  CertificationEvidence (class extends Object, final):
+    fullScope (static const getter: String = 'full')
+    success (static const getter: String = 'success')
+    new (const constructor: CertificationEvidence Function({required bool complete, required DateTime? completedAt, required String conclusion, required int expectedShards, required String head, required int killRate, required String scope, required int shards}))
+    fromJson (constructor: CertificationEvidence Function(Map<String, Object?>))
+    fromStatus (constructor: CertificationEvidence Function(Map<String, Object?>))
+    complete (getter: bool)
+    completedAt (getter: DateTime?)
+    conclusion (getter: String)
+    expectedShards (getter: int)
+    head (getter: String)
+    killRate (getter: int)
+    scope (getter: String)
+    shards (getter: int)
+    certifies (method: bool Function({required String head, required Duration maxAge, required int minKillRate, required DateTime now}))
+    toJson (method: Map<String, Object?> Function())
   EvidenceGrade (class extends Object, final):
     new (const constructor: EvidenceGrade Function({required int errors, required int failures, required int tests}))
     parse (constructor: EvidenceGrade Function(String))
@@ -73,6 +97,12 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     comment (method: Future<void> Function(String, {required String body}))
     create (method: Future<void> Function({required String body, required String label, required String title}))
     openMarkers (method: Future<Set<String>> Function(String))
+  JsonMutationReport (class extends Object, final):
+    new (const constructor: JsonMutationReport Function({int blockedCount = 0, required Set<String> files, required MutationGrade grade}))
+    parse (constructor: JsonMutationReport Function(String, {String origin = 'mutation-test-report.json'}))
+    blockedCount (getter: int)
+    files (getter: Set<String>)
+    grade (getter: MutationGrade)
   MeasurePlan (class extends Object, final):
     create (static method: MeasurePlan Function({required String artifactRoot, required int count, required String name, required String packageDir, required int parallel, required String worktreeRoot}))
     new (const constructor: MeasurePlan Function({required String artifactRoot, required String name, required String packageDir, required int parallel, required List<MeasureShard> shards, required String worktreeRoot}))
@@ -183,6 +213,17 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     reason (getter: String)
     compile (method: RegExp Function())
     toString (method: String Function())
+  ScopeNamespace (class extends Object, final):
+    of (constructor: ScopeNamespace Function(String, Iterable<String>))
+    root (getter: String)
+    sweepRoot (getter: String)
+    translated (getter: bool)
+    mapGrade (method: MutationGrade Function(MutationGrade))
+    mapReport (method: JsonMutationReport Function(JsonMutationReport))
+    toManifest (method: String Function(String))
+    toSweep (method: String Function(String))
+    translateEntry (method: String Function(String, String))
+    translateManifest (method: String Function(String))
   ShardAggregate (class extends Object, final):
     new (constructor: ShardAggregate Function(List<ShardEvidence>))
     blocked (getter: int)
@@ -250,6 +291,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
 dart:async:
   Future (referenced)
 dart:core:
+  DateTime (referenced)
   Duration (referenced)
   Iterable (referenced)
   List (referenced)
