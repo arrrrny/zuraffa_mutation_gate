@@ -211,6 +211,13 @@ final class GateCommand {
 
   ArgParser buildParser() => _buildParser();
 
+  /// The resolved child engine arguments for [options], exposed for hermetic
+  /// unit testing without spawning a subprocess.
+  static List<String> resolveSweepEngineArguments(
+    ArgResults options, {
+    required bool hostedCi,
+  }) => _sweepEngineArguments(options, hostedCi: hostedCi);
+
   /// Executes the gate. Returns the process exit code: 0 pass, 1 gate failure,
   /// 2 usage or config error.
   Future<int> run(List<String> arguments) async {
