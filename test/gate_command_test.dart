@@ -64,7 +64,13 @@ void main() {
   }
 
   setUp(() {
+    final savedCwd = Directory.current;
     project = Directory.systemTemp.createTempSync('zmg_');
+    addTearDown(() {
+      if (project.existsSync()) {
+        project.deleteSync(recursive: true);
+      }
+    });
     Directory('${project.path}/lib/src').createSync(recursive: true);
     for (final file in <String>['lib/a.dart', 'lib/src/b.dart']) {
       File('${project.path}/$file').writeAsStringSync('// scoped\n');
@@ -74,12 +80,9 @@ void main() {
   <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
 </mutations>
 ''');
+    // Registered last so LIFO runs it before the temp directory is deleted.
+    addTearDown(() => Directory.current = savedCwd);
     Directory.current = project.path;
-  });
-
-  tearDown(() {
-    Directory.current = Directory.systemTemp.path;
-    project.deleteSync(recursive: true);
   });
 
   test('grades a report and exits 1 on a survivor', () async {
@@ -5494,23 +5497,35 @@ Future<void> main() async {
     test(
       'the default sweep runs zuraffa_mutation_test and echoes its output',
       () async {
-        final root = await packageRoot();
-        // This test drives a REAL sweep of this checkout, and the tree guard
-        // refuses a tree that already carries changes (a leftover mutant is
-        // indistinguishable from an edit). That refusal has its own tests in
-        // the working-tree guard group; here a dirty checkout is a skip, not a
-        // red suite.
-        final status = Process.runSync('git', <String>[
-          'status',
-          '--porcelain',
-          '--untracked-files=no',
-        ], workingDirectory: root);
-        if (status.exitCode == 0 &&
-            (status.stdout as String).trim().isNotEmpty) {
-          markTestSkipped('the sweep root carries uncommitted changes');
-          return;
+        final pkgRoot = await packageRoot();
+        // Isolated clean git checkout so a dirty developer working tree never
+        // skips this test; reuses pkgRoot's package_config.json with absolute
+        // URIs so the engine resolves offline.
+        final sweepRoot = Directory.systemTemp.createTempSync('zmg_sweep_');
+        addTearDown(() {
+          if (sweepRoot.existsSync()) {
+            sweepRoot.deleteSync(recursive: true);
+          }
+        });
+        File('$pkgRoot/pubspec.yaml')
+            .copySync('${sweepRoot.path}/pubspec.yaml');
+        final pkgCfgRaw = jsonDecode(
+          File('$pkgRoot/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final pkgBase = Uri.directory('$pkgRoot/.dart_tool/');
+        final packages = (pkgCfgRaw['packages']! as List<Object?>)
+            .cast<Map<String, Object?>>();
+        for (final pkg in packages) {
+          final rawUri = pkg['rootUri']! as String;
+          final parsed = Uri.parse(rawUri);
+          if (!parsed.hasScheme) {
+            pkg['rootUri'] = pkgBase.resolveUri(parsed).toString();
+          }
         }
-        final probe = File('${project.path}/probe.dart')
+        Directory('${sweepRoot.path}/.dart_tool').createSync(recursive: true);
+        File('${sweepRoot.path}/.dart_tool/package_config.json')
+            .writeAsStringSync(jsonEncode(pkgCfgRaw));
+        final probe = File('${sweepRoot.path}/probe.dart')
           ..writeAsStringSync('''
 int f(int a) {
   if (a > 0) {
@@ -5519,13 +5534,27 @@ int f(int a) {
   return a - 1;
 }
 ''');
-        final config = File('${project.path}/probe-scope.xml')
+        final config = File('${sweepRoot.path}/probe-scope.xml')
           ..writeAsStringSync(
             '<mutations version="1.2">'
             '<files><file>${probe.path}</file></files>'
             '<commands><command group="test" expected-return="0">true'
             '</command></commands></mutations>',
           );
+        void gitIn(List<String> args) {
+          final r = Process.runSync('git', <String>[
+            '-c',
+            'user.email=t@t',
+            '-c',
+            'user.name=t',
+            ...args,
+          ], workingDirectory: sweepRoot.path);
+          expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
+        }
+
+        gitIn(<String>['init', '-q']);
+        gitIn(<String>['add', 'pubspec.yaml', 'probe.dart', 'probe-scope.xml']);
+        gitIn(<String>['commit', '-qm', 'init']);
         final out = '${project.path}/probe-out';
         final captured = _CapturedStdout();
 
@@ -5535,7 +5564,7 @@ int f(int a) {
           // it drives (the same pair the measure tests pass).
           () => GateCommand(log: (_) {}).run(<String>[
             '--root',
-            root,
+            sweepRoot.path,
             '--config',
             config.path,
             '--run',
@@ -5562,6 +5591,9 @@ int f(int a) {
               'report: ${captured.buffer}',
         );
       },
+      // The isolated checkout resolves the engine cold (JIT + pub resolution)
+      // before sweeping, which exceeds the 30s default under load.
+      timeout: const Timeout(Duration(minutes: 6)),
     );
 
     test(

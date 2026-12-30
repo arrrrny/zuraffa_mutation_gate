@@ -585,14 +585,19 @@ void main() {
 
     test('resolveOnDisk honors includeGenerated', () {
       final root = Directory.systemTemp.createTempSync('mutation_scope_');
+      addTearDown(() {
+        if (root.existsSync()) {
+          root.deleteSync(recursive: true);
+        }
+      });
       final previous = Directory.current;
+      addTearDown(() => Directory.current = previous);
       Directory.current = root.path;
-      try {
-        Directory('lib/generated').createSync(recursive: true);
-        File('lib/generated/a.g.dart').writeAsStringSync('// generated');
-        File('lib/hand.dart').writeAsStringSync('// hand');
+      Directory('lib/generated').createSync(recursive: true);
+      File('lib/generated/a.g.dart').writeAsStringSync('// generated');
+      File('lib/hand.dart').writeAsStringSync('// hand');
 
-        final scope = MutationScope.parse('''
+      final scope = MutationScope.parse('''
 <mutations version="1.2">
   <files>
     <file>lib/generated/a.g.dart</file>
@@ -601,27 +606,28 @@ void main() {
 </mutations>
 ''');
 
-        expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
+      expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
 
-        expect(scope.withGenerated(include: true).resolveOnDisk(), <String>[
-          'lib/generated/a.g.dart',
-          'lib/hand.dart',
-        ]);
-      } finally {
-        Directory.current = previous;
-        root.deleteSync(recursive: true);
-      }
+      expect(scope.withGenerated(include: true).resolveOnDisk(), <String>[
+        'lib/generated/a.g.dart',
+        'lib/hand.dart',
+      ]);
     });
 
     test('resolveOnDisk collapses duplicate spellings of one file', () {
       final root = Directory.systemTemp.createTempSync('mutation_scope_');
+      addTearDown(() {
+        if (root.existsSync()) {
+          root.deleteSync(recursive: true);
+        }
+      });
       final previous = Directory.current;
+      addTearDown(() => Directory.current = previous);
       Directory.current = root.path;
-      try {
-        Directory('lib').createSync(recursive: true);
-        File('lib/hand.dart').writeAsStringSync('// hand');
+      Directory('lib').createSync(recursive: true);
+      File('lib/hand.dart').writeAsStringSync('// hand');
 
-        final scope = MutationScope.parse('''
+      final scope = MutationScope.parse('''
 <mutations version="1.2">
   <files>
     <file>lib/hand.dart</file>
@@ -630,11 +636,7 @@ void main() {
 </mutations>
 ''');
 
-        expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
-      } finally {
-        Directory.current = previous;
-        root.deleteSync(recursive: true);
-      }
+      expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
     });
 
     test('parse reads <directories><directory> entries as include globs', () {
