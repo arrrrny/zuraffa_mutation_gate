@@ -197,8 +197,8 @@ def shape(xml):
         commands.append(canon(commands_el))
         add(commands_el)
     parts.sort()
-    # files are compared order-insensitively; the returned list is sorted, so
-    # a reorder alone does not masquerade as "different file set" (review).
+    # files compared as a set (order-insensitive) but reported sorted, so a
+    # reorder alone does not masquerade as "different file set" (review).
     return '\n'.join(parts), sorted(files), commands
 
 # Decide absence from existence, not content: a zero-byte manifest deleted in
