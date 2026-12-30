@@ -23,6 +23,22 @@ void main() {
       );
     });
 
+    test('duplicate spellings of one file collapse to a single entry', () {
+      final plan = ShardPlan.partition(
+        files: <String>['lib/a.dart', './lib/a.dart'],
+        count: 2,
+      );
+
+      final units = plan.units
+          .expand((List<ShardUnit> shard) => shard)
+          .map((ShardUnit unit) => unit.file)
+          .toList();
+      expect(units, <String>[
+        'lib/a.dart',
+      ], reason: 'one file spelled two ways is still one file to sweep');
+      expect(plan.assigned, <String>['lib/a.dart']);
+    });
+
     test('is deterministic across runs', () {
       final first = ShardPlan.partition(files: files, count: 3);
       final second = ShardPlan.partition(files: files.reversed, count: 3);

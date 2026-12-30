@@ -537,6 +537,36 @@ extension _GateCommandRun4 on GateCommand {
       return 2;
     }
     final graded = namespace.mapGrade(parsedGrade).withScope(shardFiles);
+    // require-cover guards the fixture path too, when the caller demands it:
+    // an explicitly passed --require-cover means "every scoped file must
+    // appear", and a row-graded report that never mentions a scoped file
+    // graded green on the covered files alone. The default (no explicit flag)
+    // keeps the fixture path's row verdict: an absent file is a zero-mutant
+    // file, reported and fatal under --strict only (AGENTS rule 4) — there is
+    // no evidence channel on this path to excuse it with.
+    if (options.wasParsed('require-cover') && options.flag('require-cover')) {
+      final rawEvidence = options.option('zero-mutant-evidence');
+      final missing = _uncoveredFiles(
+        xunit,
+        shardFiles,
+        rawEvidence != null
+            ? _rooted(root, rawEvidence)
+            : _siblingHtmlReport(
+                reportPath == null ? null : _rooted(root, reportPath),
+              ),
+        namespace: namespace,
+      );
+      if (missing.isNotEmpty) {
+        stderr.writeln(
+          'mutation_gate: FAIL — the report does not include every scoped '
+          'source file:',
+        );
+        for (final file in missing) {
+          stderr.writeln('    $file');
+        }
+        return 1;
+      }
+    }
     // No suite totals: the fixture row-grading path. A real engine report
     // carries totals (evidence path above) or is JSON (structured path in
     // _gradeStructured), both of which enforce INCOMPLETE; this fixture path
