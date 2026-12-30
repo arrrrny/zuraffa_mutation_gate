@@ -1965,7 +1965,7 @@ lib/b.dart 2
     ) async {
       probeCalls.add((config, out, package, timeout));
       if (probeShouldTimeout) {
-        return 2;
+        return 124;
       }
       Directory(out).createSync(recursive: true);
       File('$out/mutation-test.xunit.xml')
