@@ -4,7 +4,7 @@ part of '../gate_command.dart';
 ///
 /// It calls the reusable workflow by ref; the ref is the version the consumer
 /// pins, and `master` is this repository's default branch.
-String _callerWorkflow({required bool workspace}) =>
+String _callerWorkflow({required bool workspace, String ref = 'master'}) =>
     'name: mutation\n'
     'on: [pull_request]\n'
     'permissions:\n'
@@ -12,7 +12,7 @@ String _callerWorkflow({required bool workspace}) =>
     'jobs:\n'
     '  mutation:\n'
     '    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/'
-    'reusable-mutation.yml@master\n'
+    'reusable-mutation.yml@$ref\n'
     '    with:\n'
     '      mode: diff\n'
     '      auto-scope: true\n'
@@ -25,7 +25,10 @@ String _callerWorkflow({required bool workspace}) =>
 /// superseded run on the same ref (a canceled run is never success evidence),
 /// and the reusable workflow decides from the exact HEAD's statuses whether a
 /// full sweep is still owed.
-String _certificationCallerWorkflow({required bool workspace}) =>
+String _certificationCallerWorkflow({
+  required bool workspace,
+  String ref = 'master',
+}) =>
     r'''name: mutation certification
 on:
   push:
@@ -41,12 +44,51 @@ concurrency:
   cancel-in-progress: true
 jobs:
   certify:
-    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-certification.yml@master
+    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-certification.yml@'''
+    '$ref\n'
+    r'''
     with:
       mode: ${{ github.event_name == 'push' && 'post-merge' || 'daily' }}
       auto-scope: true
 '''
     '${workspace ? '      auto-workspace: true\n' : ''}';
+
+/// The `init` subcommand's argument surface.
+///
+/// It lives beside the handler that reads it, in the same part module, so the
+/// CLI parser stays under its module ceiling and an option cannot drift from
+/// the code that consumes it.
+ArgParser _initParser() => ArgParser()
+  ..addOption(
+    'ref',
+    defaultsTo: 'master',
+    help: 'Git tag or commit SHA to pin reusable workflow uses: refs to.',
+  )
+  ..addFlag(
+    'workspace',
+    negatable: false,
+    help: 'Discover the federated packages under packages/ too.',
+  )
+  ..addFlag(
+    'weights',
+    negatable: false,
+    help:
+        'Census the new scope and write mutation-weights.txt beside the '
+        'manifest.',
+  )
+  ..addFlag(
+    'workflow',
+    defaultsTo: true,
+    help:
+        'Write the .github/workflows/mutation.yml caller (--no-workflow '
+        'skips it).',
+  )
+  ..addFlag(
+    'force',
+    negatable: false,
+    help: 'Overwrite files that already exist.',
+  )
+  ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
 extension _GateCommandInit on GateCommand {
   /// `zmutation_gate init`: scaffold the zero-config scope.
@@ -60,6 +102,12 @@ extension _GateCommandInit on GateCommand {
     final configPath = global.option('config')!;
     final workspace = command.flag('workspace');
     final force = command.flag('force');
+    final ref = (command.option('ref') ?? 'master').trim();
+    if (ref.isEmpty || RegExp(r'\s').hasMatch(ref)) {
+      return _usage(
+        '--ref needs a non-empty tag or commit SHA without whitespace',
+      );
+    }
     final manifestFile = File(_rooted(root, configPath));
     if (manifestFile.existsSync() && !force) {
       return _usage('$configPath already exists; pass --force to overwrite it');
@@ -114,11 +162,13 @@ extension _GateCommandInit on GateCommand {
 
     if (command.flag('workflow')) {
       workflow.parent.createSync(recursive: true);
-      workflow.writeAsStringSync(_callerWorkflow(workspace: workspace));
+      workflow.writeAsStringSync(
+        _callerWorkflow(workspace: workspace, ref: ref),
+      );
       log('mutation_gate: init wrote .github/workflows/mutation.yml');
       certification.parent.createSync(recursive: true);
       certification.writeAsStringSync(
-        _certificationCallerWorkflow(workspace: workspace),
+        _certificationCallerWorkflow(workspace: workspace, ref: ref),
       );
       log(
         'mutation_gate: init wrote '

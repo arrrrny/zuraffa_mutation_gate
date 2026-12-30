@@ -823,15 +823,17 @@ void main(List<String> args) {
       }
 
       final lines = <String>[];
-      final code = await GateCommand(log: lines.add).run(<String>[
-        '--root',
-        project.path,
-        'exclusions',
-        '--probe',
-        'lib/src/a.dart',
-        '--allow-local-full',
-        '--engine-arg=--concurrency=2',
-      ]);
+      final code = await GateCommand(log: lines.add, hostedCi: false).run(
+        <String>[
+          '--root',
+          project.path,
+          'exclusions',
+          '--probe',
+          'lib/src/a.dart',
+          '--allow-local-full',
+          '--engine-arg=--concurrency=2',
+        ],
+      );
 
       expect(code, 0, reason: 'stderr: ${lines.join('\n')}');
       expect(

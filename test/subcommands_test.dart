@@ -2559,6 +2559,100 @@ void main() {
         expect(rows, contains('packages/foo/lib/src/a.dart'));
         expect(rows, isNot(contains('foo/lib/src/a.dart')));
       });
+
+      test('_repoTarget reads the prefix through a symlinked checkout', () async {
+        // git answers --show-toplevel with the physical path while a temp
+        // checkout may stand behind a symlink (macOS /tmp -> /private/tmp).
+        // --show-prefix keeps the caller's spelling, so the ledger row is
+        // repo-root-relative from either spelling.
+        final container = Directory.systemTemp.createTempSync('ratchet_link_');
+        addTearDown(() {
+          if (container.existsSync()) container.deleteSync(recursive: true);
+        });
+        final repo = Directory('${container.path}/real')
+          ..createSync(recursive: true);
+        final pkg = Directory('${repo.path}/packages/foo')
+          ..createSync(recursive: true);
+        final link = Link('${container.path}/link')..createSync(repo.path);
+        _write(pkg, 'lib/src/a.dart', '// a\n');
+        _write(
+          pkg,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/a.dart']),
+        );
+        _write(pkg, 'mutation-sweep-backlog.txt', 'lib/src/a.dart\tslow\n');
+        _write(pkg, 'mutation-weights.txt', 'lib/src/a.dart 1\n');
+        _write(pkg, 'mutation-swept.txt', '# empty\n');
+        _write(
+          pkg,
+          'test/mutation_scope_inventory_test.dart',
+          'const int mutationBacklogBudget = 1;\n',
+        );
+        _git(repo, <String>['init', '-q']);
+        _git(repo, <String>['config', 'user.email', 't@t']);
+        _git(repo, <String>['config', 'user.name', 't']);
+        _git(repo, <String>['add', '-A']);
+        _git(repo, <String>['commit', '-qm', 'fixture']);
+
+        final lines = <String>[];
+        final captured = _CapturedStdout();
+        final command = GateCommand(
+          log: lines.add,
+          drySweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            final files = _configFiles(File(config).readAsStringSync());
+            final rows = StringBuffer('<testsuites><testsuite>');
+            for (final f in files) {
+              rows.write(
+                '<testcase classname="${_attrEscape(f)}:1" name="builtin.op.leq">'
+                '<failure type="undetected">Original line: int x = 1;\n'
+                'Mutation: int x = 2;</failure></testcase>',
+              );
+            }
+            rows.write('</testsuite></testsuites>');
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync(rows.toString());
+            return 0;
+          },
+          sweepRunner: (String config, String out, String package) async {
+            Directory(out).createSync(recursive: true);
+            final files = _configFiles(File(config).readAsStringSync());
+            final rows = StringBuffer('<testsuites><testsuite>');
+            for (final f in files) {
+              rows.write(
+                '<testcase classname="${_attrEscape(f)}:1" name="builtin.op.leq"/>',
+              );
+            }
+            rows.write('</testsuite></testsuites>');
+            File('$out/mutation-test.xunit.xml')
+                .writeAsStringSync(rows.toString());
+            return 0;
+          },
+        );
+        final code = await IOOverrides.runZoned(
+          () => command.run(<String>[
+            '--root',
+            '${link.path}/packages/foo',
+            'ratchet',
+            '--swept',
+            'mutation-swept.txt',
+            '--budget',
+            '10',
+          ]),
+          stderr: () => captured,
+        );
+        final err = captured.buffer.toString();
+        await captured.close();
+
+        expect(code, 0, reason: 'stderr: $err');
+        final rows = File('${pkg.path}/mutation-swept.txt')
+            .readAsStringSync()
+            .split('\n')
+            .where((String line) => line.isNotEmpty && !line.startsWith('#'))
+            .toList();
+        expect(rows, contains('packages/foo/lib/src/a.dart'));
+        expect(rows, isNot(contains('foo/lib/src/a.dart')));
+      }, skip: Platform.isWindows ? 'symlinks need a privilege on Windows' : null);
     });
   });
 
@@ -2966,12 +3060,19 @@ void main() {
     Future<ProcessResult> runGate(
       List<String> extra, {
       Map<String, String>? env,
-    }) => Process.run(
-      Platform.resolvedExecutable,
-      ['run', gateScript, 'ratchet', ...extra],
-      workingDirectory: repo.path,
-      environment: env == null ? null : {...Platform.environment, ...env},
-    );
+    }) {
+      // The gate reads GITHUB_ACTIONS to choose hosted vs local consent; pin
+      // these tests to the local path so they pass on hosted CI too.
+      final environment = <String, String>{...Platform.environment, ...?env}
+        ..remove('GITHUB_ACTIONS');
+      return Process.run(
+        Platform.resolvedExecutable,
+        ['run', gateScript, 'ratchet', ...extra],
+        workingDirectory: repo.path,
+        environment: environment,
+        includeParentEnvironment: false,
+      );
+    }
 
     setUp(() async {
       final root = Directory.systemTemp.createTempSync('iss122_rt_');

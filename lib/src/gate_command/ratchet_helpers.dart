@@ -11,37 +11,17 @@ part of '../gate_command.dart';
 /// tree there is no top level, so it falls back to the directory name.
 String _repoTarget(String root, String entry) {
   final rootAbs = Directory(root).absolute.path;
-  final gitRoot = _gitTopLevel(rootAbs);
+  final gitPrefix = _gitPrefix(rootAbs);
   final String prefix;
-  if (gitRoot == null) {
+  if (gitPrefix == null) {
     final segments = Directory(rootAbs).uri.pathSegments
         .where((String segment) => segment.isNotEmpty)
         .toList();
     prefix = segments.isEmpty ? '' : segments.last;
   } else {
-    prefix = _relativeDirPath(gitRoot, rootAbs);
+    prefix = gitPrefix;
   }
   return _resolveUnder(prefix, entry);
-}
-
-/// The path from [from] to [to], both absolute, with `.`/`..` resolved:
-/// empty when they are the same directory, otherwise the remainder of [to]
-/// once [from] is a prefix (a `--root` is always inside the work tree, so this
-/// is the normal case). When [to] is not under [from] it falls back to the
-/// basename so the result stays rooted.
-String _relativeDirPath(String from, String to) {
-  final fromParts = _pathParts(from);
-  final toParts = _pathParts(to);
-  var common = 0;
-  while (common < fromParts.length &&
-      common < toParts.length &&
-      fromParts[common] == toParts[common]) {
-    common++;
-  }
-  if (common == fromParts.length) {
-    return toParts.skip(common).join('/');
-  }
-  return toParts.isEmpty ? '' : toParts.last;
 }
 
 List<String> _pathParts(String path) => path
@@ -51,17 +31,20 @@ List<String> _pathParts(String path) => path
     .where((String segment) => segment.isNotEmpty)
     .toList();
 
-/// The output of `git rev-parse --show-toplevel` in [path], or null when
-/// [path] is not inside a git work tree (or git is unavailable).
-String? _gitTopLevel(String path) {
+/// The path from the git work-tree root to [path], or null when [path] is
+/// not inside a git work tree (or git is unavailable).
+///
+/// `--show-prefix` answers with the root's path to the caller in the caller's
+/// own spelling, so a symlinked checkout (macOS `/tmp` is a link to
+/// `/private/tmp`) yields the same repo-relative prefix as the physical path.
+String? _gitPrefix(String path) {
   try {
     final result = Process.runSync('git', <String>[
       'rev-parse',
-      '--show-toplevel',
+      '--show-prefix',
     ], workingDirectory: path);
     if (result.exitCode != 0) return null;
-    final out = (result.stdout as String).trim();
-    return out.isEmpty ? null : out;
+    return _pathParts((result.stdout as String).trim()).join('/');
   } on ProcessException {
     return null;
   }
