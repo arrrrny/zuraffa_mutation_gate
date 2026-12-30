@@ -11,6 +11,10 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
+  # One daily full-scope sweep with its reports, off the pull-request path.
+  schedule:
+    - cron: '19 4 * * *'
   # On demand, and forced: a dispatch re-proves the whole scope even when the
   # diff touches nothing the sweep judges. That is the re-verification this
   # package owes itself after a survivor-killing change (arrrrny/zuraffa_mutation_gate#35):
@@ -30,6 +34,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
 env:
   scope: mutation-scope.xml
   # Six: every hand-written source is scoped now, and the mass-weighted
@@ -41,6 +49,7 @@ env:
 
 jobs:
   verify:
+    if: github.event_name != 'schedule' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -111,6 +120,7 @@ jobs:
   # the fleet: `scripts/mutation_scope_delta.sh` is byte-identical here and in
   # zorphy, zuraffa_core and zuraffa_codegen.
   mutation-scope-check:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       sweep: ${{ steps.scope.outputs.sweep }}
@@ -124,6 +134,11 @@ jobs:
           FULL_SWEEP: ${{ inputs.full_sweep }}
         run: |
           set -euo pipefail
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "sweep=true" >> "$GITHUB_OUTPUT"
+            echo "full sweep on the daily schedule"
+            exit 0
+          fi
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] \
             && [ "$FULL_SWEEP" != "false" ]; then
             echo "sweep=true" >> "$GITHUB_OUTPUT"
@@ -216,13 +231,10 @@ jobs:
         if: steps.emit.outputs.run == 'true'
         run: |
           set -euo pipefail
-          base="origin/${{ github.base_ref }}"
-          if [ -z "${{ github.base_ref }}" ]; then base="HEAD~1"; fi
           # Grade the config the sweep ran, never a re-derived slice.
           dart run bin/zmutation_gate.dart \
             --config shard-${{ matrix.shard }}.xml \
             --weights mutation-weights.txt \
-            --base "$base" --head HEAD \
             --report shard-out/mutation-test.xunit.xml \
             --require-report
       - name: Upload shard manifest
@@ -280,3 +292,11 @@ jobs:
             --aggregate-shards shards \
             --shards "${{ env.shard_count }}" \
             --expect-head "${{ github.sha }}"
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-report
+          path: shards
+          if-no-files-found: ignore
