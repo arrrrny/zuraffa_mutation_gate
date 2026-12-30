@@ -76,6 +76,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
   GateCommand (class extends Object, final):
     gradeKillRate (static method: int Function(MutationGrade))
     killRate (static method: int Function(int, int))
+    resolveSweepEngineArguments (static method: List<String> Function(ArgResults, {required bool hostedCi}))
     runChildProcess (static method: Future<int> Function(String, List<String>, {Duration? timeout, String? workingDirectory}))
     sweepArguments (static method: List<String> Function(String, String, {bool dry = false, List<String> engineArgs = []}))
     new (constructor: GateCommand Function({Future<int> Function(String, String, String)? drySweepRunner, bool? hostedCi, Directory Function()? invocationDirectory, SurvivorIssueBackend? issueBackend, void Function(String)? log, Future<int> Function(String, String, String, Duration)? probeRunner, Future<int> Function(String, String)? pubGetRunner, Future<int> Function(String, String, String)? sweepRunner}))
@@ -308,3 +309,5 @@ dart:io:
   ProcessResult (referenced)
 package:args/src/arg_parser.dart (^2.7.0):
   ArgParser (referenced)
+package:args/src/arg_results.dart (^2.7.0):
+  ArgResults (referenced)
