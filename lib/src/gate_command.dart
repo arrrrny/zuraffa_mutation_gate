@@ -20,6 +20,7 @@ import 'workspace.dart';
 
 part 'gate_command/parser.dart';
 part 'gate_command/run_command.dart';
+part 'gate_command/run_command_output.dart';
 part 'gate_command/run_federated.dart';
 part 'gate_command/shard_plan.dart';
 part 'gate_command/aggregate.dart';

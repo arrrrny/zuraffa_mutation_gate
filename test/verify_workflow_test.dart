@@ -61,9 +61,9 @@ void main() {
 
   test('every grading invocation passes --require-cover (E1)', () {
     for (final file in [
-        '$root/.github/workflows/verify.yml',
-        '$root/.github/workflows/reusable-mutation.yml',
-      ]) {
+      '$root/.github/workflows/verify.yml',
+      '$root/.github/workflows/reusable-mutation.yml',
+    ]) {
       final grading = _steps(file)
           .where(
             (step) =>
