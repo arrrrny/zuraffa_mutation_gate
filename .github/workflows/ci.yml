@@ -11,12 +11,13 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [master]
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 # Least privilege: the gate only reads the repository. No job needs a write
@@ -26,6 +27,7 @@ permissions:
 
 jobs:
   dart:
+    if: github.event.action != 'closed'
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@b104cb46db9ba942a1c5b1728276f7532f0b2d0f # v1.5.7
     with:
       manifest-profile: kernel
