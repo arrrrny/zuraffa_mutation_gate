@@ -445,10 +445,10 @@ packages:
     dependency: "direct dev"
     description:
       name: zuraffa_ci
-      sha256: "8245ac081231c5b55fd24e86c7e289b72b5f4312e7772825d49cc0ad12c3b372"
+      sha256: fe5c4f91ed7193e80446455fbb7d699f016f9cd5b0d7ca129f6b0f559a4eec21
       url: "https://pub.dev"
     source: hosted
-    version: "1.5.12"
+    version: "1.5.14"
   zuraffa_mutation_test:
     dependency: "direct dev"
     description:

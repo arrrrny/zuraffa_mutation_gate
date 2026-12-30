@@ -78,6 +78,7 @@ void main() {
             return 0;
           },
         ).run(<String>[
+          '--no-require-cover',
           '--root',
           project.path,
           '--run',
@@ -124,6 +125,7 @@ void main() {
 
     final codes = await Future.wait(<Future<int>>[
       GateCommand(log: (_) {}, sweepRunner: runner).run(<String>[
+        '--no-require-cover',
         '--root',
         project.path,
         '--run',
@@ -132,6 +134,7 @@ void main() {
         'out-a',
       ]),
       GateCommand(log: (_) {}, sweepRunner: runner).run(<String>[
+        '--no-require-cover',
         '--root',
         other.path,
         '--run',

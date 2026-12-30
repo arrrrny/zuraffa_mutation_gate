@@ -73,7 +73,7 @@
       signature through its closing `);`, so every mutant in it is masked.
     * `index >= plan.count` is reached only through `_tryShardSpec`, which
       already rejects `index >= count`, so at the only call site index < count.
-    * `?? 'mutation-out'` is dead: the `--out` option declares the same
+    * `?? 'mutation-out'` is dead: the `out` option declares the same
       default, so `options.option('out')` is never null in `run`.
     * `depth <= 0` resets the HTML row parser; once depth is at most 0 the
       update block (gated on `depth > 0`) never runs again, so `== 0` and `< 0`
@@ -88,18 +88,18 @@
     * `_relativePath`'s root test, `||` only: the early return only differs
       from the prefix arm when base is '' or '.', and there
       `normalizePath(path)` strips exactly the one leading `./` or `/` that the
-      prefix arm strips -- so the two arms agree for every path. `||` -> `&&`
+      prefix arm strips — so the two arms agree for every path. `||` -> `&&`
       flips the guard only when exactly one side holds (base '' or '.'), and
       both agree there. The `==` -> `!=` mutant of the same line is not
-      equivalent -- it flips the guard for every base other than '', where the
-      two arms resolve differently -- and the suite kills it (11 failures in
+      equivalent — it flips the guard for every base other than '', where the
+      two arms resolve differently — and the suite kills it (11 failures in
       test/init_sync_test.dart), so it is not excluded.
-    * `_relativePath`'s trailing-slash strip: the root is `--root`'s
+    * `_relativePath`'s trailing-slash strip: the root is the `root` flag's
       `Directory(...).absolute.path`, so a trailing slash survives only when
       the operator typed one. The two spellings then differ only in a leading
       slash on the entry `sync` writes (`/lib/a.dart` vs `lib/a.dart`), and
       `MutationScope.normalizePath` strips exactly that when the manifest is
-      read back -- the sweep judges the same file either way. The log line is
+      read back — the sweep judges the same file either way. The log line is
       not a contract, and no test asserts it.
     * The two scanner loops (`_stripDartComments`, `_maskedXml`) advance one
       character at a time and append it. Rewriting `index += 1` to `index = 1`
@@ -154,7 +154,7 @@
     <regex pattern="'\$\{work\.path\}/[a-z-]+(?:\.xml|\.txt)?'"/>
     <!-- `_measureWeights` returns non-zero only when it wrote no weights table:
          a missing report is its only non-zero path here (it runs
-         --allow-dirty). So `census != 0` and `!existsSync()` are simultaneously
+         allow-dirty). So `census != 0` and `!existsSync()` are simultaneously
          true or false, and the `||` -> `&&` rewrite cannot be observed. -->
     <regex pattern="census != 0 \|\| !File\(censusWeights\)\.existsSync\(\)"/>
   </exclude>

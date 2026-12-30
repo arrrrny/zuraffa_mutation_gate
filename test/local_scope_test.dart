@@ -254,6 +254,7 @@ void main(List<String> args) {
       // decision is the engine's, not the gate's.
       final root = permissiveFixture();
       final r = await runHostedOn(root, <String>[
+        '--no-require-cover',
         '--run',
         'mutation-scope.xml',
       ]);
@@ -265,6 +266,7 @@ void main(List<String> args) {
 
     test('--allow-local-full lets the same sweep run', () async {
       final code = await run(<String>[
+        '--no-require-cover',
         '--run',
         'mutation-scope.xml',
         '--allow-local-full',
@@ -286,6 +288,7 @@ void main(List<String> args) {
       git(<String>['commit', '-qm', 'change']);
 
       final code = await run(<String>[
+        '--no-require-cover',
         '--changed-since',
         base.trim(),
         '--run',
@@ -320,6 +323,7 @@ void main(List<String> args) {
         git(<String>['commit', '-qm', 'change']);
 
         final code = await run(<String>[
+          '--no-require-cover',
           '--changed-only',
           '--base',
           base.trim(),
@@ -363,6 +367,7 @@ void main(List<String> args) {
       );
 
       final code = await run(<String>[
+        '--no-require-cover',
         '--report',
         'mutation-out/mutation-test.xunit.xml',
       ]);
@@ -428,6 +433,7 @@ void main(List<String> args) {
       // Hosted + changed slice: the gate must not append --allow-local-full
       // (it would conflict with the slice, and hosted needs no consent).
       final r = await runHostedOn(root, [
+        '--no-require-cover',
         '--changed-since',
         base,
         '--run',
@@ -451,6 +457,7 @@ void main(List<String> args) {
       git(<String>['commit', '-qm', 'change']);
 
       final code = await run(<String>[
+        '--no-require-cover',
         '--changed-since',
         base.trim(),
         '--engine-arg=--changed-since=HEAD~1',
