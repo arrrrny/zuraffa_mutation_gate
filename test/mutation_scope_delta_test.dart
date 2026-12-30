@@ -269,6 +269,101 @@ void main() {
 
       expect(result.exitCode, 2);
     });
+
+    test('a manifest deleted in the diff requires the sweep', () {
+      // The default manifest list must judge a manifest present in the base
+      // even when HEAD removed it: the deletion is the scope change.
+      final base = _run(root, ['git', 'rev-parse', 'HEAD']);
+      File('${root.path}/mutation-scope.xml').deleteSync();
+      _git(root, ['add', '-A']);
+      _git(root, ['commit', '-q', '-m', 'delete manifest']);
+
+      final result = delta(base);
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect((result.stdout as String).trim(), 'required=true');
+      expect(result.stderr as String, contains('added or removed'));
+    });
+
+    test('a zero-byte manifest deleted in the diff requires the sweep', () {
+      // Absence is decided by existence, not content: a zero-byte manifest
+      // present in base and deleted in HEAD is a removal, not "same empty".
+      final base = commit({'mutation-scope.xml': ''}, 'empty manifest');
+      File('${root.path}/mutation-scope.xml').deleteSync();
+      _git(root, ['add', '-A']);
+      _git(root, ['commit', '-q', '-m', 'delete empty manifest']);
+
+      final result = delta(base);
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect((result.stdout as String).trim(), 'required=true');
+      expect(result.stderr as String, contains('added or removed'));
+    });
+
+    test('an invalid UTF-8 manifest fails closed', () {
+      // A decode failure must fail closed (required=true), not crash without a
+      // verdict.
+      final base = _run(root, ['git', 'rev-parse', 'HEAD']);
+      File('${root.path}/mutation-scope.xml')
+          .writeAsBytesSync([0xff, 0xfe, 0x00, 0x80]);
+      _git(root, ['add', '-A']);
+      _git(root, ['commit', '-q', '-m', 'corrupt manifest bytes']);
+
+      final result = delta(base);
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect((result.stdout as String).trim(), 'required=true');
+      expect(result.stderr as String, contains('not valid XML (fail closed)'));
+    });
+
+    test('a <commands> reorder requires the sweep', () {
+      // The rung ladder is ordered: reordering <command> entries changes what
+      // runs even though the file set is untouched.
+      const firstCommands =
+          '<mutations version="1.2">\n'
+          '<files>\n'
+          '<file>lib/src/aaa.dart</file>\n'
+          '</files>\n'
+          '<commands>\n'
+          '<command group="test">dart test a</command>\n'
+          '<command group="test">dart test b</command>\n'
+          '</commands>\n'
+          '</mutations>\n';
+      const swappedCommands =
+          '<mutations version="1.2">\n'
+          '<files>\n'
+          '<file>lib/src/aaa.dart</file>\n'
+          '</files>\n'
+          '<commands>\n'
+          '<command group="test">dart test b</command>\n'
+          '<command group="test">dart test a</command>\n'
+          '</commands>\n'
+          '</mutations>\n';
+      final base = commit({
+        'mutation-scope.xml': firstCommands,
+      }, 'two-command manifest');
+      commit({'mutation-scope.xml': swappedCommands}, 'reorder the commands');
+
+      final result = delta(base);
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect((result.stdout as String).trim(), 'required=true');
+      expect(result.stderr as String, contains('different test command'));
+    });
+
+    test('reordering <file> entries alone does not require the sweep', () {
+      final base = _run(root, ['git', 'rev-parse', 'HEAD']);
+      commit({
+        'mutation-scope.xml': _manifest(
+          files: ['lib/src/mmm.dart', 'lib/src/aaa.dart'],
+        ),
+      }, 'reorder the files');
+
+      final result = delta(base);
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect((result.stdout as String).trim(), 'required=false');
+    });
   });
 
   group('zmutation_gate delta vs script parity (issue #114)', () {

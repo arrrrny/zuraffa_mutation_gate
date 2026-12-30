@@ -57,13 +57,21 @@ if [ ${#manifests_args[@]} -gt 0 ]; then
 else
     # No manifest named: judge every manifest this repository actually has. The
     # three shapes are zorphy's two packages, zuraffa_core's single root manifest
-    # and zuraffa_codegen's catalog / di-bootstrap manifests, and only the ones
-    # present are compared — a missing file would otherwise answer "unchanged".
+    # and zuraffa_codegen's catalog / di-bootstrap manifests. A manifest counts
+    # when it is in the worktree OR in the base: one this diff removed is still
+    # a manifest to judge — its deletion is the scope change, and skipping it
+    # would answer "unchanged" for exactly that PR.
     manifests=()
+    # A manifest that exists in the base but was deleted in this diff is still
+    # a manifest to judge: the deletion is the scope change, and skipping it
+    # would answer required=false for exactly the PR that removed the sweep's
+    # scope (review finding on #1530). Judge it, so the deletion hits DIFF.
     for candidate in mutation-scope.xml zorphy/mutation-scope.xml \
         zorphy_migrator/mutation-scope.xml mutation-scope-catalog.xml \
         mutation-scope-di-bootstrap.xml; do
-        [ -f "$candidate" ] && manifests+=("$candidate")
+        if [ -f "$candidate" ] || git cat-file -e "$base:$candidate" 2>/dev/null; then
+            manifests+=("$candidate")
+        fi
     done
 fi
 
@@ -132,12 +140,16 @@ fi
 # entries and missed `<lines begin end/>` children and every other judged
 # element. The canonical digest below parses the XML (python stdlib, comments
 # and reordering ignored) and fails closed on malformed input; it covers the
-# file set, the commands block, and every other judged element (issue #114).
+# file set, the commands block, and the other element types the canonical
+# schema judges (directories, includes, exclusions, packages, engines) —
+# a fixed list today, so a future schema element would not be seen without a
+# schema test (review nit on #1530).
 manifest_delta() {
     # Prints SAME, or "DIFF <reason>". A non-empty side that is not well-formed
     # XML fails closed (DIFF), so a gate that cannot read its own manifest
     # never answers "no".
     python3 - "$1" "$2" <<'PY'
+import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -146,7 +158,11 @@ base, manifest = sys.argv[1], sys.argv[2]
 
 def canon(element):
     attrs = ' '.join(f'{k}={v}' for k, v in sorted(element.attrib.items()))
-    children = sorted(canon(child) for child in element if isinstance(child.tag, str))
+    # <commands> keeps its document order: the rung ladder is a ladder, and a
+    # reorder changes what runs (review finding on #1530). Every other element
+    # stays order-insensitive.
+    kids = [canon(child) for child in element if isinstance(child.tag, str)]
+    children = kids if element.tag == 'commands' else sorted(kids)
     text = (element.text or '').strip()
     head = element.tag + (f'[{attrs}]' if attrs else '')
     if not children:
@@ -181,24 +197,38 @@ def shape(xml):
         commands.append(canon(commands_el))
         add(commands_el)
     parts.sort()
-    return '\n'.join(parts), files, commands
+    # files compared as a set (order-insensitive) but reported sorted, so a
+    # reorder alone does not masquerade as "different file set" (review).
+    return '\n'.join(parts), sorted(files), commands
 
+# Decide absence from existence, not content: a zero-byte manifest deleted in
+# this diff is a removal (scope change), not "same empty" (review finding).
+base_exists = subprocess.run(
+    ['git', 'cat-file', '-e', f'{base}:{manifest}'],
+    capture_output=True,
+).returncode == 0
+after_exists = os.path.exists(manifest)
+if not base_exists and not after_exists:
+    print('SAME')
+    sys.exit(0)
+if not base_exists or not after_exists:
+    print('DIFF was added or removed')
+    sys.exit(0)
+
+# Both sides exist. A decode failure fails closed instead of reading as an
+# empty side (review finding).
 try:
-    before = subprocess.run(
+    before_run = subprocess.run(
         ['git', 'show', f'{base}:{manifest}'],
         capture_output=True, text=True,
     )
-    before_xml = before.stdout if before.returncode == 0 else ''
+    if before_run.returncode != 0:
+        raise OSError('git show failed')
+    before_xml = before_run.stdout
     with open(manifest, encoding='utf-8') as handle:
         after_xml = handle.read()
-except OSError:
-    before_xml, after_xml = '', ''
-
-if before_xml == '' and after_xml == '':
-    print('SAME')
-    sys.exit(0)
-if before_xml == '' or after_xml == '':
-    print('DIFF was added or removed')
+except (OSError, UnicodeDecodeError):
+    print('DIFF is not valid XML (fail closed)')
     sys.exit(0)
 try:
     before_digest, before_files, before_commands = shape(before_xml)
