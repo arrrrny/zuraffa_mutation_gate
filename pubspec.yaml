@@ -3,7 +3,7 @@ description: >-
   The shared 100% mutation gate for the Zuraffa v8 repos: one sharded scope
   model over mutation_test's xunit report, so zorphy, zuraffa_core and
   zuraffa_codegen grade mutants the same way.
-version: 0.20.1
+version: 0.20.2
 repository: https://github.com/arrrrny/zuraffa_mutation_gate
 
 environment:
@@ -22,11 +22,11 @@ dev_dependencies:
   # The standardized CI contract (issue #89): scripts/local_ci.sh and
   # scripts/zci_engine.sh wrap this engine, and ci.yml calls the reusable
   # workflow published by it.
-  zuraffa_ci: ^1.5.7
+  zuraffa_ci: ^1.5.12
   # The gate's own gate: the package that grades every other repository's
   # mutants is graded by the same engine it drives, so a mutant in the
   # partition, the scope resolver or the grader cannot ship silently.
-  zuraffa_mutation_test: ^2.0.7
+  zuraffa_mutation_test: ^2.0.11
   api_summary: ^1.3.1
 
 executables:

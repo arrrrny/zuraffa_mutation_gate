@@ -1,3 +1,23 @@
+## [0.20.2]
+
+### Added
+
+- `zmutation_gate init`/`sync` gained `--ref` to pin caller workflow refs (#127, PR #164).
+- Exported `CertificationEvidence`, `CertificationDecision`, `certificationContext`, `decideCertification`, `JsonMutationReport` and `ScopeNamespace` from the public API (PR #159).
+
+### Fixed
+
+- Gate grading: enforce `--min-kill-rate` in `--aggregate-shards` and report `shardCount`/`killRate` in JSON (#137); forward `--min-kill-rate` (PR #138); completed > planned passes, range-aware planned mass and `--json` on exit 3 (#139); support JSON reports, `INCOMPLETE`, `--strict` and per-package manifest timeout (#123, PR #140); JSON reports, `--root` gh scoping, pagination, `--label` filter, temp cleanup and timeout-stable `mutantKey` (PR #134); map JSON original/mutated into `MutantResult.detail` and preserve blocked vs undetected counts (PR #131); drop stale `--weights` from the diff grade, forward `--min-kill-rate` and real status metrics, reject positional engine args and add `shard-budget` input (PR #151); pass `--weights mutation-weights.txt` to shard and aggregate grading (PR #146).
+- Scope/config: judge exclusions/includes/packages/engine/pubspec/lockfile edits and escape `--gated-prefix` (PR #147); resolve scope/weights against `packageDir`, validate resume HEAD, apply `ScopeNamespace` and reset index in `_cleanWorktree` (PR #148); parse `<directories>`, honor `includeGenerated` in `resolveOnDisk`, unify `isGenerated` and materialize `<include>` globs on `emitSubset` (PR #160); handle raw and triple-quoted strings in `_stripDartComments` (PR #155); align shard namespace with `_manifestDirectory`, apply `--command-timeout` to `--emit-changed-config`, JSON on `--allow-zero-mutants`, skip survivors artifact when passing (PR #149); mask XML non-markup regions before rewrites and decode working-directory before `toSweep` (#115, PR #150).
+- Workflow/tooling: tree-guard ignores untracked files in scoped `_dirty` and isolates `--exec` with `setsid` (PR #144); ratchet fixes JSON/0-mutant reports, git-root `_repoTarget`, index reset and engineArgs forwarding (PR #142); ratchet preserves manifest blocks/registry rows, escapes XML, keeps `mutation-out` manifests and reverts ledger on errors (PR #135); ratchet workflow skips PR when backlog is empty, stages only ratchet files and replaces fixed `/tmp` paths with `mktemp` (PR #156); exclusions guard probes, reject 0-mutant promotions, separate exit 2 from timeout, use `ScopeNamespace`, read JSON reports and forward engine args (PR #132); auto-workspace propagation, manifest-before-workflows and XML-aware multi-block sync (PR #145); local-scope authorizes changed-slice child sweeps against `zuraffa_mutation_test` 2.x (PR #136); certification forwards `--min-kill-rate` (PR #138).
+- Survey forwards the gate's consent and engine args to the child sweep (#101, PR #103); base-green repairs (PR #143, #162, #163, #166); `mutation_scope_delta.sh` fail-closed fixes from zorro#1530 and byte-parity restored (PR #165, #167).
+
+### Changed
+
+- Extracted the `certify` subcommand from `aggregate.dart` to stay under the 600-LOC ceiling (PR #133).
+- Example removes the resolved #97 workaround and gates example analyze/run in `verify.yml` and `release.sh` (PR #130).
+- CI: cancel PR runs on close, per-PR concurrency group, and a daily full mutation sweep with reports (PR #168).
+
 ## [0.20.1]
 
 ### Added
