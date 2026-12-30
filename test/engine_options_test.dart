@@ -449,6 +449,7 @@ void main() {
       final lines = <String>[];
 
       final code = await run(<String>[
+        '--no-require-cover',
         '--report',
         'evidence/mutation-test-report.json',
       ], lines: lines);

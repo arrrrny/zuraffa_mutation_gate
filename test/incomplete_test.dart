@@ -153,6 +153,7 @@ ${rows.join('\n')}
         final report = File('${project.path}/report.xml')
           ..writeAsStringSync(xunitReportFor('lib/a.dart', tests: 12));
         final (code, err, _) = await _run(project.path, [
+          '--no-require-cover',
           '--report',
           report.path,
           '--weights',

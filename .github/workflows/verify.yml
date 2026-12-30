@@ -132,6 +132,8 @@ jobs:
         name: Does the diff change anything the sweep judges?
         env:
           FULL_SWEEP: ${{ inputs.full_sweep }}
+          INPUT_BASE_REF: ${{ github.base_ref }}
+          INPUT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "schedule" ]; then
@@ -146,7 +148,7 @@ jobs:
             exit 0
           fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="origin/${{ github.base_ref }}"
+            base="origin/$INPUT_BASE_REF"
           else
             base="${{ github.event.before }}"
             if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
@@ -155,7 +157,7 @@ jobs:
               # branch's total diff against the default branch, not the last
               # commit -- a multi-commit branch can touch scoped files while
               # HEAD~1 touches none.
-              base="$(git merge-base HEAD "origin/${{ github.event.repository.default_branch }}")" \
+              base="$(git merge-base HEAD "origin/$INPUT_DEFAULT_BRANCH")" \
                 || base="HEAD~1"
             fi
           fi
@@ -199,15 +201,19 @@ jobs:
           # spec alone, and the path is its own flag (`--emit-shard-config
           # "0/2 /tmp/x.xml"` also works, one quoted argument, but that reads as
           # an accident waiting to happen in a matrix).
-          if dart run bin/zmutation_gate.dart \
-              --config "${{ env.scope }}" \
-              --weights mutation-weights.txt \
-              --emit-shard-config "$SHARD" \
-              --emit-out "shard-${{ matrix.shard }}.xml"; then
+          status=0
+          dart run bin/zmutation_gate.dart \
+            --config "${{ env.scope }}" \
+            --weights mutation-weights.txt \
+            --emit-shard-config "$SHARD" \
+            --emit-out "shard-${{ matrix.shard }}.xml" || status=$?
+          if [ "$status" -eq 0 ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$status" -eq 3 ]; then
             # A slice that owns no file is nothing to sweep, not a red shard.
             echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
           fi
       - name: Scoped mutation sweep (shard ${{ matrix.shard }}/${{ env.shard_count }})
         if: steps.emit.outputs.run == 'true'
@@ -236,7 +242,8 @@ jobs:
             --config shard-${{ matrix.shard }}.xml \
             --weights mutation-weights.txt \
             --report shard-out/mutation-test.xunit.xml \
-            --require-report
+            --require-report \
+            --require-cover
       - name: Upload shard manifest
         if: always() && steps.emit.outputs.run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

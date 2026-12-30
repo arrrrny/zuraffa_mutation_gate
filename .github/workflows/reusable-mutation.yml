@@ -322,6 +322,7 @@ jobs:
             --config changed-scope.xml \
             --report "$REPORT" \
             --require-report \
+            --require-cover \
             --min-kill-rate "$MIN_KILL_RATE"
       - name: Restore the tree the sweep mutated
         if: always()
@@ -472,6 +473,7 @@ jobs:
             --config "shard-$SHARD.xml" \
             --report "$REPORT" \
             --require-report \
+            --require-cover \
             --min-kill-rate "$MIN_KILL_RATE" \
             --weights "$WEIGHTS"
       - name: Restore the tree the sweep mutated

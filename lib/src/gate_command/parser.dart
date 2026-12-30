@@ -63,7 +63,8 @@ ArgParser _buildParser() => ArgParser()
   )
   ..addFlag(
     'require-cover',
-    negatable: false,
+    negatable: true,
+    defaultsTo: true,
     help: 'Every scoped file must appear in the report.',
   )
   ..addFlag(

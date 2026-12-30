@@ -231,7 +231,7 @@ void main() {
 ''');
     final lines = <String>[];
     final code = await GateCommand(log: lines.add)
-        .run(<String>['--report', report.path]);
+        .run(<String>['--no-require-cover', '--report', report.path]);
 
     expect(code, 1);
     expect(lines.join('\n'), contains('1 mutant(s) of 15 NOT killed'));
@@ -329,7 +329,7 @@ void main() {
           );
           return 1;
         },
-      ).run(<String>['--run', 'mutation-config.xml']);
+      ).run(<String>['--no-require-cover', '--run', 'mutation-config.xml']);
 
       expect(sweptConfig, 'mutation-config.xml');
       expect(sweptOut, isNotNull);
@@ -2523,17 +2523,28 @@ ${rows.join('\n')}
         ..writeAsStringSync(totalsReport());
 
       expect(
-        await GateCommand(log: (_) {})
-            .run(<String>['--report', report.path, '--min-kill-rate', '90']),
+        await GateCommand(log: (_) {}).run(<String>[
+          '--no-require-cover',
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '90',
+        ]),
         0,
       );
       expect(
-        await GateCommand(log: (_) {})
-            .run(<String>['--report', report.path, '--min-kill-rate', '91']),
+        await GateCommand(log: (_) {}).run(<String>[
+          '--no-require-cover',
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '91',
+        ]),
         1,
       );
       expect(
-        await GateCommand(log: (_) {}).run(<String>['--report', report.path]),
+        await GateCommand(log: (_) {})
+            .run(<String>['--no-require-cover', '--report', report.path]),
         1,
       );
     });
@@ -3549,10 +3560,15 @@ ${rows.join('\n')}
           return 0;
         }
 
-        final code = await GateCommand(
-          log: (_) {},
-          sweepRunner: runner,
-        ).run(<String>['--run', 'mutation-scope.xml', '--out', 'sweep-out']);
+        final code = await GateCommand(log: (_) {}, sweepRunner: runner).run(
+          <String>[
+            '--no-require-cover',
+            '--run',
+            'mutation-scope.xml',
+            '--out',
+            'sweep-out',
+          ],
+        );
 
         expect(code, 0);
         expect(calls, <List<String>>[
@@ -3899,8 +3915,9 @@ ${rows.join('\n')}
       final report = totalsReport('4');
       final lines = <String>[];
 
-      final code = await GateCommand(log: lines.add)
-          .run(<String>['--report', report.path, '--json']);
+      final code = await GateCommand(
+        log: lines.add,
+      ).run(<String>['--no-require-cover', '--report', report.path, '--json']);
 
       expect(code, 0);
       expect(lines.join('\n'), contains('"total": 4'));
@@ -3933,7 +3950,7 @@ ${rows.join('\n')}
       final lines = <String>[];
 
       final code = await GateCommand(log: lines.add)
-          .run(<String>['--report', report.path]);
+          .run(<String>['--no-require-cover', '--report', report.path]);
 
       expect(code, 1);
       expect(lines.join('\n'), contains('survived  lib/a.dart:1 m1'));
@@ -3948,7 +3965,13 @@ ${rows.join('\n')}
 
       final (code, err) = await _runCapturingStderr(
         GateCommand(log: (_) {}),
-        <String>['--report', report.path, '--min-kill-rate', '51'],
+        <String>[
+          '--no-require-cover',
+          '--report',
+          report.path,
+          '--min-kill-rate',
+          '51',
+        ],
       );
 
       expect(code, 1);
@@ -3965,7 +3988,7 @@ ${rows.join('\n')}
 
         final (code, err) = await _runCapturingStderr(
           GateCommand(log: (_) {}),
-          <String>['--report', report.path],
+          <String>['--no-require-cover', '--report', report.path],
         );
 
         expect(code, 1);
@@ -4165,6 +4188,7 @@ Future<void> main() async {
     );
   final code = await GateCommand(log: (String line) => stderr.writeln(line))
       .run(<String>[
+      '--no-require-cover',
     '--base', 'main', '--head', 'feature', '--report', report.path,
   ]);
   exit(code);
@@ -4230,9 +4254,13 @@ Future<void> main() async {
                     as String)
                 .trim();
         marker.writeAsStringSync('$head\n');
-        final matching = await GateCommand(
-          log: (_) {},
-        ).run(<String>['--report', report.path, '--head-marker', marker.path]);
+        final matching = await GateCommand(log: (_) {}).run(<String>[
+          '--no-require-cover',
+          '--report',
+          report.path,
+          '--head-marker',
+          marker.path,
+        ]);
         expect(matching, 0);
       },
     );
@@ -4275,8 +4303,13 @@ Future<void> main() async {
                   as String)
               .trim();
       marker.writeAsStringSync('$head\n');
-      final matching = await GateCommand(log: (_) {})
-          .run(<String>['--report', report.path, '--head-marker', marker.path]);
+      final matching = await GateCommand(log: (_) {}).run(<String>[
+        '--no-require-cover',
+        '--report',
+        report.path,
+        '--head-marker',
+        marker.path,
+      ]);
       expect(matching, 0);
     });
   });
@@ -4314,7 +4347,7 @@ Future<void> main() async {
           );
           return 0;
         },
-      ).run(<String>['--base', 'HEAD~1']);
+      ).run(<String>['--no-require-cover', '--base', 'HEAD~1']);
 
       expect(code, 0);
       expect(swept, isTrue, reason: 'lib/ is the default gated tree');
@@ -4386,17 +4419,24 @@ Future<void> main() async {
 
     test('a shard writes its config where the sweep reads it', () async {
       String? sweptConfig;
-      final code = await GateCommand(
-        log: (_) {},
-        sweepRunner: (String config, String out, String package) async {
-          sweptConfig = config;
-          Directory(out).createSync(recursive: true);
-          File('$out/mutation-test.xunit.xml').writeAsStringSync(
-            '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
-          );
-          return 0;
-        },
-      ).run(<String>['--shard', '0/2', '--out', 'shard-out']);
+      final code =
+          await GateCommand(
+            log: (_) {},
+            sweepRunner: (String config, String out, String package) async {
+              sweptConfig = config;
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite tests="1" failures="0" errors="0"/></testsuites>',
+              );
+              return 0;
+            },
+          ).run(<String>[
+            '--no-require-cover',
+            '--shard',
+            '0/2',
+            '--out',
+            'shard-out',
+          ]);
 
       expect(code, 0);
       expect(sweptConfig, 'shard-out/shard-scope.xml');
@@ -4450,6 +4490,7 @@ Future<void> main() async {
                 return 0;
               },
             ).run(<String>[
+              '--no-require-cover',
               '--run',
               'mutation-scope.xml',
               '--command-timeout',
@@ -5522,7 +5563,8 @@ Future<void> main() async {
       );
       return 0;
     },
-  ).run(<String>['--run', 'mutation-scope.xml']);
+  ).run(<String>[
+      '--no-require-cover','--run', 'mutation-scope.xml']);
   exit(code);
 }
 ''');
@@ -5661,7 +5703,7 @@ Future<void> main() async {
           );
           return 0;
         },
-      ).run(<String>['--run', 'mutation-config.xml']);
+      ).run(<String>['--no-require-cover', '--run', 'mutation-config.xml']);
 
       expect(code, 0);
       expect(File('${project.path}/lib/a.dart').readAsStringSync(), before);
@@ -6199,6 +6241,7 @@ Future<void> main() async {
         );
 
       final code = await GateCommand(log: (_) {}).run(<String>[
+        '--no-require-cover',
         '--auto-scope',
         '--report',
         report.path,
@@ -7297,8 +7340,13 @@ Future<void> main() async {
         );
       final lines = <String>[];
 
-      final code = await GateCommand(log: lines.add)
-          .run(<String>['--report', report.path, '--out', 'survivor-out']);
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--no-require-cover',
+        '--report',
+        report.path,
+        '--out',
+        'survivor-out',
+      ]);
 
       expect(code, 1);
       expect(
@@ -7334,8 +7382,13 @@ Future<void> main() async {
         );
       final lines = <String>[];
 
-      final code = await GateCommand(log: lines.add)
-          .run(<String>['--report', report.path, '--out', 'few-out']);
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--no-require-cover',
+        '--report',
+        report.path,
+        '--out',
+        'few-out',
+      ]);
 
       expect(code, 1);
       expect(
@@ -7511,6 +7564,7 @@ Future<void> main() async {
         final emitted = <String, String>{};
         for (final index in <int>[0, 1]) {
           final code = await GateCommand(log: (_) {}).run(<String>[
+            '--no-require-cover',
             '--config',
             'pkg/mutation-scope.xml',
             '--emit-shard-config',
@@ -7554,6 +7608,7 @@ Future<void> main() async {
                   return 0;
                 },
               ).run(<String>[
+                '--no-require-cover',
                 '--config',
                 'pkg/mutation-scope.xml',
                 '--shard',
@@ -7663,6 +7718,7 @@ Future<void> main() async {
       final passOut = '${project.path}/out-pass';
       expect(
         await GateCommand(log: (_) {}).run(<String>[
+          '--no-require-cover',
           '--report',
           report.path,
           '--min-kill-rate',
@@ -7682,6 +7738,7 @@ Future<void> main() async {
       final failOut = '${project.path}/out-fail';
       expect(
         await GateCommand(log: (_) {}).run(<String>[
+          '--no-require-cover',
           '--report',
           report.path,
           '--min-kill-rate',
