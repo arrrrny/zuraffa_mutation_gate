@@ -1,0 +1,1 @@
+test/init_sync_test.dart MG-07: <file> attribute preservation is a pin; the plain-<file> entry matcher never routes attributed entries to _canonicalEntry
