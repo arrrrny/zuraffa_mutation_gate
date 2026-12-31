@@ -543,3 +543,16 @@ final class GateCommand {
   static int killRate(int total, int notKilled) =>
       total <= 0 ? 100 : ((total - notKilled) * 100) ~/ total;
 }
+
+/// One mutant as the JSON documents spell it.
+///
+/// Shared by the sweep, aggregate and survey JSON paths (see
+/// `incomplete.dart`, `aggregate.dart` and `survey.dart`), so it lives at the
+/// library root rather than in the `--run` handler that grew past the size
+/// ceiling.
+Map<String, Object?> _mutantJson(MutantResult mutant) => <String, Object?>{
+  'file': mutant.file,
+  'line': mutant.line,
+  'mutator': mutant.mutator,
+  'detail': mutant.detail,
+};

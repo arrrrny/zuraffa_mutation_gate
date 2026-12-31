@@ -556,14 +556,6 @@ extension _GateCommandRun4 on GateCommand {
   }
 }
 
-/// One mutant as the JSON documents spell it.
-Map<String, Object?> _mutantJson(MutantResult mutant) => <String, Object?>{
-  'file': mutant.file,
-  'line': mutant.line,
-  'mutator': mutant.mutator,
-  'detail': mutant.detail,
-};
-
 /// The grade of a run that swept no file: a measured zero-mutant run, not an
 /// unmeasured one.
 final MutationGrade _zeroGrade = MutationGrade.fromTrusted(
