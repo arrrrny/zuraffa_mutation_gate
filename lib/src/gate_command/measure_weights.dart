@@ -56,6 +56,12 @@ extension _GateCommandMeasureWeights1 on GateCommand {
     // exactly the earlier-run report the cleanup exists to rule out.
     String? reportSource;
     String? reportPath;
+    // Whether THIS run measured a JSON document — captured INSIDE the guarded
+    // body, because the restore puts a consumer's committed (stale) census
+    // back onto disk: a post-restore `_findJsonReport(sweepDir)` re-query
+    // answers with the previous run's file and would flip this run's xunit
+    // census into the JSON parser (MG-03).
+    var isJson = false;
     // A manifest that reaches into a sibling package spells that entry with
     // `..`, which the engine refuses to load. The census runs against the same
     // document re-spelled from a `..`-free root, and its rows are mapped back
@@ -107,6 +113,7 @@ extension _GateCommandMeasureWeights1 on GateCommand {
         final jsonReport = _findJsonReport(sweepDir);
         final report = jsonReport ?? _findReport(sweepDir);
         if (report != null) {
+          isJson = jsonReport != null;
           reportPath = report.path;
           reportSource = report.readAsStringSync();
         }
@@ -125,15 +132,12 @@ extension _GateCommandMeasureWeights1 on GateCommand {
       return 2;
     }
     final MutationGrade grade;
-    if (_findJsonReport(sweepDir) != null) {
+    if (isJson) {
       // The structured report names every file and carries original/mutated,
       // so the census and its span math read it directly instead of waiting
       // for an xunit sibling. `source` is that document's text.
       grade = namespace.mapGrade(
-        JsonMutationReport.parse(
-          source,
-          origin: _findJsonReport(sweepDir)!.path,
-        ).grade,
+        JsonMutationReport.parse(source, origin: reportPath ?? sweepDir).grade,
       );
     } else {
       final rows = _tryRows(source);
