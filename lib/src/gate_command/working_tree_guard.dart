@@ -203,11 +203,14 @@ final class _WorkingTreeGuard {
     bool includeUntracked = true,
   }) async {
     if (paths.isEmpty) {
-      final status = await _git(<String>[
-        'status',
-        '--porcelain',
-        '--untracked-files=no',
-      ], directory: root);
+      // Whole-tree mode honours [includeUntracked] exactly like the scoped
+      // mode below it: the flag, not the mode, decides whether an untracked
+      // file counts as dirty. Every whole-tree caller passes false (tracked
+      // edits only, issue 122 contract); a default-true caller must not have
+      // its untracked files silently ignored.
+      final args = <String>['status', '--porcelain'];
+      if (!includeUntracked) args.add('--untracked-files=no');
+      final status = await _git(args, directory: root);
       if (status == null) return null;
       return <String>[
         for (final line in status.split('\n'))

@@ -1,3 +1,4 @@
 test/init_sync_test.dart MG-14: O(1) raw-probe refactor has no behavioral RED; parity pin covers raw spellings and r-identifiers
 test/init_sync_test.dart MG-07: <file> attribute preservation is a pin; the plain-<file> entry matcher never routes attributed entries to _canonicalEntry
 test/subcommands_test.dart MG-06: xml parser accepts raw ampersands; escape is defensive spec conformance — content pin on the census manifest (red on pre-fix ab3777d, green at head), latent unobservable defect
+lib/src/gate_command/working_tree_guard.dart wave-2b MG-12: includeUntracked hardening in whole-tree _dirty (library-private part; unreachable through every public caller, which all pass includeUntracked:false by the issue-122 contract); public tree-guard behaviour pinned by test/subcommands_test.dart "an untracked file alone is not a dirty tree"
