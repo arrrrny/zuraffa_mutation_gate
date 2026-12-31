@@ -1101,5 +1101,34 @@ void main() {
       expect(read('mutation-scope.xml'), isNot(contains('triple_barrel.dart')));
       expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
     });
+
+    test(
+      'every raw spelling and an r-identifier strip to the same verdict',
+      () async {
+        // Parity pin for the O(1) raw-probe strip: all four raw delimiter
+        // spellings keep their exports (barrel excluded), and an identifier
+        // ending in `r` before a quote must not open a raw string mid-comment.
+        write('lib/src/keep_plain.dart', 'int plain() => 1;\n');
+        write(
+          'lib/src/raw_spellings.dart',
+          "export r'a.dart';\n"
+              "export r'''b.dart''';\n"
+              'export r"c.dart";\n'
+              'export r"""d.dart""";\n'
+              "// identifier edge: var yr=1;r'still-comment';\n"
+              "export 'e.dart';\n",
+        );
+
+        final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+        expect(code, 0);
+        expect(
+          read('mutation-scope.xml'),
+          isNot(contains('raw_spellings.dart')),
+          reason: 'all raw spellings strip to an export-only barrel',
+        );
+        expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
+      },
+    );
   });
 }
