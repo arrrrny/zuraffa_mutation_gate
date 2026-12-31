@@ -356,7 +356,7 @@ extension _GateCommandPackages1 on GateCommand {
       if (json) {
         verdicts.add(<String, Object?>{
           'package': package.root,
-          ...graded.toJson(),
+          ...graded.toWire(),
         });
       } else {
         for (final line in graded.describe()) {

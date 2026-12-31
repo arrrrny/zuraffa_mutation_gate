@@ -489,7 +489,7 @@ extension _GateCommandRun4 on GateCommand {
         }
       }
       if (options.flag('json')) {
-        log(const JsonEncoder.withIndent('  ').convert(evidence.toJson()));
+        log(const JsonEncoder.withIndent('  ').convert(evidence.toWire()));
       } else {
         for (final line in evidence.describe()) {
           log(line);
@@ -572,7 +572,7 @@ extension _GateCommandRun4 on GateCommand {
     // _gradeStructured), both of which enforce INCOMPLETE; this fixture path
     // keeps the original row verdict.
     if (options.flag('json')) {
-      log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+      log(const JsonEncoder.withIndent('  ').convert(graded.toWire()));
     } else {
       for (final line in graded.describe(strict: options.flag('strict'))) {
         log(line);

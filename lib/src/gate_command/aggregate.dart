@@ -412,7 +412,7 @@ extension _GateCommandStructured1 on GateCommand {
       return 1;
     }
     if (options.flag('json')) {
-      log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+      log(const JsonEncoder.withIndent('  ').convert(graded.toWire()));
     } else {
       for (final line in graded.describe(strict: options.flag('strict'))) {
         log(line);

@@ -33,7 +33,7 @@ extension _GateCommandRun5 on GateCommand {
       _logJson(<String, Object?>{
         'skipped': true,
         'reason': reason,
-        ..._zeroGrade.toJson(),
+        ..._zeroGrade.toWire(),
       });
     } else {
       log('mutation_gate: SKIPPED: $reason');
