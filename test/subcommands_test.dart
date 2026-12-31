@@ -410,6 +410,20 @@ void main() {
       expect(code, 3);
     });
 
+    test('an untracked file alone is not a dirty tree (MG-12)', () async {
+      // The whole-tree caller passes includeUntracked: false (tracked edits
+      // only, issue 122 contract), so a lone untracked file must pass. This
+      // pins the public contract _dirty must keep honouring in whole-tree
+      // mode: the flag, not the mode, decides whether untracked files count.
+      _write(root, 'untracked.txt', 'sweep output\n');
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--root', root.path, 'tree-guard']);
+
+      expect(code, 0);
+      expect(lines.single, contains('clean'));
+    });
+
     test('outside a git work tree there is nothing to guard', () async {
       final plain = Directory.systemTemp.createTempSync('plain_tree_');
       addTearDown(() => plain.deleteSync(recursive: true));
