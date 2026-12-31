@@ -38,7 +38,17 @@ final class MutationSurvey {
     required Iterable<String> files,
     required Iterable<String> commands,
   }) : files = List<String>.unmodifiable(files.toSet().toList()..sort()),
-       commands = List<String>.unmodifiable(commands.toList());
+       commands = List<String>.unmodifiable(commands.toList()) {
+    for (final command in this.commands) {
+      if (command.contains('\n') || command.contains('\r')) {
+        throw ArgumentError.value(
+          command,
+          'commands',
+          'commands must not contain newline characters',
+        );
+      }
+    }
+  }
 
   /// The manifest this survey sweeps.
   ///
