@@ -40,6 +40,41 @@ void main() {
   });
 
   test(
+    'S1: a detail containing a fence is fenced with a longer fence (MG-11)',
+    () {
+      // The detail itself carries a ``` block, so a ``` fence would break out.
+      final mutant = survived(
+        'lib/a.dart',
+        10,
+        'builtin.op.eq',
+        detail: 'before\n```\ndart\n```\nafter',
+      );
+      final issue = survivorIssues(
+        MutationGrade.fromTrusted(
+          mutants: <MutantResult>[mutant],
+          zeroMutantFiles: const <String>[],
+        ),
+      ).single;
+
+      // The body must fence the detail with a fence longer than any run inside
+      // it, so the embedded ``` cannot terminate the outer fence early.
+      expect(issue.body, contains('````\nbefore\n```\ndart\n```\nafter\n````'));
+      final outer = issue.body.indexOf('````\n');
+      final embedded = issue.body.indexOf('\n```\ndart');
+      expect(outer, greaterThanOrEqualTo(0));
+      expect(embedded, greaterThan(outer));
+      // A detail with no backticks still gets the plain three-backtick fence.
+      final plain = survivorIssues(
+        MutationGrade.fromTrusted(
+          mutants: <MutantResult>[survived('lib/a.dart', 1, 'm', detail: 'x')],
+          zeroMutantFiles: const <String>[],
+        ),
+      ).single;
+      expect(plain.body, contains('```\nx\n```'));
+    },
+  );
+
+  test(
     'S0b: a default label reaches both the body and the issue title path',
     () {
       const mutant = MutantResult.fromTrusted(
@@ -207,6 +242,34 @@ void main() {
           .map((issue) => issue.mutant.mutator),
       <String>['a', 'z'],
     );
+  });
+
+  test('U8b: ties sort on the canonical mutator, not the raw string (MG-11)', () {
+    // Raw and canonical order disagree: raw 'Line5_z' < 'builtin.a' (uppercase
+    // L sorts before lowercase b) but canonical 'builtin.a_0' < 'z_0'. The
+    // xunit spelling and the JSON spelling of one report must file in the
+    // same order regardless of which shape the report used.
+    MutationGrade gradeOf(List<MutantResult> mutants) =>
+        MutationGrade.fromTrusted(mutants: mutants, zeroMutantFiles: const []);
+
+    final a = [
+      survived('lib/a.dart', 5, 'Line5_z'),
+      survived('lib/a.dart', 5, 'builtin.a'),
+    ];
+    final b = [
+      survived('lib/a.dart', 5, 'builtin.a'),
+      survived('lib/a.dart', 5, 'Line5_z'),
+    ];
+
+    final orderA = survivorIssues(gradeOf(a))
+        .map((issue) => issue.mutant.mutator)
+        .toList();
+    final orderB = survivorIssues(gradeOf(b))
+        .map((issue) => issue.mutant.mutator)
+        .toList();
+
+    expect(orderA, <String>['builtin.a', 'Line5_z']);
+    expect(orderB, orderA, reason: 'the ordering must not depend on input');
   });
 
   test('U9: volatile timeout seconds do not enter the mutantKey', () {
