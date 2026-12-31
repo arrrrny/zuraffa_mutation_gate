@@ -2028,6 +2028,7 @@ lib/b.dart 2
       dir.path,
       '--run',
       'mutation-scope.xml',
+      '--no-require-cover',
       '--out',
       'out-fail',
     ]);
@@ -2081,6 +2082,7 @@ lib/b.dart 2
       '1/2',
       '--weights',
       'mutation-weights.txt',
+      '--no-require-cover',
       '--out',
       'out-shard',
     ]);
@@ -2643,7 +2645,18 @@ lib/c.dart 30
     );
 
     // 3. --report clean (exit 0) and surviving (exit 1)
-    File('${dir.path}/clean.xunit.xml').writeAsStringSync(_cleanXunit);
+    // The clean report names every scoped file (a, b, c); the surviving report
+    // is a single-file fixture and grades under the lenient default.
+    File('${dir.path}/clean.xunit.xml').writeAsStringSync('''
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="builtin" tests="3" failures="0" errors="0">
+    <testcase classname="lib/a.dart" name="Line2_builtin.op.add_0"/>
+    <testcase classname="lib/b.dart" name="Line2_builtin.op.sub_0"/>
+    <testcase classname="lib/c.dart" name="Line2_builtin.op.mul_0"/>
+  </testsuite>
+</testsuites>
+''');
     File('${dir.path}/surviving.xunit.xml').writeAsStringSync(_survivingXunitA);
     _expectEqual(
       (await runCli(const <String>['--report', 'clean.xunit.xml'])).exitCode,
@@ -2651,8 +2664,11 @@ lib/c.dart 30
       'clean report exits 0',
     );
     _expectEqual(
-      (await runCli(const <String>['--report', 'surviving.xunit.xml']))
-          .exitCode,
+      (await runCli(const <String>[
+        '--report',
+        'surviving.xunit.xml',
+        '--no-require-cover',
+      ])).exitCode,
       1,
       'surviving report exits 1',
     );
