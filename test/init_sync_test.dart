@@ -794,6 +794,55 @@ void main() {
       expect(code, 2);
       expect(err, contains('not valid XML'));
     });
+
+    test(
+      'a manifest without a files block fails before workflows are written',
+      () async {
+        write('lib/src/new.dart', 'int fresh() => 1;\n');
+        write(
+          'mutation-scope.xml',
+          '<mutations version="1.2"><commands/></mutations>',
+        );
+
+        final (code, _, err) = await run(<String>['sync', '--workflow']);
+
+        expect(code, 2);
+        expect(err, contains('no <files> block to sync'));
+        expect(
+          File('${project.path}/.github/workflows/mutation.yml').existsSync(),
+          isFalse,
+          reason: 'a failed sync leaves no caller workflow behind',
+        );
+        expect(
+          File('${project.path}/.github/workflows/mutation-certification.yml')
+              .existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test('a canonical entry keeps its <file> attributes', () async {
+      write('lib/src/kept.dart', 'int kept() => 1;\n');
+      write('lib/src/new.dart', 'int fresh() => 1;\n');
+      write(
+        'mutation-scope.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <file custom="1">lib/src/kept.dart</file>\n'
+            '  </files>\n'
+            '</mutations>\n',
+      );
+
+      final (code, _, _) = await run(<String>['sync']);
+
+      expect(code, 0);
+      expect(
+        read('mutation-scope.xml'),
+        contains('<file custom="1">lib/src/kept.dart</file>'),
+        reason: 're-emitting an entry never drops its attributes',
+      );
+    });
   });
   group('the canonical certification caller', () {
     test(
