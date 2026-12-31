@@ -220,7 +220,7 @@ String _syncManifest(
   ]..sort();
   if (missing.isEmpty) return updated;
 
-  final masked = _maskedXml(updated);
+  final masked = maskedNonMarkup(updated);
   final opens = RegExp(r'<files\b[^>]*>')
       .allMatches(masked)
       .where((Match m) => !m.group(0)!.endsWith('/>'))
@@ -270,30 +270,4 @@ String _canonicalEntry(String path, String entry) {
   final childStart = inner.indexOf('<');
   final children = childStart < 0 ? '' : inner.substring(childStart);
   return '<file>${MutationScope.escapeText(path)}$children</file>';
-}
-
-/// [source] with every comment and CDATA section blanked to spaces.
-///
-/// The length is preserved, so a match found here is a match at the same
-/// offset in the original document.
-String _maskedXml(String source) {
-  final buffer = StringBuffer();
-  var index = 0;
-  while (index < source.length) {
-    final int stop;
-    if (source.startsWith('<!--', index)) {
-      final end = source.indexOf('-->', index + 4);
-      stop = end < 0 ? source.length : end + 3;
-    } else if (source.startsWith('<![CDATA[', index)) {
-      final end = source.indexOf(']]>', index + 9);
-      stop = end < 0 ? source.length : end + 3;
-    } else {
-      buffer.write(source[index]);
-      index += 1;
-      continue;
-    }
-    buffer.write(''.padRight(stop - index));
-    index = stop;
-  }
-  return buffer.toString();
 }

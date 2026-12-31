@@ -158,7 +158,7 @@ String _ratchetBatchManifest(
 ) {
   final scope = MutationScope.parse(manifestSource);
   final subset = command._routedSubset(scope, files);
-  final masked = _maskedXml(subset);
+  final masked = maskedNonMarkup(subset);
   final workingDirectory = RegExp(r'\bworking-directory="[^"]*"');
   final escapedRoot = _escapeAttribute(root);
   var result = subset;
