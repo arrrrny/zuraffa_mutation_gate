@@ -48,7 +48,9 @@ extension _GateCommandDelta on GateCommand {
         ? manifestArgs
         : <String>[
             for (final candidate in _deltaDefaultManifests)
-              if (File(_rooted(root, candidate)).existsSync()) candidate,
+              if (File(_rooted(root, candidate)).existsSync() ||
+                  changed.contains(candidate))
+                candidate,
           ];
 
     // A manifest is NOT a source: it is judged by what it lists, below.
@@ -88,7 +90,9 @@ extension _GateCommandDelta on GateCommand {
       // being judged: the base side already reads as absent there, and the
       // after side must answer the same way instead of throwing.
       final afterFile = File(_rooted(root, manifest));
-      final after = afterFile.existsSync() ? afterFile.readAsStringSync() : '';
+      final after = afterFile.existsSync()
+          ? afterFile.readAsStringSync()
+          : null;
       final difference = _compareManifests(before, after);
       if (difference != null) {
         log('required=true');
@@ -144,16 +148,18 @@ Future<List<String>?> _changedNames(String range, String root) async {
   ];
 }
 
-/// The manifest at [ref], or the empty string when it did not exist there.
-Future<String> _manifestAt(String ref, String manifest, String root) async {
+/// The manifest content at [ref], or null when it did not exist there (or
+/// git could not answer in time — an absent base side is judged as
+/// added-or-removed, which answers required=true and fails closed).
+Future<String?> _manifestAt(String ref, String manifest, String root) async {
   try {
     final result = await Process.run('git', <String>[
       'show',
       '$ref:$manifest',
     ], workingDirectory: root).timeout(_gitTimeout);
-    return result.exitCode == 0 ? result.stdout as String : '';
+    return result.exitCode == 0 ? result.stdout as String : null;
   } on TimeoutException {
-    return '';
+    return null;
   }
 }
 
@@ -251,14 +257,18 @@ _ManifestShape? _manifestShapeOrNull(String xml) {
 /// well-formed XML fails closed with a reason (the caller answers
 /// required=true), so a gate that cannot read its own manifest never answers
 /// "no" (issue #114).
-String? _compareManifests(String before, String after) {
+String? _compareManifests(String? before, String? after) {
+  if (before == null && after == null) return null;
+  if (before == null || after == null) return 'was added or removed';
   if (before.isEmpty && after.isEmpty) return null;
-  if (before.isEmpty || after.isEmpty) return 'was added or removed';
+  if (before.isEmpty || after.isEmpty) return 'is not valid XML (fail closed)';
   final b = _manifestShapeOrNull(before);
   final a = _manifestShapeOrNull(after);
   if (b == null || a == null) return 'is not valid XML (fail closed)';
   if (b.digest == a.digest) return null;
-  if (!_sameList(b.files, a.files)) return 'judges a different file set';
+  if (!_sameList([...b.files]..sort(), [...a.files]..sort())) {
+    return 'judges a different file set';
+  }
   if (!_sameList(b.commands, a.commands)) {
     return 'runs a different test command';
   }
@@ -275,8 +285,9 @@ bool _sameList(List<String> before, List<String> after) {
 }
 
 /// Canonical serialization of [element]: tag, sorted attributes, direct text,
-/// and sorted canonical children. Comments (not elements) and whitespace-only
-/// text are ignored, so a formatting-only edit compares equal.
+/// and sorted canonical children except `<commands>`, which keeps document
+/// order. Comments (not elements) and whitespace-only text are ignored, so a
+/// formatting-only edit compares equal.
 String _canonElement(XmlElement element) {
   final attrs = <String>[
     for (final attribute in element.attributes)
@@ -285,7 +296,11 @@ String _canonElement(XmlElement element) {
   final children = <String>[
     for (final child in element.children.whereType<XmlElement>())
       _canonElement(child),
-  ]..sort();
+  ];
+  // `<commands>` is an ordered list — the sweep and the audit command run in
+  // document order, so a swap changes what the gate runs and must never
+  // canonize into the same digest (the shell twin judges order too).
+  if (element.name.local != 'commands') children.sort();
   final text = _directText(element);
   final head =
       element.name.local + (attrs.isEmpty ? '' : '[${attrs.join(' ')}]');
