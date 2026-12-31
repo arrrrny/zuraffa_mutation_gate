@@ -1,2 +1,3 @@
 test/init_sync_test.dart MG-14: O(1) raw-probe refactor has no behavioral RED; parity pin covers raw spellings and r-identifiers
 test/init_sync_test.dart MG-07: <file> attribute preservation is a pin; the plain-<file> entry matcher never routes attributed entries to _canonicalEntry
+test/subcommands_test.dart MG-06: xml parser accepts raw ampersands; escape is defensive spec conformance — content pin on the census manifest (red on pre-fix ab3777d, green at head), latent unobservable defect

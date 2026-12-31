@@ -1213,6 +1213,35 @@ void main() {
       expect(err, contains('no mutationBacklogBudget'));
     });
 
+    test(
+      'an ampersand in the root stays inside the emitted manifests',
+      () async {
+        // `&` is illegal raw inside an XML attribute: the emitted census
+        // manifest spells the working directory with it, so it must carry
+        // the escaped value or refuse the whole config. The batch manifest
+        // is built only in the non-dry-run sweep, so this dry-run pin
+        // covers the census alone.
+        final parent = root.parent.path;
+        final previous = root.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        final renamed = Directory('$parent/ratchet_sub_a&p_$previous');
+        root.renameSync(renamed.path);
+        root = renamed;
+
+        final (code, _, err) = await ratchet(
+          <String>['--dry-run', '--budget', '10'],
+          mass: <String, int>{'lib/src/cheap.dart': 5},
+        );
+
+        expect(code, 0);
+        expect(err, isEmpty);
+        expect(
+          ranConfigs.first,
+          contains('&amp;'),
+          reason: 'census manifest must carry the escaped root',
+        );
+      },
+    );
+
     test('a lone file over budget is still promoted', () async {
       _write(root, 'mutation-sweep-backlog.txt', 'lib/src/cheap.dart\tslow\n');
 
