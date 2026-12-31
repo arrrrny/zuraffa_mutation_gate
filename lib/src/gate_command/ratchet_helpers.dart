@@ -143,7 +143,7 @@ String _ratchetCensusManifest(List<String> files, String root) {
       '  </files>\n'
       '  <commands>\n'
       '    <command group="test" expected-return="0" '
-      'working-directory="$root">true</command>\n'
+      'working-directory="${_escapeAttribute(root)}">true</command>\n'
       '  </commands>\n'
       '</mutations>\n';
 }
@@ -160,13 +160,17 @@ String _ratchetBatchManifest(
   final subset = command._routedSubset(scope, files);
   final masked = _maskedXml(subset);
   final workingDirectory = RegExp(r'\bworking-directory="[^"]*"');
+  final escapedRoot = _escapeAttribute(root);
   var result = subset;
   final tags = RegExp(r'<command\b[^>]*>').allMatches(masked).toList();
   for (final match in tags.reversed) {
     final tag = match.group(0)!;
     final rewritten = workingDirectory.hasMatch(tag)
-        ? tag.replaceFirst(workingDirectory, 'working-directory="$root"')
-        : tag.replaceFirst('<command', '<command working-directory="$root"');
+        ? tag.replaceFirst(workingDirectory, 'working-directory="$escapedRoot"')
+        : tag.replaceFirst(
+            '<command',
+            '<command working-directory="$escapedRoot"',
+          );
     result = result.replaceRange(match.start, match.end, rewritten);
   }
   return result;
