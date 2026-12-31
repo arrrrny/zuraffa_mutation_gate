@@ -1277,6 +1277,105 @@ void main() {
       expect(RegExp(r'\tlib/src/').allMatches(output.join('\n')).length, 1);
     });
 
+    test('a 0-mutant file never enters the batch, even when it sorts first', () async {
+      // Issue 177: a re-export barrel has 0 mutants by construction. The old
+      // batch took the first --max-files entries of the mass order, so three
+      // 0-mutant barrels filled the batch ahead of the mutant-bearing file and
+      // the mutant sat off the end of the window. The batch must skip 0-mutant
+      // files and promote the mutants instead.
+      _write(
+        root,
+        'mutation-sweep-backlog.txt',
+        'lib/src/zero1.dart\tbarrel\n'
+            'lib/src/zero2.dart\tbarrel\n'
+            'lib/src/zero3.dart\tbarrel\n'
+            'lib/src/cheap.dart\treal\n',
+      );
+      for (final file in <String>['zero1', 'zero2', 'zero3', 'cheap']) {
+        _write(root, 'lib/src/$file.dart', '// $file\n');
+      }
+
+      final (code, output, _) = await ratchet(
+        <String>['--dry-run', '--budget', '100', '--max-files', '3'],
+        mass: <String, int>{
+          'lib/src/zero1.dart': 0,
+          'lib/src/zero2.dart': 0,
+          'lib/src/zero3.dart': 0,
+          'lib/src/cheap.dart': 5,
+        },
+      );
+
+      expect(code, 0);
+      final batchPaths = output
+          .where((line) => line.contains('\tlib/src/'))
+          .map((line) => line.split('\t').last)
+          .toList();
+      // Exactly the mutant-bearing file: the three 0-mutant barrels are
+      // skipped, not promoted, and do not crowd cheap.dart out of the window.
+      expect(batchPaths, <String>['lib/src/cheap.dart']);
+    });
+
+    test(
+      'an all-0-mutant backlog exits non-zero with a diagnosis and no report',
+      () async {
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          'lib/src/zero1.dart\tbarrel\nlib/src/zero2.dart\tbarrel\n',
+        );
+        _write(root, 'lib/src/zero1.dart', '// barrel\n');
+        _write(root, 'lib/src/zero2.dart', '// barrel\n');
+
+        final (code, _, err) = await ratchet(
+          <String>['--budget', '10', '--max-files', '2'],
+          mass: <String, int>{'lib/src/zero1.dart': 0, 'lib/src/zero2.dart': 0},
+          sweepXml: '<testsuites><testsuite></testsuite></testsuites>',
+        );
+
+        expect(code, 1);
+        expect(err, contains('batch has no mutants'));
+        expect(
+          File('${root.path}/mutation-ratchet-survivors.md').existsSync(),
+          isFalse,
+          reason:
+              'an all-0 batch must not write a survivors report (issue 177)',
+        );
+        // Nothing promoted: the backlog still holds both barrels.
+        expect(
+          File('${root.path}/mutation-sweep-backlog.txt').readAsStringSync(),
+          contains('lib/src/zero1.dart'),
+        );
+      },
+    );
+
+    test(
+      'a normal mutant batch still promotes every mutant (no behaviour change)',
+      () async {
+        _write(
+          root,
+          'mutation-sweep-backlog.txt',
+          'lib/src/cheap.dart\tslow\nlib/src/heavy.dart\tslow\n',
+        );
+
+        final (code, output, _) = await ratchet(
+          <String>['--dry-run', '--budget', '100', '--max-files', '2'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+        );
+
+        expect(code, 0);
+        final batchPaths = output
+            .where((line) => line.contains('\tlib/src/'))
+            .map((line) => line.split('\t').last)
+            .toList();
+        expect(batchPaths.length, 2);
+        expect(batchPaths, contains('lib/src/cheap.dart'));
+        expect(batchPaths, contains('lib/src/heavy.dart'));
+      },
+    );
+
     test('--inventory finds the budget constant outside test/', () async {
       // codegen keeps its inventory test at `test/release/`; the constant it
       // lowers is the same constant, wherever the file sits.
