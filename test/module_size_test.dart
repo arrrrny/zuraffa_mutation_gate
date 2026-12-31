@@ -65,12 +65,19 @@ void main() {
 }
 
 /// Every `.dart` source under [relative], repo-relative and sorted.
+/// Excludes generated files (`.zorphy.dart`, `.g.dart`) since the ceiling
+/// applies to hand-written sources only.
 List<String> _dartSources(String relative, {required String root}) =>
     Directory('$root/$relative')
         .listSync(recursive: true)
         .whereType<File>()
         .map((File f) => f.path.replaceFirst('$root/', ''))
-        .where((String path) => path.endsWith('.dart'))
+        .where(
+          (String path) =>
+              path.endsWith('.dart') &&
+              !path.endsWith('.zorphy.dart') &&
+              !path.endsWith('.g.dart'),
+        )
         .toList()
       ..sort();
 

@@ -170,6 +170,8 @@ void main() {
 }
 
 /// Every `.dart` source under [root], repo-relative and sorted.
+/// Excludes generated files (`.zorphy.dart`, `.g.dart`) since the inventory
+/// tracks hand-written sources only.
 List<String> _dartSources(String relative, {required String root}) =>
     Directory('$root/$relative')
         .listSync(recursive: true)
@@ -177,12 +179,12 @@ List<String> _dartSources(String relative, {required String root}) =>
         .map(
           (File f) => f.path.replaceAll(r'\', '/').replaceFirst('$root/', ''),
         )
-        .where((String path) => path.endsWith('.dart'))
-        // Generated `*.zorphy.dart` parts are emitted by the zorphy builder, not
-        // hand-written, and are covered by the generated contract tests — the
-        // fleet convention (zuraffa_core mutation-scope.xml). They are not
-        // hand-written mutation scope, so they are not here.
-        .where((String path) => !path.endsWith('.zorphy.dart'))
+        .where(
+          (String path) =>
+              path.endsWith('.dart') &&
+              !path.endsWith('.zorphy.dart') &&
+              !path.endsWith('.g.dart'),
+        )
         .toList()
       ..sort();
 
