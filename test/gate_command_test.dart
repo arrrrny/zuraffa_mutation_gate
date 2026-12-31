@@ -104,6 +104,25 @@ void main() {
     );
   });
 
+  test('an explicit --require-cover fails a row-graded report missing a scope '
+      'file', () async {
+    final report = File('${project.path}/report.xml')
+      ..writeAsStringSync('''
+<testsuites><testsuite>
+  <testcase classname="lib/a.dart:1" name="builtin.op.leq"/>
+</testsuite></testsuites>
+''');
+
+    final (code, err) = await _runCapturingStderr(
+      GateCommand(log: (_) {}),
+      <String>['--report', report.path, '--require-cover'],
+    );
+
+    expect(code, 1);
+    expect(err, contains('does not include every scoped source file'));
+    expect(err, contains('lib/src/b.dart'));
+  });
+
   test('exits 0 when every mutant is killed', () async {
     final report = File('${project.path}/report.xml')
       ..writeAsStringSync('''

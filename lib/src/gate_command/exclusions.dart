@@ -189,9 +189,9 @@ extension _GateCommandExclusions on GateCommand {
       watch.stop();
       // The structured JSON report is the first-class source; the XML report is
       // the fallback for an engine that writes only that. Neither is an exit
-      // code: `mutation_test` exits non-zero on a successful census and on
-      // survivors alike, so only a parsed report can say whether anything
-      // survived.
+      // code: since zuraffa_mutation_test#91 a successful census (--dry)
+      // exits 0, so the sweep's exit status alone cannot say whether anything
+      // survived — only a parsed report can.
       final jsonReport = _findJsonReport(out);
       final report = jsonReport ?? _findReport(out);
       MutationGrade? grade;

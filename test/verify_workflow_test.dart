@@ -1,7 +1,25 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
+
+/// The package root, resolved from the package URI rather than the process
+/// working directory.
+///
+/// `dart test` runs suites concurrently and `Directory.current` is process-wide:
+/// `gate_command_test.dart` points it at a throwaway project, which is lethal
+/// for a sibling that reads its fixture by relative path. Resolving the root
+/// here makes these tests immune to it.
+late String root;
+
+Future<String> _packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart'),
+  );
+  // .../lib/zuraffa_mutation_gate.dart -> .../lib -> the package root.
+  return Directory(resolved!.toFilePath()).parent.parent.path;
+}
 
 Map<Object?, Object?> _document(String file) =>
     loadYaml(File(file).readAsStringSync()) as Map<Object?, Object?>;
@@ -17,8 +35,10 @@ Iterable<Map<Object?, Object?>> _steps(String file) sync* {
 }
 
 void main() {
+  setUpAll(() async => root = await _packageRoot());
+
   test('the emit step grades only exit 3 as an empty shard (E2)', () {
-    final emit = _steps('.github/workflows/verify.yml').firstWhere(
+    final emit = _steps('$root/.github/workflows/verify.yml').firstWhere(
       (step) => (step['run'] as String? ?? '').contains('--emit-shard-config'),
     );
     final run = emit['run'] as String;
@@ -40,9 +60,9 @@ void main() {
   });
 
   test('every grading invocation passes --require-cover (E1)', () {
-    for (final file in const [
-      '.github/workflows/verify.yml',
-      '.github/workflows/reusable-mutation.yml',
+    for (final file in [
+      '$root/.github/workflows/verify.yml',
+      '$root/.github/workflows/reusable-mutation.yml',
     ]) {
       final grading = _steps(file)
           .where(
@@ -62,7 +82,7 @@ void main() {
   });
 
   test('branch refs cross into steps as env values, never inline (A1)', () {
-    for (final step in _steps('.github/workflows/verify.yml')) {
+    for (final step in _steps('$root/.github/workflows/verify.yml')) {
       final run = step['run'] as String?;
       if (run == null) continue;
       expect(

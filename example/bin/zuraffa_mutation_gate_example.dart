@@ -819,7 +819,7 @@ Mutation: if (x != 1) {
     mixed.describe(strict: true).any((String l) => l.startsWith('missing:')),
     'strict describe marks missing file',
   );
-  _expectEqual(mixed.toJson()['survived'], 3, 'toJson survived count');
+  _expectEqual(mixed.toWire()['survived'], 3, 'toWire survived count');
   _expectEqual(
     mixed.tally,
     'mutants: 5 (1 killed, 1 excluded by proof, 3 survived)',

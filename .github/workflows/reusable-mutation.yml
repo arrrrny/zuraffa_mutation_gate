@@ -4,7 +4,9 @@ name: reusable-mutation
 #
 #   jobs:
 #     mutation:
-#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
+#       # Pin the reusable workflow to a release SHA: a mutable ref (@master)
+#       # lets the caller's gate change under it mid-flight.
+#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@<40-char-release-sha>
 #       with:
 #         mode: diff
 #         auto-scope: true
