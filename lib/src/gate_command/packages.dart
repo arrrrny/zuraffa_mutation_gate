@@ -123,7 +123,7 @@ extension _GateCommandPackageCommands on GateCommand {
     // a masked copy whose offsets are preserved -- the same approach
     // `_syncManifest` takes for `<files>` -- and the legs are spliced into the
     // original document at that offset.
-    final masked = _maskedXml(manifest);
+    final masked = maskedNonMarkup(manifest);
     final closing = masked.indexOf('</commands>');
     if (closing < 0) return manifest;
     var indentStart = closing;

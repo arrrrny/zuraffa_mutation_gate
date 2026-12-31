@@ -48,7 +48,26 @@ String wellFormedComments(String xml) {
 
 /// [xml] with every comment and CDATA section blanked to spaces; offsets and
 /// line breaks are preserved so a match maps back onto the original byte for byte.
-String maskedNonMarkup(String xml) => xml.replaceAllMapped(
-  RegExp(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>'),
-  (Match match) => match.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
-);
+String maskedNonMarkup(String xml) {
+  final buffer = StringBuffer();
+  var index = 0;
+  while (index < xml.length) {
+    final int stop;
+    if (xml.startsWith('<!--', index)) {
+      final end = xml.indexOf('-->', index + 4);
+      stop = end < 0 ? xml.length : end + 3;
+    } else if (xml.startsWith('<![CDATA[', index)) {
+      final end = xml.indexOf(']]>', index + 9);
+      stop = end < 0 ? xml.length : end + 3;
+    } else {
+      buffer.write(xml[index]);
+      index += 1;
+      continue;
+    }
+    for (var i = index; i < stop; i += 1) {
+      buffer.write(xml.codeUnitAt(i) == 0x0A ? '\n' : ' ');
+    }
+    index = stop;
+  }
+  return buffer.toString();
+}

@@ -437,7 +437,7 @@ void _ratchetPromote(String path, String root, String registryName) {
   if (!MutationScope.parse(source).explicitFiles.contains(path)) {
     // Insert into the real `<files>` block via a length-preserving mask: a
     // `</files>` in a comment is not the close; the entry keeps the indent.
-    final masked = _maskedXml(source);
+    final masked = maskedNonMarkup(source);
     final closing = masked.indexOf('</files>');
     if (closing < 0) {
       throw StateError('mutation-scope.xml has no </files> block');
