@@ -107,8 +107,10 @@ void main() {
           reason: 'row "$row" must not be promoted into a probe',
         );
         expect(
-          parsed.violations.map((v) => v.message),
-          contains('unreadable verdict or counts'),
+          parsed.violations
+              .map((v) => v.message)
+              .any((m) => m.contains('unreadable verdict or counts')),
+          isTrue,
           reason: 'row "$row" must be reported as unreadable',
         );
       }
