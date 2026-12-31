@@ -185,6 +185,75 @@ final class _CapturedStdout implements Stdout {
 }
 
 void main() {
+  test(
+    'measure-weights grades this run, not the restored stale JSON (MG-03)',
+    () async {
+      final package = _package();
+      addTearDown(() => package.deleteSync(recursive: true));
+      final worktreeRoot = Directory.systemTemp.createTempSync('measure_mg03_');
+      addTearDown(() => worktreeRoot.deleteSync(recursive: true));
+      // A consumer that COMMITS its census documents (zuraffa_core tracks its
+      // reports under mutation-out/) leaves a stale one behind: the guarded
+      // body deletes the tracked JSON, the sweep writes only fresh xunit, and
+      // the restore puts the stale document back — so the post-restore
+      // `_findJsonReport(sweepDir)` re-query answers with the PREVIOUS run's
+      // report and the census is graded from it (MG-03).
+      _write(
+        package,
+        'mutation-out/mutation-test-report.json',
+        '{"files": [{"path": "lib/c.dart", "mutations": []}]}',
+      );
+      _git(package, <String>['add', '-A']);
+      _git(package, <String>['commit', '-qm', 'stale census']);
+      final weightsPath = '${worktreeRoot.path}/weights.txt';
+      final lines = <String>[];
+      final code =
+          await GateCommand(
+            // XUNIT only: this run never produces a JSON document.
+            drySweepRunner: (String config, String out, String worktree) async {
+              Directory(out).createSync(recursive: true);
+              File('$out/mutation-test.xunit.xml').writeAsStringSync(
+                '<testsuites><testsuite name="mutation_test">'
+                '<testcase classname="lib/a.dart:1" name="builtin.op.leq">'
+                '<failure type="undetected">Original line: if (x) {\n'
+                'Mutation: if (true) {\n'
+                '</failure></testcase>'
+                '<testcase classname="lib/a.dart:2" name="builtin.op.neq">'
+                '<failure type="undetected">Original line: if (x) {\n'
+                'Mutation: if (false) {\n'
+                '</failure></testcase>'
+                '</testsuite></testsuites>',
+              );
+              return 0;
+            },
+            log: lines.add,
+          ).run(<String>[
+            '--root',
+            package.path,
+            '--config',
+            'mutation-scope.xml',
+            '--measure-weights',
+            weightsPath,
+          ]);
+      expect(code, 0, reason: lines.join('\n'));
+      final weights = File(weightsPath).readAsStringSync();
+      expect(
+        weights,
+        contains('lib/a.dart'),
+        reason:
+            'this run swept lib/a.dart: the fresh xunit must be graded '
+            '(weights: ${weights.split('\n').take(6).join(' | ')})',
+      );
+      expect(
+        weights,
+        isNot(contains('lib/c.dart')),
+        reason:
+            'the restored stale census names lib/c.dart, which this run '
+            'never swept — it must not be mistaken for this run\'s report',
+      );
+    },
+  );
+
   late Directory package;
   late Directory worktreeRoot;
 
