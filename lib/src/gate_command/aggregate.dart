@@ -114,14 +114,20 @@ extension _GateCommandAggregate1 on GateCommand {
           final parsed = JsonMutationReport.parse(source, origin: report.path);
           structured = parsed.grade;
           jsonFiles = parsed.files;
-          grade = EvidenceGrade(
-            tests: structured.mutants.length,
-            failures: structured.survivors.length - parsed.blockedCount,
-            errors: parsed.blockedCount,
+          final total = structured.mutants.length;
+          final undetected = structured.survivors.length - parsed.blockedCount;
+          final blocked = parsed.blockedCount;
+          final notKilled = undetected + blocked;
+          grade = EvidenceGrade.fromTrusted(
+            passed: total > 0 && notKilled == 0,
+            total: total,
+            killed: total - notKilled,
+            undetected: undetected,
+            blocked: blocked,
           );
         } else {
           structured = null;
-          grade = EvidenceGrade.parse(source);
+          grade = parseEvidenceGrade(source);
         }
       } on FormatException catch (error) {
         stderr.writeln('mutation_gate: FAIL — $name: ${error.message}');

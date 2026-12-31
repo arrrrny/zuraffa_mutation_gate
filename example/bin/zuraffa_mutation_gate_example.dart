@@ -969,7 +969,7 @@ Future<void> _req05() async {
   );
 
   // EvidenceGrade sums across ALL <testsuite> elements
-  final multiSuite = EvidenceGrade.parse('''
+  final multiSuite = parseEvidenceGrade('''
 <testsuites>
   <testsuite name="rule1" tests="10" failures="0" errors="0"/>
   <testsuite name="rule2" tests="5" failures="1" errors="2"/>
@@ -981,7 +981,7 @@ Future<void> _req05() async {
   _expectEqual(multiSuite.notKilled, 3, 'EvidenceGrade notKilled');
   _expect(!multiSuite.passed && !multiSuite.isEmpty, 'EvidenceGrade failed');
   _expectEqual(
-    multiSuite.toJson()['killed'],
+    multiSuite.toWire()['killed'],
     12,
     'EvidenceGrade toJson killed',
   );
@@ -990,24 +990,30 @@ Future<void> _req05() async {
     'EvidenceGrade describe',
   );
 
-  const emptyEvidence = EvidenceGrade(tests: 0, failures: 0, errors: 0);
+  const emptyEvidence = EvidenceGrade.fromTrusted(
+      passed: false,
+      total: 0,
+      killed: 0,
+      undetected: 0,
+      blocked: 0,
+    );
   _expect(
     emptyEvidence.isEmpty && !emptyEvidence.passed,
     'empty EvidenceGrade',
   );
 
   _expectThrows<FormatException>(
-    () => EvidenceGrade.parse(
+    () => parseEvidenceGrade(
       '<testsuites><testsuite name="none"/></testsuites>',
     ),
     'missing tests attribute rejected',
   );
   _expectThrows<FormatException>(
-    () => EvidenceGrade.parse('<testsuite tests="2" failures="2" errors="1"/>'),
+    () => parseEvidenceGrade('<testsuite tests="2" failures="2" errors="1"/>'),
     'failures + errors > tests rejected',
   );
   _expectThrows<FormatException>(
-    () => EvidenceGrade.parse('<testsuite tests="0x10"/>'),
+    () => parseEvidenceGrade('<testsuite tests="0x10"/>'),
     'non-decimal tests attribute rejected',
   );
 

@@ -6,7 +6,8 @@
 /// implementations with three shard counts again.
 library;
 
-export 'src/evidence_grade.dart' show EvidenceGrade;
+export 'src/evidence_grade.dart'
+    show EvidenceGrade, parseEvidenceGrade, EvidenceGradeCounts, EvidenceGradeDescribe;
 export 'src/gate_command.dart'
     show
         GateCommand,
