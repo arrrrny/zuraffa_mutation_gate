@@ -5,9 +5,14 @@ executables:
 package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
   certificationContext (static const getter: String = 'mutation/certification')
   survivorIssueLabel (static const getter: String = 'mutation-survivor')
+  certificationDecisionJson (function: Map<String, Object?> Function(CertificationDecision))
+  certificationEvidenceJson (function: Map<String, Object?> Function(CertificationEvidence))
   decideCertification (function: CertificationDecision Function({required Iterable<CertificationEvidence> evidence, required String head, Duration maxAge = Duration(hours: 24), int minKillRate = 100, required DateTime now}))
+  evidenceGradeJson (function: Map<String, Object?> Function(EvidenceGrade))
   mutantKey (function: String Function(MutantResult))
+  mutationGradeJson (function: Map<String, Object?> Function(MutationGrade))
   mutatorLabel (function: String Function(MutantResult))
+  parseCertificationEvidence (function: CertificationEvidence Function(Map<String, Object?>))
   parseExclusionProbes (function: Map<String, ExclusionProbe> Function(String, List<ExclusionViolation>))
   parseExclusions (function: Exclusions Function(String, String))
   renderProbe (function: String Function(ExclusionProbe))
@@ -19,12 +24,10 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     certifying (getter: CertificationEvidence?)
     reason (getter: String)
     shouldRun (getter: bool)
-    toJson (method: Map<String, Object?> Function())
   CertificationEvidence (class extends Object, final):
     fullScope (static const getter: String = 'full')
     success (static const getter: String = 'success')
     new (const constructor: CertificationEvidence Function({required bool complete, required DateTime? completedAt, required String conclusion, required int expectedShards, required String head, required int killRate, required String scope, required int shards}))
-    fromJson (constructor: CertificationEvidence Function(Map<String, Object?>))
     fromStatus (constructor: CertificationEvidence Function(Map<String, Object?>))
     complete (getter: bool)
     completedAt (getter: DateTime?)
@@ -35,7 +38,6 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     scope (getter: String)
     shards (getter: int)
     certifies (method: bool Function({required String head, required Duration maxAge, required int minKillRate, required DateTime now}))
-    toJson (method: Map<String, Object?> Function())
   EvidenceGrade (class extends Object, final):
     new (const constructor: EvidenceGrade Function({required int errors, required int failures, required int tests}))
     parse (constructor: EvidenceGrade Function(String))
@@ -46,7 +48,6 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     passed (getter: bool)
     tests (getter: int)
     describe (method: List<String> Function())
-    toJson (method: Map<String, Object?> Function())
   ExclusionProbe (class extends Object, final):
     new (const constructor: ExclusionProbe Function({required int mutants, required String path, required int seconds, required int survivors, required ExclusionVerdict verdict}))
     mutants (getter: int)
@@ -159,7 +160,6 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     tally (getter: String)
     zeroMutantFiles (getter: List<String>)
     describe (method: List<String> Function({bool strict = false}))
-    toJson (method: Map<String, Object?> Function())
     withScope (method: MutationGrade Function(Iterable<String>))
   MutationScope (class extends Object, final):
     generatedSuffixes (static const getter: List<String> = ['.zorphy.dart', '.g.dart', '.zfa.dart', '.freezed.dart'])
