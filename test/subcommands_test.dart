@@ -991,6 +991,33 @@ void main() {
       expect(output.join('\n'), contains('backlog is empty'));
     });
 
+    test('a gate-owned --engine-arg is a usage error, not a crash (MG-04)', () async {
+      final captured = _CapturedStdout();
+      Object? thrown;
+      var code = -1;
+      try {
+        code = await IOOverrides.runZoned(
+          () => GateCommand(log: lines.add).run(<String>[
+            '--root',
+            root.path,
+            '--engine-arg=-d',
+            'ratchet',
+          ]),
+          stderr: () => captured,
+        );
+      } on FormatException catch (error) {
+        thrown = error;
+      }
+      expect(
+        thrown,
+        isNull,
+        reason: 'ratchet must catch the gate-owned --engine-arg refusal and '
+            'answer the usage exit like exclusions and measure do: $thrown',
+      );
+      expect(code, 2, reason: captured.buffer.toString());
+      expect(captured.buffer.toString(), isNotEmpty);
+    });
+
     test('a missing registry is a usage error', () async {
       File('${root.path}/mutation-sweep-backlog.txt').deleteSync();
 
