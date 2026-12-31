@@ -139,20 +139,50 @@ extension _GateCommandRatchet on GateCommand {
       // 2. PROMOTE: the cheapest files that fit the budget.
       final mass = MutationWeights.parse(File(censusWeights).readAsStringSync())
           .byPath;
+      // The weights table is keyed by normalized paths, but the backlog holds
+      // registry/ledger rows as written (a leading `./`, for example). A raw
+      // lookup would miss and read a mutant file as 0-mass, which the skip
+      // below would then drop from the batch. Normalize both sides before the
+      // lookup; the batch keeps the backlog's own path, which promotion
+      // normalizes anyway.
+      final massByPath = <String, int>{
+        for (final entry in mass.entries)
+          MutationScope.normalizePath(entry.key): entry.value,
+      };
       final order =
-          <(int, String)>[for (final path in backlog) (mass[path] ?? 0, path)]
-            ..sort(((int, String) a, (int, String) b) {
-              final byMass = a.$1.compareTo(b.$1);
-              return byMass != 0 ? byMass : a.$2.compareTo(b.$2);
-            });
+          <(int, String)>[
+            for (final path in backlog)
+              (massByPath[MutationScope.normalizePath(path)] ?? 0, path),
+          ]..sort(((int, String) a, (int, String) b) {
+            final byMass = a.$1.compareTo(b.$1);
+            return byMass != 0 ? byMass : a.$2.compareTo(b.$2);
+          });
       final batch = <(int, String)>[];
       var total = 0;
-      // `take` rather than a counted loop: the first file is always promoted
-      // (its own mass may exceed the budget), later ones only when they fit.
-      for (final (count, path) in order.take(maxFiles)) {
+      // Walk the whole mass-ordered backlog, skipping 0-mutant files: a
+      // re-export barrel or a `part of` file has no standalone mutants and
+      // cannot be promoted, and letting one into the batch fills it with files
+      // that sweep 0 mutants or crowd mutant-bearing files off the end of the
+      // window. The first >0 file is still promoted even when its mass exceeds
+      // the budget; later ones only when they fit, up to --max-files files.
+      for (final (count, path) in order) {
+        if (count == 0) continue;
+        if (batch.length >= maxFiles) break;
         if (batch.isNotEmpty && total + count > budget) continue;
         batch.add((count, path));
         total += count;
+      }
+      if (batch.isEmpty) {
+        // The remaining backlog is all 0-mutant: there is nothing to promote,
+        // and sweeping it would grade an empty batch as survivors. Say so and
+        // fail without writing a survivors report, so no misleading issue is
+        // filed (issue 177).
+        stderr.writeln(
+          'mutation_ratchet: batch has no mutants — every backlog file has '
+          '0 mutants (a re-export barrel or a `part of` file cannot be '
+          'mutated standalone), so there is nothing to promote',
+        );
+        return 1;
       }
       log('mutation_ratchet: batch (mutants, file):');
       for (final (count, path) in batch) {
