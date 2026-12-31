@@ -1,0 +1,1 @@
+test/init_sync_test.dart MG-14: O(1) raw-probe refactor has no behavioral RED; parity pin covers raw spellings and r-identifiers
