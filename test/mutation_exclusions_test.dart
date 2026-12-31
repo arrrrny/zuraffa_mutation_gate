@@ -89,6 +89,33 @@ void main() {
       expect(parsed.probes['lib/src/a.dart']!.mutants, 9);
     });
 
+    test('R7b: a probe row with non-integer counts is a violation (MG-09)', () {
+      // int.tryParse accepted hex, signed and empty-suffixed cells; the
+      // ledger must be non-negative decimal digits only.
+      for (final row in [
+        'lib/src/a.dart\ttimeout\t-1\t0\t900\n',
+        'lib/src/a.dart\ttimeout\t0x10\t0\t900\n',
+        'lib/src/a.dart\ttimeout\t+5\t0\t900\n',
+        'lib/src/a.dart\ttimeout\t12\t-2\t900\n',
+        'lib/src/a.dart\ttimeout\t12\t0\t-1\n',
+        'lib/src/a.dart\ttimeout\t1e3\t0\t900\n',
+      ]) {
+        final parsed = parseExclusions('lib/src/a.dart\twhy\n', row);
+        expect(
+          parsed.probes.containsKey('lib/src/a.dart'),
+          isFalse,
+          reason: 'row "$row" must not be promoted into a probe',
+        );
+        expect(
+          parsed.violations
+              .map((v) => v.message)
+              .any((m) => m.contains('unreadable verdict or counts')),
+          isTrue,
+          reason: 'row "$row" must be reported as unreadable',
+        );
+      }
+    });
+
     test('R7: a malformed probe row is a violation, never dropped', () {
       final parsed = parseExclusions(
         'lib/src/a.dart\twhy\n',

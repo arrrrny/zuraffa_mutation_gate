@@ -186,9 +186,9 @@ Map<String, ExclusionProbe> parseExclusionProbes(
       continue;
     }
     final verdict = ExclusionVerdict.parse(cells[1]);
-    final mutants = int.tryParse(cells[2]);
-    final survivors = int.tryParse(cells[3]);
-    final seconds = int.tryParse(cells[4]);
+    final mutants = _parseNonNegativeDecimal(cells[2]);
+    final survivors = _parseNonNegativeDecimal(cells[3]);
+    final seconds = _parseNonNegativeDecimal(cells[4]);
     if (verdict == null ||
         mutants == null ||
         survivors == null ||
@@ -211,6 +211,11 @@ Map<String, ExclusionProbe> parseExclusionProbes(
   }
   return probes;
 }
+
+final RegExp _nonNegativeDecimal = RegExp(r'^[0-9]+$');
+
+int? _parseNonNegativeDecimal(String cell) =>
+    _nonNegativeDecimal.hasMatch(cell) ? int.tryParse(cell) : null;
 
 /// Renders the ledger row for [probe].
 String renderProbe(ExclusionProbe probe) =>
