@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
+import 'package:zorphy_annotation/zorphy_annotation.dart';
 
 void main() {
   group('EvidenceGrade', () {
@@ -12,7 +13,7 @@ void main() {
   <testsuite name="builtin.arith.add" tests="100" failures="2" errors="1"/>
 </testsuites>
 ''';
-      final grade = EvidenceGrade.parse(report);
+      final grade = parseEvidenceGrade(report);
 
       expect(grade.tests, 400);
       expect(grade.failures, 2);
@@ -26,16 +27,16 @@ void main() {
       const report = '''
 <testsuites><testsuite tests="412" failures="0" errors="0"/></testsuites>
 ''';
-      final grade = EvidenceGrade.parse(report);
+      final grade = parseEvidenceGrade(report);
 
       expect(grade.passed, isTrue);
-      expect(evidenceGradeJson(grade)['killed'], 412);
+      expect(grade.toWire()['killed'], 412);
     });
 
     test('a report with zero mutants is a failure, not a pass', () {
       const report =
           '<testsuites><testsuite tests="0" failures="0" errors="0"/></testsuites>';
-      final grade = EvidenceGrade.parse(report);
+      final grade = parseEvidenceGrade(report);
 
       expect(grade.isEmpty, isTrue);
       expect(grade.passed, isFalse);
@@ -54,7 +55,7 @@ void main() {
   <testsuite name="builtin.arith.sub" tests="50" failures="1" errors="0"/>
 </testsuites>
 ''';
-      final grade = EvidenceGrade.parse(report);
+      final grade = parseEvidenceGrade(report);
 
       expect(grade.tests, 450);
       expect(grade.failures, 3, reason: '2 + 1, not the last suite alone');
@@ -70,7 +71,7 @@ void main() {
   <testsuite tests="100" failures="2" errors="1"/>
 </testsuites>
 ''';
-      final grade = EvidenceGrade.parse(mixed);
+      final grade = parseEvidenceGrade(mixed);
 
       // The summary line is the artefact a human reads in a red run's log. Its
       // arithmetic (tests - notKilled) is the difference between "397 killed"
@@ -79,11 +80,11 @@ void main() {
         grade.describe().first,
         'mutants: 400 (397 killed, 2 undetected, 1 blocked/timeout)',
       );
-      expect(evidenceGradeJson(grade)['killed'], 397);
+      expect(grade.toWire()['killed'], 397);
     });
 
     test('names the exact pass line', () {
-      final grade = EvidenceGrade.parse(
+      final grade = parseEvidenceGrade(
         '<testsuites><testsuite tests="412" failures="0" errors="0"/></testsuites>',
       );
 
@@ -94,11 +95,11 @@ void main() {
     });
 
     test('names the exact reason a report without totals is rejected', () {
-      // The message is the whole diagnosis for a caller whose report came from a
-      // `-f xml` run instead of `-f xunit`: it has to say WHICH attributes are
+      // The message is the whole diagnosis for a caller whose report came from
+      // a `-f xml` run instead of `-f xunit`: it has to say WHICH attributes are
       // missing.
       expect(
-        () => EvidenceGrade.parse(
+        () => parseEvidenceGrade(
           '<testsuites><testsuite name="x"/></testsuites>',
         ),
         throwsA(
@@ -125,7 +126,7 @@ void main() {
         '<testsuites><testsuite tests="3" failures="2" errors="2"/></testsuites>',
       ]) {
         expect(
-          () => EvidenceGrade.parse(report),
+          () => parseEvidenceGrade(report),
           throwsA(isA<FormatException>()),
           reason: report,
         );
@@ -135,7 +136,7 @@ void main() {
     test(
       'failures + errors equal to tests is a valid all-not-killed grade',
       () {
-        final grade = EvidenceGrade.parse(
+        final grade = parseEvidenceGrade(
           '<testsuites><testsuite tests="3" failures="2" errors="1"/></testsuites>',
         );
 
@@ -146,15 +147,80 @@ void main() {
 
     test('a document with no suite totals is not evidence', () {
       expect(
-        () => EvidenceGrade.parse(
+        () => parseEvidenceGrade(
           '<testsuites><testsuite name="x"/></testsuites>',
         ),
         throwsA(isA<FormatException>()),
       );
       expect(
-        () => EvidenceGrade.parse('not xml'),
+        () => parseEvidenceGrade('not xml'),
         throwsA(isA<FormatException>()),
       );
+    });
+
+    test('the wire carries exactly the documented evidence keys', () {
+      final grade = parseEvidenceGrade(
+        '<testsuites><testsuite tests="10" failures="2" errors="1"/></testsuites>',
+      );
+      final wire = grade.toWire();
+
+      expect(wire.keys.toSet(), {
+        'passed',
+        'total',
+        'killed',
+        'undetected',
+        'blocked',
+      });
+      expect(wire['passed'], isFalse);
+      expect(wire['total'], 10);
+      expect(wire['killed'], 7);
+      expect(wire['undetected'], 2);
+      expect(wire['blocked'], 1);
+    });
+
+    test('a wire round-trip through strict fromWire preserves every field', () {
+      final original = parseEvidenceGrade(
+        '<testsuites><testsuite tests="300" failures="2" errors="1"/>'
+        '<testsuite tests="100" failures="0" errors="0"/></testsuites>',
+      );
+      final restored = EvidenceGrade.fromWire(
+        original.toWire(),
+        mode: ZorphyWireMode.strict,
+      ).getOrThrow();
+
+      expect(restored.passed, original.passed);
+      expect(restored.total, original.total);
+      expect(restored.killed, original.killed);
+      expect(restored.undetected, original.undetected);
+      expect(restored.blocked, original.blocked);
+      expect(restored.notKilled, original.notKilled);
+    });
+
+    test('strict fromWire rejects an unknown key instead of dropping it', () {
+      final wire = parseEvidenceGrade(
+        '<testsuites><testsuite tests="10" failures="0" errors="0"/></testsuites>',
+      ).toWire();
+
+      expect(
+        () => EvidenceGrade.fromWire(<String, Object?>{
+          ...wire,
+          'smuggle': true,
+        }, mode: ZorphyWireMode.strict).getOrThrow(),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('a non-negative total survives a strict round-trip', () {
+      final original = parseEvidenceGrade(
+        '<testsuites><testsuite tests="0" failures="0" errors="0"/></testsuites>',
+      );
+      final restored = EvidenceGrade.fromWire(
+        original.toWire(),
+        mode: ZorphyWireMode.strict,
+      ).getOrThrow();
+
+      expect(restored.isEmpty, isTrue);
+      expect(restored.passed, isFalse);
     });
   });
 }

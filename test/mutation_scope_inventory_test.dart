@@ -170,6 +170,8 @@ void main() {
 }
 
 /// Every `.dart` source under [root], repo-relative and sorted.
+/// Excludes generated files (`.zorphy.dart`, `.g.dart`) since the inventory
+/// tracks hand-written sources only.
 List<String> _dartSources(String relative, {required String root}) =>
     Directory('$root/$relative')
         .listSync(recursive: true)
@@ -177,7 +179,12 @@ List<String> _dartSources(String relative, {required String root}) =>
         .map(
           (File f) => f.path.replaceAll(r'\', '/').replaceFirst('$root/', ''),
         )
-        .where((String path) => path.endsWith('.dart'))
+        .where(
+          (String path) =>
+              path.endsWith('.dart') &&
+              !path.endsWith('.zorphy.dart') &&
+              !path.endsWith('.g.dart'),
+        )
         .toList()
       ..sort();
 

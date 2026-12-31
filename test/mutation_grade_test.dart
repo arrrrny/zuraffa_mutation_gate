@@ -92,7 +92,7 @@ void main() {
       // killed would turn every per-mutant timeout into a silent pass — and the
       // shard that hung for three hours on `declaration_scanner.dart` would have
       // reported 100%.
-      final grade = MutationGrade.parse(_unproven);
+      final grade = parseMutationGrade(_unproven);
 
       expect(grade.killedCount, 1);
       expect(grade.survivors.map((MutantResult m) => m.line), [12, 14]);
@@ -104,7 +104,7 @@ void main() {
       // The quieter half: a file whose tests are absent from the graded command
       // used to grade 100% killed, which is how a promotion can look clean while
       // no test executes the file at all.
-      final grade = MutationGrade.parse(_unproven);
+      final grade = parseMutationGrade(_unproven);
       final uncovered = grade.survivors.firstWhere(
         (MutantResult m) => m.line == 14,
       );
@@ -113,7 +113,7 @@ void main() {
     });
 
     test('separates killed, proved-excluded and survived mutants', () {
-      final grade = MutationGrade.parse(_report);
+      final grade = parseMutationGrade(_report);
 
       expect(grade.mutants, hasLength(3));
       expect(grade.killedCount, 1);
@@ -125,7 +125,7 @@ void main() {
     });
 
     test('a scoped file the report never mentions fails the grade', () {
-      final grade = MutationGrade.parse(_report)
+      final grade = parseMutationGrade(_report)
           .withScope(<String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart']);
 
       expect(grade.zeroMutantFiles, <String>['lib/c.dart']);
@@ -142,8 +142,7 @@ void main() {
   <testcase classname="lib/a.dart:1" name="builtin.op.leq"/>
 </testsuite></testsuites>
 ''';
-      final grade = MutationGrade.parse(clean)
-          .withScope(<String>['lib/a.dart']);
+      final grade = parseMutationGrade(clean).withScope(<String>['lib/a.dart']);
 
       expect(grade.passed, isTrue);
       expect(grade.describe().last, 'mutation_gate: pass');
@@ -157,11 +156,11 @@ void main() {
   <testcase classname="lib/b.dart:1" name="m3"><failure/></testcase>
 </testsuite></testsuites>
 ''';
-      final grade = MutationGrade.parse(heavy);
+      final grade = parseMutationGrade(heavy);
 
       expect(grade.survivorMassByFile.first.key, 'lib/a.dart');
       expect(grade.survivorMassByFile.first.value, 2);
-      expect(mutationGradeJson(grade)['survived'], 3);
+      expect(grade.survivors, hasLength(3));
     });
 
     test('a classname carrying line and column keeps the line, not the column', () {
@@ -174,7 +173,7 @@ void main() {
   <testcase classname="lib/a.dart:14:7" name="builtin.op.leq"><failure/></testcase>
 </testsuite></testsuites>
 ''';
-      final mutant = MutationGrade.parse(withColumn).mutants.single;
+      final mutant = parseMutationGrade(withColumn).mutants.single;
 
       expect(mutant.file, 'lib/a.dart');
       expect(mutant.line, 14);
@@ -191,7 +190,7 @@ void main() {
   <testcase classname="lib/a.dart:2" name="m3"><failure/></testcase>
 </testsuite></testsuites>
 ''';
-      final grade = MutationGrade.parse(interleaved);
+      final grade = parseMutationGrade(interleaved);
 
       expect(grade.mutants.map((MutantResult m) => m.file), <String>[
         'lib/a.dart',
@@ -210,7 +209,7 @@ void main() {
   <testcase classname="lib/a.dart:1" name="m3"><failure/></testcase>
 </testsuite></testsuites>
 ''';
-      final grade = MutationGrade.parse(heavyZ);
+      final grade = parseMutationGrade(heavyZ);
 
       expect(grade.survivorMassByFile.first.key, 'lib/z.dart');
     });
@@ -219,21 +218,28 @@ void main() {
       // Built out of path order on purpose: parse() always sorts by file, so a
       // parsed report can never show the tie-break. A comparator that returns
       // the mass delta alone keeps this input order.
-      final grade = MutationGrade(
+      final grade = MutationGrade.fromTrusted(
         mutants: const <MutantResult>[
-          MutantResult(
+          MutantResult.fromTrusted(
             file: 'lib/z.dart',
             mutator: 'm1',
             line: 1,
             killed: false,
+            excluded: false,
+            detail: '',
+            blocked: false,
           ),
-          MutantResult(
+          MutantResult.fromTrusted(
             file: 'lib/a.dart',
             mutator: 'm2',
             line: 1,
             killed: false,
+            excluded: false,
+            detail: '',
+            blocked: false,
           ),
         ],
+        zeroMutantFiles: const <String>[],
       );
 
       expect(
@@ -243,7 +249,7 @@ void main() {
     });
 
     test('describe opens with the mutant tally', () {
-      final grade = MutationGrade.parse(_report);
+      final grade = parseMutationGrade(_report);
 
       expect(
         grade.describe().first,
@@ -251,16 +257,42 @@ void main() {
       );
     });
 
-    test('toJson names every survivor with its file, line and mutator', () {
-      final grade = MutationGrade.parse(_report);
+    test('toJson carries every mutant with its full state', () {
+      final grade = parseMutationGrade(_report);
 
-      expect(mutationGradeJson(grade)['survivors'], <Map<String, Object?>>[
+      // The JSON is the full state; the summary tallies are derived from it
+      // through the extension getters (`survivors`, `blockedCount`, ...), not
+      // emitted as top-level keys.
+      expect(grade.toJson()['mutants'], <Map<String, Object?>>[
+        <String, Object?>{
+          'file': 'lib/a.dart',
+          'line': 12,
+          'mutator': 'builtin.op.leq',
+          'killed': true,
+          'excluded': false,
+          'detail': '',
+          'blocked': false,
+        },
         <String, Object?>{
           'file': 'lib/a.dart',
           'line': 14,
           'mutator': 'builtin.arith.add',
+          'killed': false,
+          'excluded': false,
+          'detail': 'survived — the mutant survived',
+          'blocked': false,
+        },
+        <String, Object?>{
+          'file': 'lib/b.dart',
+          'line': 3,
+          'mutator': 'function.arg2',
+          'killed': false,
+          'excluded': true,
+          'detail': '',
+          'blocked': false,
         },
       ]);
+      expect(grade.toJson()['zeroMutantFiles'], <String>[]);
     });
   });
 
@@ -345,7 +377,7 @@ void main() {
       expect(byLine[2]!.blocked, isTrue);
       expect(byLine[3]!.blocked, isFalse);
       expect(report.grade.blockedCount, 2);
-      expect(mutationGradeJson(report.grade)['blocked'], 2);
+      expect(report.grade.blockedCount, 2);
     });
 
     test('xunit error=timeout sets blocked; failure=undetected does not', () {
@@ -355,7 +387,7 @@ void main() {
   <testcase classname="lib/a.dart:2" name="builtin.op.gt"><failure type="undetected" message="survived"/></testcase>
 </testsuite></testsuites>
 ''';
-      final grade = MutationGrade.parse(xml);
+      final grade = parseMutationGrade(xml);
       final byLine = {for (final m in grade.mutants) m.line!: m};
       expect(byLine[1]!.blocked, isTrue);
       expect(byLine[2]!.blocked, isFalse);

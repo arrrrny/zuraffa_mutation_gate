@@ -17,6 +17,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  crypto:
+    dependency: transitive
+    description:
+      name: crypto
+      sha256: e3626ae6270383c9e3a549f34c9e4cd26c09ae6a9adaab2bf4737a00340efdc4
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.8"
   lints:
     dependency: "direct dev"
     description:
@@ -49,6 +57,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.4.0"
+  zorphy_annotation:
+    dependency: transitive
+    description:
+      name: zorphy_annotation
+      sha256: dd726fa0c79fdc45e46f696b6fa672d19352e4595b891797411775ee2c4bc825
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.11.8"
   zuraffa_mutation_gate:
     dependency: "direct main"
     description:

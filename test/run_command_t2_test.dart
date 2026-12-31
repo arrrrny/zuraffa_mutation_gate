@@ -117,7 +117,9 @@ void main() {
         ]);
         expect(jsonCode, 0);
         final decoded = jsonDecode(jsonLogs.join('\n')) as Map<String, Object?>;
-        expect(decoded['passed'], isTrue);
+        expect(decoded['skipped'], isTrue);
+        expect(decoded['mutants'], isEmpty);
+        expect(decoded['zeroMutantFiles'], isEmpty);
       },
     );
 

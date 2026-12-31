@@ -210,16 +210,17 @@ final class ScopeNamespace {
   /// [grade] with every file name in the manifest's spelling.
   MutationGrade mapGrade(MutationGrade grade) {
     if (!translated) return grade;
-    return MutationGrade(
+    return MutationGrade.fromTrusted(
       mutants: <MutantResult>[
         for (final mutant in grade.mutants)
-          MutantResult(
+          MutantResult.fromTrusted(
             file: toManifest(mutant.file),
             mutator: mutant.mutator,
             line: mutant.line,
             killed: mutant.killed,
             excluded: mutant.excluded,
             detail: mutant.detail,
+            blocked: mutant.blocked,
           ),
       ],
       zeroMutantFiles: <String>[

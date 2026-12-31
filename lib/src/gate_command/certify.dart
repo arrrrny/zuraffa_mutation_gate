@@ -122,15 +122,15 @@ extension _GateCommandCertify on GateCommand {
       minKillRate: minKillRate,
     );
     if (command.flag('json')) {
-      _logJson(certificationDecisionJson(decision));
+      _logJson(decision.toWire());
     } else {
-      log('run=${decision.shouldRun}');
+      log('run=${decision.run}');
       log('reason=${decision.reason}');
     }
     final output = command.option('github-output');
     if (output != null && output.trim().isNotEmpty) {
       File(_rooted(root, output.trim())).writeAsStringSync(
-        'run=${decision.shouldRun}\n'
+        'run=${decision.run}\n'
         'reason=${_outputValue(decision.reason)}\n',
         mode: FileMode.append,
       );
@@ -177,7 +177,10 @@ List<CertificationEvidence> _evidenceRows(File file) {
   return <CertificationEvidence>[
     for (final row in rows)
       if (row is Map<String, Object?>)
-        parseCertificationEvidence(row)
+        CertificationEvidence.fromWire(
+          row,
+          mode: ZorphyWireMode.strict,
+        ).getOrThrow()
       else
         throw FormatException('${file.path} carries a non-object evidence row'),
   ];
@@ -205,7 +208,7 @@ List<CertificationEvidence> _readStatuses(String path) {
   return <CertificationEvidence>[
     for (final row in decoded)
       if (row is Map<String, Object?> && row['context'] == certificationContext)
-        CertificationEvidence.fromStatus(row),
+        certificationEvidenceFromStatus(row),
   ];
 }
 

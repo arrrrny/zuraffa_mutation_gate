@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:xml/xml.dart';
+import 'package:zorphy_annotation/zorphy_annotation.dart';
 
 import 'evidence_grade.dart';
 import 'measure_plan.dart';
@@ -20,6 +21,7 @@ import 'workspace.dart';
 
 part 'gate_command/parser.dart';
 part 'gate_command/run_command.dart';
+part 'gate_command/run_command_output.dart';
 part 'gate_command/run_federated.dart';
 part 'gate_command/shard_plan.dart';
 part 'gate_command/aggregate.dart';

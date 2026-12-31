@@ -271,7 +271,7 @@ extension _GateCommandPackages1 on GateCommand {
           for (final file in packageFiles) _under(package.root, file),
         ];
         final listed = parsed.files.map(MutationScope.normalizePath).toSet();
-        graded = MutationGrade(
+        graded = MutationGrade.fromTrusted(
           mutants: parsed.grade.mutants,
           zeroMutantFiles: [
             for (final file in scoped)
@@ -356,7 +356,7 @@ extension _GateCommandPackages1 on GateCommand {
       if (json) {
         verdicts.add(<String, Object?>{
           'package': package.root,
-          ...mutationGradeJson(graded),
+          ...graded.toWire(),
         });
       } else {
         for (final line in graded.describe()) {
@@ -487,39 +487,5 @@ extension _GateCommandRun3 on GateCommand {
       for (final file in rows.withScope(scopeFiles).zeroMutantFiles)
         if (!zeroRows.contains(file)) file,
     ];
-  }
-}
-
-/// The grade of a run that swept no file: a measured zero-mutant run, not an
-/// unmeasured one.
-const MutationGrade _zeroGrade = MutationGrade(mutants: <MutantResult>[]);
-
-extension _GateCommandRun5 on GateCommand {
-  /// One JSON document on the log stream.
-  ///
-  /// Every `--json` path funnels through here: a machine consumer parses the
-  /// output once, so several concatenated objects (one per package, say) are
-  /// not a document at all.
-  void _logJson(Map<String, Object?> document) =>
-      log(const JsonEncoder.withIndent('  ').convert(document));
-
-  /// The skip verdict, as JSON when the caller asked for a machine document
-  /// and as prose otherwise.
-  ///
-  /// A skipped sweep measured zero mutants, and consumers parse the aggregate
-  /// tally (`N killed` / `N survived`) out of the output: a bare skip line
-  /// records the run as unmeasured (issue #80). Both shapes therefore carry
-  /// the zero grade beside the skip.
-  void _logSkip(ArgResults options, String reason) {
-    if (options.flag('json')) {
-      _logJson(<String, Object?>{
-        'skipped': true,
-        'reason': reason,
-        ...mutationGradeJson(_zeroGrade),
-      });
-    } else {
-      log('mutation_gate: SKIPPED: $reason');
-      log(_zeroGrade.tally);
-    }
   }
 }
