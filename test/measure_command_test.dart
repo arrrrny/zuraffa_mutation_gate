@@ -305,6 +305,17 @@ void main() {
       worktreeRoot: worktreeRoot.path,
       runner: _sweep(),
       shards: 1,
+      // The fixture resolved its packages offline above; re-resolve the
+      // worktree from the same cache instead of paying a network round trip
+      // that host load can stretch past the test's bound.
+      pubGetRunner: (String worktree, String sdk) async {
+        final result = await Process.run(sdk, <String>[
+          'pub',
+          'get',
+          '--offline',
+        ], workingDirectory: worktree);
+        return result.exitCode;
+      },
       globalExtra: <String>[
         '--allow-local-full',
         // The real engine enforces the same local-consent guard as the gate:
@@ -322,7 +333,10 @@ void main() {
     expect(File('${artifact(0)}/mutation-run.head').existsSync(), isTrue);
     expect(File('${artifact(0)}/mutation-shard-files').existsSync(), isTrue);
     expect(lines.join('\n'), contains('1 mutant(s), 1 killed, 0 undetected'));
-  }, timeout: const Timeout(Duration(minutes: 2)));
+    // The real engine compiles the fixture and runs its whole test suite
+    // inside the worktree: 7-25s bare, and several multiples of that on a
+    // loaded shared host. The 2m bound read host load as a code failure.
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('measure-weights accepts a JSON-only dry-run report and writes accurate masses', () async {
     _write(
