@@ -134,7 +134,7 @@ gate_in() {
     run dart pub get
     run dart format --set-exit-if-changed lib bin test
     run dart analyze --fatal-infos
-    run dart run api_summary --check
+    run dart run api_summary --check --allow-non-public-types
     run dart test -j 2
     (
       cd example

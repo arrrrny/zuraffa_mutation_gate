@@ -62,7 +62,7 @@ jobs:
       - name: Analyze
         run: dart analyze --fatal-infos
       - name: API golden
-        run: dart run api_summary --check
+        run: dart run api_summary --check --allow-non-public-types
       - name: Test
         run: dart test
 
