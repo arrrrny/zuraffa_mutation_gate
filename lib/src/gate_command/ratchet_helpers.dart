@@ -171,3 +171,97 @@ String _ratchetBatchManifest(
   }
   return result;
 }
+
+/// Puts the registry, manifest, weights table and swept ledger back.
+void _ratchetRestore(
+  String registry,
+  String manifest,
+  String? weights,
+  String root,
+  String registryName, {
+  String? ledgerBackup,
+  File? ledgerFile,
+}) {
+  File(_rooted(root, registryName)).writeAsStringSync(registry);
+  File(_rooted(root, _ratchetManifest)).writeAsStringSync(manifest);
+  final weightsFile = File(_rooted(root, _ratchetWeights));
+  if (weights != null) {
+    weightsFile.writeAsStringSync(weights);
+  } else if (weightsFile.existsSync()) {
+    weightsFile.deleteSync();
+  }
+  if (ledgerBackup != null && ledgerFile != null) {
+    ledgerFile.writeAsStringSync(ledgerBackup);
+  }
+}
+
+/// Puts every path the batch could have mutated back after a sweep.
+///
+/// `lib` is restored wholesale, as it always was. An entry outside it (a
+/// sibling package's source) cannot be reached by that pathspec, so it is
+/// restored by the name the manifest spells, resolved from [root] like every
+/// other path this command reads.
+///
+/// Returns the paths it could NOT restore; empty means the tree is back. A
+/// failed checkout is not a warning: the sweep writes mutants into the real
+/// sources, so this list is the difference between a verdict and a mutated
+/// sibling left on disk (the same case [_WorkingTreeGuard.restore] treats as
+/// fatal).
+Future<List<String>> _ratchetRestoreTree(
+  String root,
+  List<String> entries,
+) async {
+  final unrestored = <String>[];
+  // Reset the index before every checkout: `git checkout -- <path>` copies the
+  // INDEX over the work tree, so a sweep that staged a mutation would
+  // otherwise restore the mutation. The reset puts the index back to HEAD
+  // first, then the checkout restores the committed content.
+  Future<ProcessResult> restorePath(String pathspec) async {
+    await Process.run('git', <String>[
+      'reset',
+      '-q',
+      '--',
+      pathspec,
+    ], workingDirectory: root);
+    return Process.run('git', <String>[
+      'checkout',
+      '--',
+      pathspec,
+    ], workingDirectory: root);
+  }
+
+  final lib = await restorePath('lib');
+  // A repo without a `lib` directory has nothing that pathspec could restore,
+  // and git answers non-zero for it: only a real tree counts as a failure.
+  if (lib.exitCode != 0 && Directory(_rooted(root, 'lib')).existsSync()) {
+    unrestored.add('lib');
+    stderr.writeln(
+      'mutation_ratchet: could not restore lib after the sweep: '
+      '${(lib.stderr as String).trim()}',
+    );
+  }
+  for (final entry in entries) {
+    final path = MutationScope.normalizePath(entry);
+    if (path.isEmpty ||
+        path == 'lib' ||
+        path.startsWith('lib/') ||
+        path.startsWith('/') ||
+        path.contains('*')) {
+      continue;
+    }
+    final result = await restorePath(path);
+    if (result.exitCode != 0) {
+      // A path that is not on disk has nothing to put back: `git checkout`
+      // fails on it ("did not match any file(s) known to git"), and that is
+      // not a mutant left behind. Only a failed checkout of an existing
+      // source means the sweep's mutation may still be there.
+      if (!File(_rooted(root, path)).existsSync()) continue;
+      unrestored.add(path);
+      stderr.writeln(
+        'mutation_ratchet: could not restore $path after the sweep: '
+        '${(result.stderr as String).trim()}',
+      );
+    }
+  }
+  return unrestored;
+}
