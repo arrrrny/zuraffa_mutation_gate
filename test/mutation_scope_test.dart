@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
+import 'package:zuraffa_mutation_gate/src/xml_mask.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 void main() {
@@ -792,6 +793,40 @@ void main() {
       expect(output, contains('<!-- note <![CDATA[ a- -b -->'));
       expect(output, contains('<real/><![CDATA[ y ]]></root>'));
       expect(output, isNot(contains('a--b')));
+    });
+  });
+
+  group('maskedNonMarkup', () {
+    test('an unclosed comment is masked to the end of the document', () {
+      // A truncated comment never closes, so a closing-delimiter regex lets
+      // every tag after the opener through: the masked copy must still hide
+      // them, or a match maps into the comment body.
+      const input = '<!-- unclosed <file>x</file>';
+
+      final masked = maskedNonMarkup(input);
+
+      expect(masked.length, input.length);
+      expect(masked, isNot(contains('<file>')));
+      expect(masked.endsWith('                   '), isTrue);
+    });
+
+    test('a CDATA holding a comment delimiter does not mask past it', () {
+      // `<!--` inside a CDATA is data: the CDATA section is blanked whole and
+      // the real markup after it survives.
+      const input = '<![CDATA[<!--]]><a>';
+
+      final masked = maskedNonMarkup(input);
+
+      expect(masked.length, input.length);
+      expect(masked, '                <a>');
+    });
+
+    test('newlines inside a masked section are preserved', () {
+      const input = '<!-- one\ntwo --><real/>';
+
+      final masked = maskedNonMarkup(input);
+
+      expect(masked, '        \n       <real/>');
     });
   });
 }
