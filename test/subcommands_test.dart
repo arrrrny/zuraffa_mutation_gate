@@ -410,6 +410,20 @@ void main() {
       expect(code, 3);
     });
 
+    test('an untracked file alone is not a dirty tree (MG-12)', () async {
+      // The whole-tree caller passes includeUntracked: false (tracked edits
+      // only, issue 122 contract), so a lone untracked file must pass. This
+      // pins the public contract _dirty must keep honouring in whole-tree
+      // mode: the flag, not the mode, decides whether untracked files count.
+      _write(root, 'untracked.txt', 'sweep output\n');
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add)
+          .run(<String>['--root', root.path, 'tree-guard']);
+
+      expect(code, 0);
+      expect(lines.single, contains('clean'));
+    });
+
     test('outside a git work tree there is nothing to guard', () async {
       final plain = Directory.systemTemp.createTempSync('plain_tree_');
       addTearDown(() => plain.deleteSync(recursive: true));
@@ -787,6 +801,126 @@ void main() {
 
         expect(code, 2);
         expect(err, contains('tree-guard takes no positional arguments'));
+      },
+    );
+  });
+
+  group('zmutation_gate sweep path (MG-12)', () {
+    late Directory repo;
+    late String gateScript;
+
+    // The fake zuraffa_mutation_test: writes a clean report to -o and exits 0.
+    final String fakeEngineSource = '''
+      import 'dart:io';
+      void main(List<String> args) {
+        var out = '';
+        var config = '';
+        for (var i = 0; i < args.length; i++) {
+          final a = args[i];
+          if (a == '-o' || a == '--output') { out = args[++i]; }
+          else if (a == '-f' || a == '--format') { i++; }
+          else if (!a.startsWith('-')) { config = a; }
+        }
+        final dest = out.startsWith('/') ? out : '\${Directory.current.path}/\$out';
+        Directory(dest).createSync(recursive: true);
+        final files = RegExp(r'<file>([^<]*)</file>')
+            .allMatches(File(config).readAsStringSync())
+            .map((m) => m.group(1)!)
+            .toList();
+        final buf = StringBuffer('<testsuites><testsuite>');
+        for (final f in files) {
+          buf.write('<testcase classname="\$f:1" name="builtin.op.leq"/>');
+        }
+        buf.write('</testsuite></testsuites>');
+        File('\$dest/mutation-test.xunit.xml').writeAsStringSync(buf.toString());
+        exit(0);
+      }
+    ''';
+
+    Future<ProcessResult> runSweep(List<String> extra) => Process.run(
+      Platform.resolvedExecutable,
+      ['run', gateScript, '--run', 'mutation-scope.xml', ...extra],
+      workingDirectory: repo.path,
+      environment: <String, String>{
+        ...Platform.environment,
+        'PUB_HOSTED_URL': 'https://pub.zuzu.dev',
+      }..removeWhere((String k, String v) => v.isEmpty),
+      includeParentEnvironment: true,
+    );
+
+    setUp(() async {
+      final root = Directory.systemTemp.createTempSync('mg12_sweep_');
+      repo = Directory('${root.path}/repo')..createSync();
+      final fakeEngine = '${repo.path}/fake_engine';
+      Directory(fakeEngine).createSync();
+      File('$fakeEngine/pubspec.yaml').writeAsStringSync('''
+        name: zuraffa_mutation_test
+        environment:
+          sdk: ^3.13.0
+        executables:
+          zuraffa_mutation_test: bin/zuraffa_mutation_test.dart
+      ''');
+      File('$fakeEngine/bin/zuraffa_mutation_test.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(fakeEngineSource);
+      // The repo is the single package and depends on the fake engine, so the
+      // sweep runs it as the package's zuraffa_mutation_test.
+      File('${repo.path}/pubspec.yaml').writeAsStringSync('''
+        name: repo
+        environment:
+          sdk: ^3.13.0
+        dependencies:
+          zuraffa_mutation_test:
+            path: fake_engine
+      ''');
+      _write(repo, 'lib/a.dart', '// a\n');
+      _write(
+        repo,
+        'mutation-scope.xml',
+        _manifest(files: <String>['lib/a.dart']),
+      );
+      // The sweep tree carries its build outputs ignored, like a real repo, so
+      // the one untracked file is the sweep's own output and nothing else.
+      _write(repo, '.gitignore', '.dart_tool/\npubspec.lock\n');
+      _git(repo, ['init', '-q']);
+      _git(repo, ['config', 'user.email', 't@t']);
+      _git(repo, ['config', 'user.name', 't']);
+      _git(repo, ['add', '-A']);
+      _git(repo, ['commit', '-qm', 'fixture']);
+      gateScript = '${await _packageRoot()}/bin/zmutation_gate.dart';
+      Process.runSync('dart', ['pub', 'get'], workingDirectory: repo.path);
+    });
+
+    tearDown(() {
+      if (repo.existsSync()) repo.deleteSync(recursive: true);
+    });
+
+    test(
+      'a sweep in a tree with one untracked file proceeds (MG-12)',
+      () async {
+        // The sweep writes its own untracked output; it must not refuse on it.
+        // Regression for the review finding on #194: _guarded passed the
+        // default includeUntracked: true, flipping the sweep path to refuse.
+        _write(repo, 'untracked.txt', 'sweep output\n');
+
+        final result = await runSweep(<String>['--allow-local-full']);
+
+        expect(result.exitCode, 0, reason: 'stderr: ${result.stderr}');
+        expect(
+          result.stdout,
+          isNot(contains('refusing to sweep a dirty working tree')),
+          reason: 'the sweep path must not refuse on an untracked file',
+        );
+        expect(
+          result.stderr,
+          isNot(contains('refusing to sweep a dirty working tree')),
+        );
+        expect(
+          File('${repo.path}/mutation-out/mutation-test.xunit.xml')
+              .existsSync(),
+          isTrue,
+          reason: 'the sweep ran and wrote its report',
+        );
       },
     );
   });

@@ -23,7 +23,17 @@ extension _GateCommandWorkingTreeGuard1 on GateCommand {
     String? root,
   }) async {
     if (allowDirty) return body();
-    final guard = await _WorkingTreeGuard.begin(directory: root);
+    // Tracked changes only: the sweep writes its own untracked output (the
+    // report under <root>/mutation-out and friends) and the restore leaves it
+    // alone, so an untracked file is neither a pre-existing edit nor something
+    // the restore clobbers — whole-tree mode must pass false, matching
+    // ratchet.dart:263 / tree_guard.dart:48 and the issue-122 contract. The
+    // default is true so a caller that wants untracked counted opts in
+    // deliberately; the sweep path does not.
+    final guard = await _WorkingTreeGuard.begin(
+      directory: root,
+      includeUntracked: false,
+    );
     if (guard == null) return body();
     if (!guard.known) {
       // An unreadable `git status` is not an empty one: proceeding would sweep
@@ -203,11 +213,14 @@ final class _WorkingTreeGuard {
     bool includeUntracked = true,
   }) async {
     if (paths.isEmpty) {
-      final status = await _git(<String>[
-        'status',
-        '--porcelain',
-        '--untracked-files=no',
-      ], directory: root);
+      // Whole-tree mode honours [includeUntracked] exactly like the scoped
+      // mode below it: the flag, not the mode, decides whether an untracked
+      // file counts as dirty. Every whole-tree caller passes false (tracked
+      // edits only, issue 122 contract); a default-true caller must not have
+      // its untracked files silently ignored.
+      final args = <String>['status', '--porcelain'];
+      if (!includeUntracked) args.add('--untracked-files=no');
+      final status = await _git(args, directory: root);
       if (status == null) return null;
       return <String>[
         for (final line in status.split('\n'))
