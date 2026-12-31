@@ -37,7 +37,9 @@ name: reusable-certification
 #     cancel-in-progress: true
 #   jobs:
 #     certify:
-#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-certification.yml@master
+#       # Pin the reusable workflow to a release SHA: a mutable ref (@master)
+#       # lets the caller's certification change under it mid-flight.
+#       uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-certification.yml@<40-char-release-sha>
 #       with:
 #         mode: ${{ github.event_name == 'push' && 'post-merge' || 'daily' }}
 

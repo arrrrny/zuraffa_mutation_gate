@@ -453,7 +453,7 @@ final class MutationScope {
   /// manifest names paths from the repo root while the gate may sit in a subdir.
   List<String> resolveOnDisk() {
     final resolved = <String>[
-      for (final file in explicitFiles.map(normalizePath))
+      for (final file in explicitFiles.map(normalizePath).toSet())
         if (admits(file) && File(file).existsSync()) file,
     ]..sort();
     return resolved;

@@ -613,6 +613,30 @@ void main() {
       }
     });
 
+    test('resolveOnDisk collapses duplicate spellings of one file', () {
+      final root = Directory.systemTemp.createTempSync('mutation_scope_');
+      final previous = Directory.current;
+      Directory.current = root.path;
+      try {
+        Directory('lib').createSync(recursive: true);
+        File('lib/hand.dart').writeAsStringSync('// hand');
+
+        final scope = MutationScope.parse('''
+<mutations version="1.2">
+  <files>
+    <file>lib/hand.dart</file>
+    <file>./lib/hand.dart</file>
+  </files>
+</mutations>
+''');
+
+        expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
+      } finally {
+        Directory.current = previous;
+        root.deleteSync(recursive: true);
+      }
+    });
+
     test('parse reads <directories><directory> entries as include globs', () {
       final scope = MutationScope.parse('''
 <mutations version="1.2">

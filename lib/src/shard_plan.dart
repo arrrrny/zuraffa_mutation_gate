@@ -96,7 +96,8 @@ final class ShardPlan {
     if (budget != null && budget < 1) {
       throw ArgumentError.value(budget, 'budget', 'must be at least 1');
     }
-    final sorted = files.map(MutationScope.normalizePath).toList()..sort();
+    final sorted = files.map(MutationScope.normalizePath).toSet().toList()
+      ..sort();
     final shards = List<List<ShardUnit>>.generate(count, (_) => <ShardUnit>[]);
     if (sorted.isEmpty) {
       return ShardPlan(shards);

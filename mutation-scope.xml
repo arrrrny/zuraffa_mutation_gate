@@ -45,6 +45,7 @@
     <file>lib/src/gate_command/ratchet.dart</file>
     <file>lib/src/gate_command/ratchet_helpers.dart</file>
     <file>lib/src/gate_command/run_command.dart</file>
+    <file>lib/src/gate_command/run_command_output.dart</file>
     <file>lib/src/gate_command/run_federated.dart</file>
     <file>lib/src/gate_command/shard_plan.dart</file>
     <file>lib/src/gate_command/survey.dart</file>
