@@ -1140,6 +1140,41 @@ void main() {
       expect(err, contains('survivors'));
     });
 
+    test(
+      'a revert deletes weights the run created when none existed',
+      () async {
+        // The run starts with no weights table at all: the re-measure writes
+        // one before the sweep, and the revert must not leave a file the run
+        // invented behind (a tracked-absent backup is null, so a restore that
+        // only writes non-null backups would strand it).
+        File('${root.path}/mutation-weights.txt').deleteSync();
+        _git(root, <String>['add', '-A']);
+        _git(root, <String>['commit', '-qm', 'drop the weights table']);
+
+        final (code, _, err) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          survivor: true,
+          mutateTracked: true,
+        );
+
+        expect(code, 1);
+        expect(err, contains('survivors'));
+        expect(
+          File('${root.path}/mutation-weights.txt').existsSync(),
+          isFalse,
+          reason: 'the revert must delete a weights table the run created',
+        );
+        expect(
+          File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+          '// kept\n',
+        );
+      },
+    );
+
     test('a sweep that wrote no report is a finding, not a pass', () async {
       final (code, _, _) = await ratchet(
         <String>['--budget', '10'],
