@@ -164,7 +164,13 @@ void main() {
       );
       final wire = grade.toWire();
 
-      expect(wire.keys.toSet(), {'passed', 'total', 'killed', 'undetected', 'blocked'});
+      expect(wire.keys.toSet(), {
+        'passed',
+        'total',
+        'killed',
+        'undetected',
+        'blocked',
+      });
       expect(wire['passed'], isFalse);
       expect(wire['total'], 10);
       expect(wire['killed'], 7);
@@ -172,8 +178,7 @@ void main() {
       expect(wire['blocked'], 1);
     });
 
-    test('a wire round-trip through strict fromWire preserves every field',
-        () {
+    test('a wire round-trip through strict fromWire preserves every field', () {
       final original = parseEvidenceGrade(
         '<testsuites><testsuite tests="300" failures="2" errors="1"/>'
         '<testsuite tests="100" failures="0" errors="0"/></testsuites>',
@@ -191,17 +196,16 @@ void main() {
       expect(restored.notKilled, original.notKilled);
     });
 
-    test('strict fromWire rejects an unknown key instead of dropping it',
-        () {
+    test('strict fromWire rejects an unknown key instead of dropping it', () {
       final wire = parseEvidenceGrade(
         '<testsuites><testsuite tests="10" failures="0" errors="0"/></testsuites>',
       ).toWire();
 
       expect(
-        () => EvidenceGrade.fromWire(
-          <String, Object?>{...wire, 'smuggle': true},
-          mode: ZorphyWireMode.strict,
-        ).getOrThrow(),
+        () => EvidenceGrade.fromWire(<String, Object?>{
+          ...wire,
+          'smuggle': true,
+        }, mode: ZorphyWireMode.strict).getOrThrow(),
         throwsA(isA<StateError>()),
       );
     });

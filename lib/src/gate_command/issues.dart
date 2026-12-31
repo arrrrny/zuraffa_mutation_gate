@@ -303,7 +303,7 @@ extension _GateCommandIssues on GateCommand {
       // grade to the same [MutationGrade]. Read once, dispatch on the shape.
       grade = text.trimLeft().startsWith('{')
           ? JsonMutationReport.parse(text, origin: file.path).grade
-          : MutationGrade.parse(text);
+          : parseMutationGrade(text);
     } on FormatException catch (error) {
       return _usage(error.message);
     }

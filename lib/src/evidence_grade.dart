@@ -142,9 +142,7 @@ int _count(XmlElement suite, String attribute) {
   // `int.tryParse` also accepts `0x10` and `+5`, so the shape is pinned to
   // decimal digits before parsing.
   final trimmed = raw.trim();
-  final value = RegExp(r'^\d+$').hasMatch(trimmed)
-      ? int.parse(trimmed)
-      : null;
+  final value = RegExp(r'^\d+$').hasMatch(trimmed) ? int.parse(trimmed) : null;
   if (value == null) {
     throw FormatException(
       'the mutation report has an invalid $attribute attribute "$raw": '

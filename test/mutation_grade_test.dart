@@ -142,8 +142,7 @@ void main() {
   <testcase classname="lib/a.dart:1" name="builtin.op.leq"/>
 </testsuite></testsuites>
 ''';
-      final grade = parseMutationGrade(clean)
-          .withScope(<String>['lib/a.dart']);
+      final grade = parseMutationGrade(clean).withScope(<String>['lib/a.dart']);
 
       expect(grade.passed, isTrue);
       expect(grade.describe().last, 'mutation_gate: pass');

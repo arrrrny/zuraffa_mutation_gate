@@ -80,15 +80,16 @@ void main() {
   });
 
   group('MutationSurvey — render', () {
-    MutantResult survivor({String detail = '', int? line = 12}) => MutantResult.fromTrusted(
-      file: 'lib/a.dart',
-      mutator: 'builtin.op.leq',
-      line: line,
-      killed: false,
-      detail: detail,
-      excluded: false,
-      blocked: false,
-    );
+    MutantResult survivor({String detail = '', int? line = 12}) =>
+        MutantResult.fromTrusted(
+          file: 'lib/a.dart',
+          mutator: 'builtin.op.leq',
+          line: line,
+          killed: false,
+          detail: detail,
+          excluded: false,
+          blocked: false,
+        );
 
     test('names the location, the mutator, and the two mutated texts', () {
       final rendered = MutationSurvey.renderOne(

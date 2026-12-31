@@ -365,7 +365,7 @@ extension _GateCommandStructured1 on GateCommand {
       for (final file in scopeFiles)
         if (!report.files.contains(file)) file,
     ]..sort();
-    final graded = MutationGrade(
+    final graded = MutationGrade.fromTrusted(
       mutants: report.grade.mutants,
       zeroMutantFiles: missing,
     );
@@ -418,7 +418,7 @@ extension _GateCommandStructured1 on GateCommand {
       return 1;
     }
     if (options.flag('json')) {
-      log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+      log(const JsonEncoder.withIndent('  ').convert(graded.toWire()));
     } else {
       for (final line in graded.describe(strict: options.flag('strict'))) {
         log(line);
@@ -448,7 +448,7 @@ extension _GateCommandStructured1 on GateCommand {
             );
       if (!options.flag('json')) {
         for (final survivor in graded.survivors.take(20)) {
-          log('survived  $survivor');
+          log('survived  ${survivor.label}');
         }
         if (graded.survivors.length > 20) {
           log(

@@ -261,12 +261,11 @@ void main() {
     expect(mutantKey(empty), 'lib/b.dart:4::');
     expect(
       survivorIssues(
-          MutationGrade.fromTrusted(
-            mutants: <MutantResult>[empty],
-            zeroMutantFiles: const <String>[],
-          ),
-        ).single
-          .title,
+        MutationGrade.fromTrusted(
+          mutants: <MutantResult>[empty],
+          zeroMutantFiles: const <String>[],
+        ),
+      ).single.title,
       isNot(contains('_0')),
     );
   });

@@ -766,7 +766,7 @@ Future<void> _req04() async {
   </testsuite>
 </testsuites>
 ''';
-  final clean = MutationGrade.parse(cleanXml)
+  final clean = parseMutationGrade(cleanXml)
       .withScope(const <String>['lib/a.dart', 'lib/b.dart']);
   _expect(clean.passed, '100% killed report passes');
   _expectEqual(clean.killedCount, 2, 'killedCount');
@@ -796,7 +796,7 @@ Mutation: if (x != 1) {
   </testsuite>
 </testsuites>
 ''';
-  final mixed = MutationGrade.parse(mixedXml)
+  final mixed = parseMutationGrade(mixedXml)
       .withScope(const <String>['lib/a.dart', 'lib/b.dart', 'lib/c.dart']);
   _expect(!mixed.passed, 'mixed report with survivors/missing fails');
   _expectEqual(mixed.killedCount, 1, 'only bare testcase is killed');
@@ -827,7 +827,7 @@ Mutation: if (x != 1) {
   );
 
   // Empty report with scope fails
-  final empty = MutationGrade.parse('<testsuites/>')
+  final empty = parseMutationGrade('<testsuites/>')
       .withScope(const <String>['lib/a.dart']);
   _expect(!empty.passed, 'empty report with scoped file fails');
 
@@ -859,12 +859,14 @@ Mutation: if (x != 1) {
         rendered.first.contains('now: if (x != 1) {'),
     'MutationSurvey formats location, was, and now',
   );
-  const directMutant = MutantResult(
+  const directMutant = MutantResult.fromTrusted(
     file: 'lib/x.dart',
     mutator: 'Line3_op',
     line: 3,
     killed: false,
     detail: 'no marker',
+    excluded: false,
+    blocked: false,
   );
   _expect(directMutant.survived, 'MutantResult.survived');
   _expectEqual(directMutant.location, 'lib/x.dart:3', 'MutantResult.location');
@@ -876,7 +878,7 @@ Mutation: if (x != 1) {
 
   // Malformed XML fails closed
   _expectThrows<FormatException>(
-    () => MutationGrade.parse('<testsuite><testcase'),
+    () => parseMutationGrade('<testsuite><testcase'),
     'truncated XML throws FormatException',
   );
 }
@@ -991,21 +993,20 @@ Future<void> _req05() async {
   );
 
   const emptyEvidence = EvidenceGrade.fromTrusted(
-      passed: false,
-      total: 0,
-      killed: 0,
-      undetected: 0,
-      blocked: 0,
-    );
+    passed: false,
+    total: 0,
+    killed: 0,
+    undetected: 0,
+    blocked: 0,
+  );
   _expect(
     emptyEvidence.isEmpty && !emptyEvidence.passed,
     'empty EvidenceGrade',
   );
 
   _expectThrows<FormatException>(
-    () => parseEvidenceGrade(
-      '<testsuites><testsuite name="none"/></testsuites>',
-    ),
+    () =>
+        parseEvidenceGrade('<testsuites><testsuite name="none"/></testsuites>'),
     'missing tests attribute rejected',
   );
   _expectThrows<FormatException>(
@@ -1698,31 +1699,41 @@ final class _MemorySurvivorBackend implements SurvivorIssueBackend {
 Future<void> _req09() async {
   _expectEqual(survivorIssueLabel, 'mutation-survivor', 'survivorIssueLabel');
 
-  const survivorA = MutantResult(
+  const survivorA = MutantResult.fromTrusted(
     file: 'lib/a.dart',
     mutator: 'Line12_builtin.function.arg3_0',
     line: 12,
     killed: false,
     detail: 'Original line: f(a)\nMutation: f(b)',
+    excluded: false,
+    blocked: false,
   );
-  const survivorAOrdinal1 = MutantResult(
+  const survivorAOrdinal1 = MutantResult.fromTrusted(
     file: 'lib/a.dart',
     mutator: 'Line12_builtin.function.arg3_1',
     line: 12,
     killed: false,
     detail: 'Original line: f(a)\nMutation: f(c)',
+    excluded: false,
+    blocked: false,
   );
-  const emptyMutator = MutantResult(
+  const emptyMutator = MutantResult.fromTrusted(
     file: 'lib/b.dart',
     mutator: '',
     line: 4,
     killed: false,
+    detail: '',
+    excluded: false,
+    blocked: false,
   );
-  const killedMutant = MutantResult(
+  const killedMutant = MutantResult.fromTrusted(
     file: 'lib/a.dart',
     mutator: 'Line1_op_0',
     line: 1,
     killed: true,
+    detail: '',
+    excluded: false,
+    blocked: false,
   );
 
   _expectEqual(
@@ -1743,7 +1754,7 @@ Future<void> _req09() async {
   _expectEqual(marker, survivorMarker(survivorA), 'survivorMarker stable');
 
   final issues = survivorIssues(
-    const MutationGrade(
+    MutationGrade.fromTrusted(
       mutants: <MutantResult>[
         survivorA,
         survivorA, // duplicate should be deduped
@@ -1751,6 +1762,7 @@ Future<void> _req09() async {
         emptyMutator,
         killedMutant,
       ],
+      zeroMutantFiles: const <String>[],
     ),
   );
   _expectEqual(issues.length, 3, 'dedupes exact survivor, keeps ordinal pair');
@@ -1982,7 +1994,7 @@ lib/b.dart 2
     final ProbeRunner fakeProbe = fakeProbeImpl;
 
     final existingMarker = survivorMarker(
-      MutationGrade.parse(_survivingXunitA).survivors.single,
+      parseMutationGrade(_survivingXunitA).survivors.single,
     );
     final issueBackend = _MemorySurvivorBackend(
       initialMarkers: <String>{existingMarker},

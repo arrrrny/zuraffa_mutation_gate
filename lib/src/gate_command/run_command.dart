@@ -4,7 +4,7 @@ extension _GateCommandRun1 on GateCommand {
   /// Parses mutant rows, or null when the document is not a report at all.
   MutationGrade? _tryRows(String source) {
     try {
-      return MutationGrade.parse(source);
+      return parseMutationGrade(source);
     } on FormatException {
       return null;
     }
@@ -489,7 +489,7 @@ extension _GateCommandRun4 on GateCommand {
         }
       }
       if (options.flag('json')) {
-        log(const JsonEncoder.withIndent('  ').convert(evidence.toJson()));
+        log(const JsonEncoder.withIndent('  ').convert(evidence.toWire()));
       } else {
         for (final line in evidence.describe()) {
           log(line);
@@ -542,7 +542,7 @@ extension _GateCommandRun4 on GateCommand {
     // _gradeStructured), both of which enforce INCOMPLETE; this fixture path
     // keeps the original row verdict.
     if (options.flag('json')) {
-      log(const JsonEncoder.withIndent('  ').convert(graded.toJson()));
+      log(const JsonEncoder.withIndent('  ').convert(graded.toWire()));
     } else {
       for (final line in graded.describe(strict: options.flag('strict'))) {
         log(line);
@@ -566,7 +566,10 @@ Map<String, Object?> _mutantJson(MutantResult mutant) => <String, Object?>{
 
 /// The grade of a run that swept no file: a measured zero-mutant run, not an
 /// unmeasured one.
-const MutationGrade _zeroGrade = MutationGrade(mutants: <MutantResult>[]);
+final MutationGrade _zeroGrade = MutationGrade.fromTrusted(
+  mutants: const <MutantResult>[],
+  zeroMutantFiles: const <String>[],
+);
 
 extension _GateCommandRun5 on GateCommand {
   /// One JSON document on the log stream.
@@ -589,7 +592,7 @@ extension _GateCommandRun5 on GateCommand {
       _logJson(<String, Object?>{
         'skipped': true,
         'reason': reason,
-        ..._zeroGrade.toJson(),
+        ..._zeroGrade.toWire(),
       });
     } else {
       log('mutation_gate: SKIPPED: $reason');

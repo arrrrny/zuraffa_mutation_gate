@@ -104,7 +104,7 @@ List<String> _ratchetSurvivors(
   }
   final MutationGrade grade;
   try {
-    grade = namespace.mapGrade(MutationGrade.parse(report.readAsStringSync()));
+    grade = namespace.mapGrade(parseMutationGrade(report.readAsStringSync()));
   } on FormatException {
     return <String>['UNREADABLE REPORT\nFile: ${report.path}'];
   }

@@ -193,7 +193,7 @@ String writeSurvivorsArtifact({
     );
   if (!json) {
     for (final survivor in survivors.take(20)) {
-      log('survived  $survivor');
+      log('survived  ${survivor.label}');
     }
     if (survivors.length > 20) {
       log('... ${survivors.length - 20} more survivor(s) in ${artifact.path}');
