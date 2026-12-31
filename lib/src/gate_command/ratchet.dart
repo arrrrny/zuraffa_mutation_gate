@@ -30,8 +30,15 @@ extension _GateCommandRatchet on GateCommand {
   ) async {
     // The engine consent and --engine-arg forwarding (issue 122): every sweep
     // and census the ratchet runs gets the same engine arguments the top-level
-    // gate would pass. Empty is the common case and the existing seams.
-    final engineArgs = _sweepEngineArguments(global, hostedCi: hostedCi);
+    // gate would pass. Empty is the common case and the existing seams. A
+    // gate-owned --engine-arg is a usage error here like everywhere else —
+    // exclusions.dart and measure.dart catch it; ratchet must too (MG-04).
+    final List<String> engineArgs;
+    try {
+      engineArgs = _sweepEngineArguments(global, hostedCi: hostedCi);
+    } on FormatException catch (error) {
+      return _usage(error.message);
+    }
     final budget = int.tryParse(command.option('budget')!);
     if (budget == null || budget < 1) {
       return _usage('--budget needs a positive number of mutants');
