@@ -13,16 +13,26 @@ MutantResult survived(
   int line,
   String mutator, {
   String detail = '',
-}) => MutantResult(
+}) => MutantResult.fromTrusted(
   file: file,
   mutator: mutator,
   line: line,
   killed: false,
   detail: detail,
+  excluded: false,
+  blocked: false,
 );
 
 MutantResult killed(String file, int line, String mutator) =>
-    MutantResult(file: file, mutator: mutator, line: line, killed: true);
+    MutantResult.fromTrusted(
+      file: file,
+      mutator: mutator,
+      line: line,
+      killed: true,
+      excluded: false,
+      detail: '',
+      blocked: false,
+    );
 
 void main() {
   test('S0: the label is the token every repo filters on', () {
@@ -32,16 +42,21 @@ void main() {
   test(
     'S0b: a default label reaches both the body and the issue title path',
     () {
-      const mutant = MutantResult(
+      const mutant = MutantResult.fromTrusted(
         file: 'lib/a.dart',
         mutator: 'Line12_builtin.op.leq_0',
         line: 12,
         killed: false,
         detail: 'Original line: a <= 0; Mutation: a < 0;',
+        excluded: false,
+        blocked: false,
       );
 
       final issue = survivorIssues(
-        const MutationGrade(mutants: <MutantResult>[mutant]),
+        MutationGrade.fromTrusted(
+          mutants: <MutantResult>[mutant],
+          zeroMutantFiles: const <String>[],
+        ),
       ).single;
 
       expect(issue.title, 'mutation survivor: lib/a.dart:12 builtin.op.leq_0');
@@ -54,12 +69,13 @@ void main() {
   );
 
   test('U1: one issue per distinct survivor, and none for a killed mutant', () {
-    final grade = MutationGrade(
+    final grade = MutationGrade.fromTrusted(
       mutants: <MutantResult>[
         survived('lib/src/a.dart', 10, 'builtin.op.leq'),
         killed('lib/src/a.dart', 11, 'builtin.op.lt'),
         survived('lib/src/b.dart', 3, 'builtin.string.empty'),
       ],
+      zeroMutantFiles: const [],
     );
 
     final issues = survivorIssues(grade);
@@ -73,11 +89,12 @@ void main() {
 
   test('U2: two mutators on one line are two issues', () {
     // The shape codegen filed as #1144 and #1145: one line, two mutants.
-    final grade = MutationGrade(
+    final grade = MutationGrade.fromTrusted(
       mutants: <MutantResult>[
         survived('lib/src/m.dart', 451, 'builtin.op.geq'),
         survived('lib/src/m.dart', 451, 'builtin.op.gt'),
       ],
+      zeroMutantFiles: const [],
     );
 
     final issues = survivorIssues(grade);
@@ -114,16 +131,19 @@ void main() {
   });
 
   test('U5: an excluded mutant is not a survivor', () {
-    final grade = MutationGrade(
+    final grade = MutationGrade.fromTrusted(
       mutants: <MutantResult>[
-        const MutantResult(
+        const MutantResult.fromTrusted(
           file: 'lib/src/a.dart',
           mutator: 'builtin.op.leq',
           line: 10,
           killed: false,
           excluded: true,
+          detail: '',
+          blocked: false,
         ),
       ],
+      zeroMutantFiles: const [],
     );
 
     expect(survivorIssues(grade), isEmpty);
@@ -131,7 +151,7 @@ void main() {
 
   test('U6: the body leads with the marker and carries the mutated text', () {
     final issue = survivorIssues(
-      MutationGrade(
+      MutationGrade.fromTrusted(
         mutants: <MutantResult>[
           survived(
             'lib/src/a.dart',
@@ -140,6 +160,7 @@ void main() {
             detail: 'i <= 0 -> i < 0',
           ),
         ],
+        zeroMutantFiles: const [],
       ),
     ).single;
 
@@ -150,8 +171,9 @@ void main() {
 
   test('U7: the label the caller names reaches the body', () {
     final issue = survivorIssues(
-      MutationGrade(
+      MutationGrade.fromTrusted(
         mutants: <MutantResult>[survived('lib/src/a.dart', 10, 'op')],
+        zeroMutantFiles: const [],
       ),
       label: 'mutation',
     ).single;
@@ -160,13 +182,14 @@ void main() {
   });
 
   test('U8: the order is path, then line, then mutator', () {
-    final grade = MutationGrade(
+    final grade = MutationGrade.fromTrusted(
       mutants: <MutantResult>[
         survived('lib/src/b.dart', 1, 'a'),
         survived('lib/src/a.dart', 9, 'z'),
         survived('lib/src/a.dart', 9, 'a'),
         survived('lib/src/a.dart', 2, 'm'),
       ],
+      zeroMutantFiles: const [],
     );
 
     expect(
@@ -237,8 +260,12 @@ void main() {
     expect(mutatorLabel(empty), '');
     expect(mutantKey(empty), 'lib/b.dart:4::');
     expect(
-      survivorIssues(MutationGrade(mutants: <MutantResult>[empty]))
-          .single
+      survivorIssues(
+          MutationGrade.fromTrusted(
+            mutants: <MutantResult>[empty],
+            zeroMutantFiles: const <String>[],
+          ),
+        ).single
           .title,
       isNot(contains('_0')),
     );

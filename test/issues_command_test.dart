@@ -127,7 +127,7 @@ void main() {
     // approximate the parser's.
     writeReport(report(<String>[survived('lib/a.dart', 12, 'builtin.op.leq')]));
     final marker = survivorIssues(
-      MutationGrade.parse(
+      parseMutationGrade(
         File('${root.path}/mutation-test.xunit.xml').readAsStringSync(),
       ),
     ).single.marker;
@@ -394,7 +394,7 @@ void main() {
     final xunitReport = report(<String>[
       survived('lib/a.dart', 12, 'builtin.op.leq'),
     ]);
-    final detail = MutationGrade.parse(xunitReport).mutants.single.detail;
+    final detail = parseMutationGrade(xunitReport).mutants.single.detail;
     final jsonReport = jsonEncode(<String, Object?>{
       'files': <Object?>[
         <String, Object?>{
