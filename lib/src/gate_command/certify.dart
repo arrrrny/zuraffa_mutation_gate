@@ -177,13 +177,21 @@ List<CertificationEvidence> _evidenceRows(File file) {
   return <CertificationEvidence>[
     for (final row in rows)
       if (row is Map<String, Object?>)
-        CertificationEvidence.fromWire(
-          row,
-          mode: ZorphyWireMode.strict,
-        ).getOrThrow()
+        _parseEvidenceRow(file.path, row)
       else
         throw FormatException('${file.path} carries a non-object evidence row'),
   ];
+}
+
+CertificationEvidence _parseEvidenceRow(String path, Map<String, Object?> row) {
+  try {
+    return CertificationEvidence.fromWire(
+      row,
+      mode: ZorphyWireMode.strict,
+    ).getOrThrow();
+  } on StateError catch (error) {
+    throw FormatException('$path: ${error.message}');
+  }
 }
 
 /// The certification statuses of [path], a GitHub commit-statuses document.
