@@ -285,8 +285,9 @@ bool _sameList(List<String> before, List<String> after) {
 }
 
 /// Canonical serialization of [element]: tag, sorted attributes, direct text,
-/// and sorted canonical children. Comments (not elements) and whitespace-only
-/// text are ignored, so a formatting-only edit compares equal.
+/// and sorted canonical children except `<commands>`, which keeps document
+/// order. Comments (not elements) and whitespace-only text are ignored, so a
+/// formatting-only edit compares equal.
 String _canonElement(XmlElement element) {
   final attrs = <String>[
     for (final attribute in element.attributes)
