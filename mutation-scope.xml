@@ -102,7 +102,7 @@
       `MutationScope.normalizePath` strips exactly that when the manifest is
       read back — the sweep judges the same file either way. The log line is
       not a contract, and no test asserts it.
-    * The two scanner loops (`_stripDartComments`, `_maskedXml`) advance one
+    * The two scanner loops (`_stripDartComments`, `maskedNonMarkup`)
       character at a time and append it. Rewriting `index += 1` to `index = 1`
       leaves the output unchanged on EVERY terminating execution: each time
       the loop returns to index 1 the state (source, quote, index) is the same,
@@ -114,7 +114,7 @@
   -->
   <exclude>
     <regex pattern="index \+= 1;(?=\n\s*\}\n\s*return buffer\.toString\(\);)" dotAll="true"/>
-    <regex pattern="index \+= 1;(?=\n\s*continue;\n\s*\}\n\s*buffer\.write\(''\.padRight)" dotAll="true"/>
+    <regex pattern="index \+= 1;(?=\n\s*continue;\n\s*\}\n\s*for \(var i = index;)" dotAll="true"/>
     <regex pattern="(?&lt;=\|\|) base"/>
     <regex pattern="(?&lt;=final base = root\.replaceFirst\(RegExp\(r'/)\+(?=\$&apos;)"/>
     <!-- `globToRegExp` advances `i` by the length of the token it consumed.
@@ -134,7 +134,7 @@
     <regex pattern="depth &lt;= 0"/>
     <regex pattern="int minKillRate = 100,"/>
     <regex pattern="root == '\.' \|\|"/>
-    <!-- `_maskedXml`'s CDATA search starts after the nine-character opener.
+    <!-- `maskedNonMarkup`'s CDATA search starts after the nine-character opener.
          The mutation starts nine characters BEFORE it: when an earlier `]]>`
          exists, `indexOf` returns it, `stop` lands behind `index`, the padding
          is empty and the loop walks forward to the same CDATA again forever;
@@ -148,7 +148,7 @@
          ends with `>`, so it can neither open nor close a `<files>` block, and
          the block matcher's wildcard spans it either way. The masked string is
          consumed by nothing else. -->
-    <regex pattern="(?&lt;=indexOf\('\]\]&gt;', index \+ 9\);\n\s*stop = end &lt; 0 \? source\.length : end )\+ 3;"/>
+    <regex pattern="(?&lt;=indexOf\('\]\]&gt;', index \+ 9\);\n\s*stop = end &lt; 0 \? xml\.length : end )\+ 3;"/>
     <!-- The ratchet's scratch paths: each literal is both the write and the
          read of the same file inside one run, and the whole work directory is
          deleted in a finally, so nothing outside ever sees the spelling. -->
