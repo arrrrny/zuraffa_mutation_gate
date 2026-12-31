@@ -11,50 +11,75 @@ bool _zorphyCopyWithIdentical(Object? a, Object? b) {
   return identical(a, b);
 }
 
-final class SurvivorWire
+final class MutantResult
     implements ZorphyValueBase, ZorphyBoundedWireEncodable {
-  const SurvivorWire.fromTrusted({
+  const MutantResult.fromTrusted({
     required this.file,
-    this.line,
     required this.mutator,
+    this.line,
+    required this.killed,
+    required this.excluded,
+    required this.detail,
+    required this.blocked,
   });
 
   final String file;
 
-  final int? line;
-
   final String mutator;
 
-  static const SurvivorWireLenses lenses = SurvivorWireLenses();
+  final int? line;
 
-  static const ZorphyValueDescriptor<SurvivorWire> descriptor =
-      _SurvivorWireDescriptor._();
+  final bool killed;
+
+  final bool excluded;
+
+  final String detail;
+
+  final bool blocked;
+
+  static const MutantResultLenses lenses = MutantResultLenses();
+
+  static const ZorphyValueDescriptor<MutantResult> descriptor =
+      _MutantResultDescriptor._();
 
   static const String filePointer = '/file';
 
-  static const String linePointer = '/line';
-
   static const String mutatorPointer = '/mutator';
 
-  SurvivorWireCopyWith get copyWith => _SurvivorWireCopyWith(this);
+  static const String linePointer = '/line';
+
+  static const String killedPointer = '/killed';
+
+  static const String excludedPointer = '/excluded';
+
+  static const String detailPointer = '/detail';
+
+  static const String blockedPointer = '/blocked';
+
+  MutantResultCopyWith get copyWith => _MutantResultCopyWith(this);
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is SurvivorWire &&
+    return other is MutantResult &&
         this.file == other.file &&
+        this.mutator == other.mutator &&
         this.line == other.line &&
-        this.mutator == other.mutator;
+        this.killed == other.killed &&
+        this.excluded == other.excluded &&
+        this.detail == other.detail &&
+        this.blocked == other.blocked;
   }
 
   @override
-  int get hashCode => Object.hashAll([file, line, mutator]);
+  int get hashCode =>
+      Object.hashAll([file, mutator, line, killed, excluded, detail, blocked]);
 
   @override
   String toString() =>
-      'SurvivorWire(file: ${file}, line: ${line}, mutator: ${mutator})';
+      'MutantResult(file: ${file}, mutator: ${mutator}, line: ${line}, killed: ${killed}, excluded: ${excluded}, detail: ${detail}, blocked: ${blocked})';
 
-  static ZorphyBoundaryResult<SurvivorWire> fromWire(
+  static ZorphyBoundaryResult<MutantResult> fromWire(
     Map<String, Object?> raw, {
     ZorphyWireMode mode = ZorphyWireMode.tolerant,
     int depth = 0,
@@ -86,8 +111,8 @@ final class SurvivorWire
       rawMap = Map<String, Object?>.of(rawMap)..remove('schemaVersion');
     }
     if (depth > maxDepth) {
-      return BoundaryErr<SurvivorWire>(
-        targetType: 'SurvivorWire',
+      return BoundaryErr<MutantResult>(
+        targetType: 'MutantResult',
         violations: <FieldViolation>[
           FieldViolation(
             path: '',
@@ -100,7 +125,15 @@ final class SurvivorWire
     }
     if (mode == ZorphyWireMode.strict) {
       for (final key in rawMap.keys) {
-        if (!<String>{'file', 'line', 'mutator'}.contains(key)) {
+        if (!<String>{
+          'file',
+          'mutator',
+          'line',
+          'killed',
+          'excluded',
+          'detail',
+          'blocked',
+        }.contains(key)) {
           violations.add(
             FieldViolation(
               path: '/${ZorphyPatchWire.pointerToken(key)}',
@@ -118,116 +151,196 @@ final class SurvivorWire
       filePointer,
       violations,
     );
-    final Object? raw_line = rawMap['line'];
-    int? _line;
-    if (raw_line != null) {
-      _line = _boundaryAs<int>(raw_line, linePointer, violations);
-    }
     final Object? raw_mutator = rawMap['mutator'];
     final String? _mutator = _boundaryAs<String>(
       raw_mutator,
       mutatorPointer,
       violations,
     );
+    final Object? raw_line = rawMap['line'];
+    int? _line;
+    if (raw_line != null) {
+      _line = _boundaryAs<int>(raw_line, linePointer, violations);
+    }
+    final Object? raw_killed = rawMap['killed'];
+    final bool? _killed = _boundaryAs<bool>(
+      raw_killed,
+      killedPointer,
+      violations,
+    );
+    final Object? raw_excluded = rawMap['excluded'];
+    final bool? _excluded = _boundaryAs<bool>(
+      raw_excluded,
+      excludedPointer,
+      violations,
+    );
+    final Object? raw_detail = rawMap['detail'];
+    final String? _detail = _boundaryAs<String>(
+      raw_detail,
+      detailPointer,
+      violations,
+    );
+    final Object? raw_blocked = rawMap['blocked'];
+    final bool? _blocked = _boundaryAs<bool>(
+      raw_blocked,
+      blockedPointer,
+      violations,
+    );
     if (violations.isNotEmpty) {
-      return BoundaryErr<SurvivorWire>(
-        targetType: 'SurvivorWire',
+      return BoundaryErr<MutantResult>(
+        targetType: 'MutantResult',
         violations: violations,
       );
     }
-    return BoundaryOk<SurvivorWire>(
-      SurvivorWire.fromTrusted(file: _file!, line: _line, mutator: _mutator!),
+    return BoundaryOk<MutantResult>(
+      MutantResult.fromTrusted(
+        file: _file!,
+        mutator: _mutator!,
+        line: _line,
+        killed: _killed!,
+        excluded: _excluded!,
+        detail: _detail!,
+        blocked: _blocked!,
+      ),
     );
   }
 
   Map<String, Object?> toWire({int depth = 0, int maxDepth = 64}) {
     if (depth > maxDepth) {
       throw StateError(
-        'max_depth_exceeded: depth $depth > maxDepth $maxDepth while encoding SurvivorWire',
+        'max_depth_exceeded: depth $depth > maxDepth $maxDepth while encoding MutantResult',
       );
     }
     final map = <String, Object?>{};
     map['file'] = this.file;
+    map['mutator'] = this.mutator;
     final _line = this.line;
     if (_line != null) {
       map['line'] = _line;
     }
-    map['mutator'] = this.mutator;
+    map['killed'] = this.killed;
+    map['excluded'] = this.excluded;
+    map['detail'] = this.detail;
+    map['blocked'] = this.blocked;
     return map;
   }
 
-  static ZorphyBoundaryResult<SurvivorWire> fromJson(
+  static ZorphyBoundaryResult<MutantResult> fromJson(
     Map<String, dynamic> json,
   ) {
-    return SurvivorWire.fromWire(json);
+    return MutantResult.fromWire(json);
   }
 
   Map<String, dynamic> toJson() {
     return toWire();
   }
 
-  /// Resolves a JSON Pointer into a [ZorphyLens] over [SurvivorWire].
+  /// Resolves a JSON Pointer into a [ZorphyLens] over [MutantResult].
   ///
   /// One switch step per segment, so a pointer costs O(depth)
   /// — no regex, no mirrors, no reflective lookup.
   ///
   /// A pointer this node does not carry answers `null`.
-  static ZorphyLens<SurvivorWire, Object?>? resolvePath(String pointer) {
+  static ZorphyLens<MutantResult, Object?>? resolvePath(String pointer) {
     return switch (pointer) {
-      filePointer => ZorphyLens<SurvivorWire, Object?>(
+      filePointer => ZorphyLens<MutantResult, Object?>(
         path: filePointer,
         get: (root) => root.file,
         set: (root, value) => root.copyWith(file: value as String),
       ),
-      linePointer => ZorphyLens<SurvivorWire, Object?>(
+      mutatorPointer => ZorphyLens<MutantResult, Object?>(
+        path: mutatorPointer,
+        get: (root) => root.mutator,
+        set: (root, value) => root.copyWith(mutator: value as String),
+      ),
+      linePointer => ZorphyLens<MutantResult, Object?>(
         path: linePointer,
         get: (root) => root.line,
         set: (root, value) => root.copyWith(line: value as int?),
       ),
-      mutatorPointer => ZorphyLens<SurvivorWire, Object?>(
-        path: mutatorPointer,
-        get: (root) => root.mutator,
-        set: (root, value) => root.copyWith(mutator: value as String),
+      killedPointer => ZorphyLens<MutantResult, Object?>(
+        path: killedPointer,
+        get: (root) => root.killed,
+        set: (root, value) => root.copyWith(killed: value as bool),
+      ),
+      excludedPointer => ZorphyLens<MutantResult, Object?>(
+        path: excludedPointer,
+        get: (root) => root.excluded,
+        set: (root, value) => root.copyWith(excluded: value as bool),
+      ),
+      detailPointer => ZorphyLens<MutantResult, Object?>(
+        path: detailPointer,
+        get: (root) => root.detail,
+        set: (root, value) => root.copyWith(detail: value as String),
+      ),
+      blockedPointer => ZorphyLens<MutantResult, Object?>(
+        path: blockedPointer,
+        get: (root) => root.blocked,
+        set: (root, value) => root.copyWith(blocked: value as bool),
       ),
       _ => null,
     };
   }
 }
 
-abstract interface class SurvivorWireCopyWith {
-  SurvivorWire call({String? file, Object? line = _sentinel, String? mutator});
+abstract interface class MutantResultCopyWith {
+  MutantResult call({
+    String? file,
+    String? mutator,
+    Object? line = _sentinel,
+    bool? killed,
+    bool? excluded,
+    String? detail,
+    bool? blocked,
+  });
 }
 
-final class _SurvivorWireCopyWith implements SurvivorWireCopyWith {
-  const _SurvivorWireCopyWith(this._value);
+final class _MutantResultCopyWith implements MutantResultCopyWith {
+  const _MutantResultCopyWith(this._value);
 
-  final SurvivorWire _value;
+  final MutantResult _value;
 
   @override
-  SurvivorWire call({Object? file, Object? line = _sentinel, Object? mutator}) {
+  MutantResult call({
+    Object? file,
+    Object? mutator,
+    Object? line = _sentinel,
+    Object? killed,
+    Object? excluded,
+    Object? detail,
+    Object? blocked,
+  }) {
     _value;
-    return SurvivorWire.fromTrusted(
+    return MutantResult.fromTrusted(
       file: file == null ? _value.file : file as String,
+      mutator: mutator == null ? _value.mutator : mutator as String,
       line: _zorphyCopyWithIdentical(line, _sentinel)
           ? _value.line
           : line as int?,
-      mutator: mutator == null ? _value.mutator : mutator as String,
+      killed: killed == null ? _value.killed : killed as bool,
+      excluded: excluded == null ? _value.excluded : excluded as bool,
+      detail: detail == null ? _value.detail : detail as String,
+      blocked: blocked == null ? _value.blocked : blocked as bool,
     );
   }
 }
 
-class SurvivorWireMockData {
-  SurvivorWireMockData._();
+class MutantResultMockData {
+  MutantResultMockData._();
 
-  static SurvivorWire single({int seed = 0, int depth = 0}) {
-    return SurvivorWire.fromTrusted(
+  static MutantResult single({int seed = 0, int depth = 0}) {
+    return MutantResult.fromTrusted(
       file: 'file-${seed}',
-      line: seed % 97 + 844,
       mutator: 'mutator-${seed}',
+      line: seed % 97 + 844,
+      killed: (seed + 309) % 2 == 0,
+      excluded: seed.isEven,
+      detail: 'detail-${seed}',
+      blocked: seed.isEven,
     );
   }
 
-  static SurvivorWire? maybeSingle({int seed = 0, int depth = 0}) {
+  static MutantResult? maybeSingle({int seed = 0, int depth = 0}) {
     try {
       return single(seed: seed, depth: depth);
     } on UnsupportedError {
@@ -235,95 +348,53 @@ class SurvivorWireMockData {
     }
   }
 
-  static List<SurvivorWire> list({int count = 10}) {
-    return List<SurvivorWire>.generate(count, (index) => single(seed: index));
+  static List<MutantResult> list({int count = 10}) {
+    return List<MutantResult>.generate(count, (index) => single(seed: index));
   }
 }
 
-final class MutationSummary
+final class MutationGrade
     implements ZorphyValueBase, ZorphyBoundedWireEncodable {
-  MutationSummary.fromTrusted({
-    required this.passed,
-    required this.total,
-    required this.killed,
-    required this.excluded,
-    required this.blocked,
-    required this.survived,
+  MutationGrade.fromTrusted({
+    required List<MutantResult> mutants,
     required List<String> zeroMutantFiles,
-    required List<SurvivorWire> survivors,
-  }) : zeroMutantFiles = List<String>.unmodifiable(zeroMutantFiles),
-       survivors = List<SurvivorWire>.unmodifiable(survivors);
+  }) : mutants = List<MutantResult>.unmodifiable(mutants),
+       zeroMutantFiles = List<String>.unmodifiable(zeroMutantFiles);
 
-  final bool passed;
-
-  final int total;
-
-  final int killed;
-
-  final int excluded;
-
-  final int blocked;
-
-  final int survived;
+  final List<MutantResult> mutants;
 
   final List<String> zeroMutantFiles;
 
-  final List<SurvivorWire> survivors;
+  static const MutationGradeLenses lenses = MutationGradeLenses();
 
-  static const MutationSummaryLenses lenses = MutationSummaryLenses();
+  static const ZorphyValueDescriptor<MutationGrade> descriptor =
+      _MutationGradeDescriptor._();
 
-  static const ZorphyValueDescriptor<MutationSummary> descriptor =
-      _MutationSummaryDescriptor._();
-
-  static const String passedPointer = '/passed';
-
-  static const String totalPointer = '/total';
-
-  static const String killedPointer = '/killed';
-
-  static const String excludedPointer = '/excluded';
-
-  static const String blockedPointer = '/blocked';
-
-  static const String survivedPointer = '/survived';
+  static const String mutantsPointer = '/mutants';
 
   static const String zeroMutantFilesPointer = '/zeroMutantFiles';
 
-  static const String survivorsPointer = '/survivors';
-
-  MutationSummaryCopyWith get copyWith => _MutationSummaryCopyWith(this);
+  MutationGradeCopyWith get copyWith => _MutationGradeCopyWith(this);
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is MutationSummary &&
-        this.passed == other.passed &&
-        this.total == other.total &&
-        this.killed == other.killed &&
-        this.excluded == other.excluded &&
-        this.blocked == other.blocked &&
-        this.survived == other.survived &&
-        ZorphyCollections.equals(this.zeroMutantFiles, other.zeroMutantFiles) &&
-        ZorphyCollections.equals(this.survivors, other.survivors);
+    return other is MutationGrade &&
+        ZorphyCollections.equals(this.mutants, other.mutants) &&
+        ZorphyCollections.equals(this.zeroMutantFiles, other.zeroMutantFiles);
   }
 
   @override
   int get hashCode => Object.hashAll([
-    passed,
-    total,
-    killed,
-    excluded,
-    blocked,
-    survived,
+    ZorphyCollections.hash(mutants),
     ZorphyCollections.hash(zeroMutantFiles),
-    ZorphyCollections.hash(survivors),
   ]);
 
   @override
   String toString() =>
-      'MutationSummary(passed: ${passed}, total: ${total}, killed: ${killed}, excluded: ${excluded}, blocked: ${blocked}, survived: ${survived}, zeroMutantFiles: ${zeroMutantFiles}, survivors: ${survivors})';
+      'MutationGrade(mutants: ${mutants}, zeroMutantFiles: ${zeroMutantFiles})';
 
-  static ZorphyBoundaryResult<MutationSummary> fromWire(
+  static ZorphyBoundaryResult<MutationGrade> fromWire(
     Map<String, Object?> raw, {
     ZorphyWireMode mode = ZorphyWireMode.tolerant,
     int depth = 0,
@@ -355,8 +426,8 @@ final class MutationSummary
       rawMap = Map<String, Object?>.of(rawMap)..remove('schemaVersion');
     }
     if (depth > maxDepth) {
-      return BoundaryErr<MutationSummary>(
-        targetType: 'MutationSummary',
+      return BoundaryErr<MutationGrade>(
+        targetType: 'MutationGrade',
         violations: <FieldViolation>[
           FieldViolation(
             path: '',
@@ -369,16 +440,7 @@ final class MutationSummary
     }
     if (mode == ZorphyWireMode.strict) {
       for (final key in rawMap.keys) {
-        if (!<String>{
-          'passed',
-          'total',
-          'killed',
-          'excluded',
-          'blocked',
-          'survived',
-          'zeroMutantFiles',
-          'survivors',
-        }.contains(key)) {
+        if (!<String>{'mutants', 'zeroMutantFiles'}.contains(key)) {
           violations.add(
             FieldViolation(
               path: '/${ZorphyPatchWire.pointerToken(key)}',
@@ -390,38 +452,34 @@ final class MutationSummary
         }
       }
     }
-    final Object? raw_passed = rawMap['passed'];
-    final bool? _passed = _boundaryAs<bool>(
-      raw_passed,
-      passedPointer,
-      violations,
-    );
-    final Object? raw_total = rawMap['total'];
-    final int? _total = _boundaryAs<int>(raw_total, totalPointer, violations);
-    final Object? raw_killed = rawMap['killed'];
-    final int? _killed = _boundaryAs<int>(
-      raw_killed,
-      killedPointer,
-      violations,
-    );
-    final Object? raw_excluded = rawMap['excluded'];
-    final int? _excluded = _boundaryAs<int>(
-      raw_excluded,
-      excludedPointer,
-      violations,
-    );
-    final Object? raw_blocked = rawMap['blocked'];
-    final int? _blocked = _boundaryAs<int>(
-      raw_blocked,
-      blockedPointer,
-      violations,
-    );
-    final Object? raw_survived = rawMap['survived'];
-    final int? _survived = _boundaryAs<int>(
-      raw_survived,
-      survivedPointer,
-      violations,
-    );
+    final Object? raw_mutants = rawMap['mutants'];
+    List<MutantResult>? _mutants;
+    final list_mutants = _boundaryList(raw_mutants, mutantsPointer, violations);
+    if (list_mutants != null) {
+      final decoded_mutants = <MutantResult>[];
+      for (var i = 0; i < list_mutants.length; i++) {
+        final path_mutants = mutantsPointer + '[$i]';
+        final element_mutants = _boundaryObject(
+          list_mutants[i],
+          path_mutants,
+          violations,
+        );
+        if (element_mutants != null) {
+          MutantResult.fromWire(
+            element_mutants,
+            mode: mode,
+            depth: depth + 1,
+            maxDepth: maxDepth,
+          ).fold(
+            (value) => decoded_mutants.add(value),
+            (error) => violations.addAll(
+              _boundaryPrefix(error.violations, path_mutants),
+            ),
+          );
+        }
+      }
+      _mutants = decoded_mutants;
+    }
     final Object? raw_zeroMutantFiles = rawMap['zeroMutantFiles'];
     List<String>? _zeroMutantFiles;
     final list_zeroMutantFiles = _boundaryList(
@@ -444,54 +502,16 @@ final class MutationSummary
       }
       _zeroMutantFiles = decoded_zeroMutantFiles;
     }
-    final Object? raw_survivors = rawMap['survivors'];
-    List<SurvivorWire>? _survivors;
-    final list_survivors = _boundaryList(
-      raw_survivors,
-      survivorsPointer,
-      violations,
-    );
-    if (list_survivors != null) {
-      final decoded_survivors = <SurvivorWire>[];
-      for (var i = 0; i < list_survivors.length; i++) {
-        final path_survivors = survivorsPointer + '[$i]';
-        final element_survivors = _boundaryObject(
-          list_survivors[i],
-          path_survivors,
-          violations,
-        );
-        if (element_survivors != null) {
-          SurvivorWire.fromWire(
-            element_survivors,
-            mode: mode,
-            depth: depth + 1,
-            maxDepth: maxDepth,
-          ).fold(
-            (value) => decoded_survivors.add(value),
-            (error) => violations.addAll(
-              _boundaryPrefix(error.violations, path_survivors),
-            ),
-          );
-        }
-      }
-      _survivors = decoded_survivors;
-    }
     if (violations.isNotEmpty) {
-      return BoundaryErr<MutationSummary>(
-        targetType: 'MutationSummary',
+      return BoundaryErr<MutationGrade>(
+        targetType: 'MutationGrade',
         violations: violations,
       );
     }
-    return BoundaryOk<MutationSummary>(
-      MutationSummary.fromTrusted(
-        passed: _passed!,
-        total: _total!,
-        killed: _killed!,
-        excluded: _excluded!,
-        blocked: _blocked!,
-        survived: _survived!,
+    return BoundaryOk<MutationGrade>(
+      MutationGrade.fromTrusted(
+        mutants: _mutants!,
         zeroMutantFiles: _zeroMutantFiles!,
-        survivors: _survivors!,
       ),
     );
   }
@@ -499,159 +519,94 @@ final class MutationSummary
   Map<String, Object?> toWire({int depth = 0, int maxDepth = 64}) {
     if (depth > maxDepth) {
       throw StateError(
-        'max_depth_exceeded: depth $depth > maxDepth $maxDepth while encoding MutationSummary',
+        'max_depth_exceeded: depth $depth > maxDepth $maxDepth while encoding MutationGrade',
       );
     }
     final map = <String, Object?>{};
-    map['passed'] = this.passed;
-    map['total'] = this.total;
-    map['killed'] = this.killed;
-    map['excluded'] = this.excluded;
-    map['blocked'] = this.blocked;
-    map['survived'] = this.survived;
-    map['zeroMutantFiles'] = this.zeroMutantFiles;
-    map['survivors'] = this.survivors
+    map['mutants'] = this.mutants
         .map((e) => e.toWire(depth: depth + 1, maxDepth: maxDepth))
         .toList();
+    map['zeroMutantFiles'] = this.zeroMutantFiles;
     return map;
   }
 
-  static ZorphyBoundaryResult<MutationSummary> fromJson(
+  static ZorphyBoundaryResult<MutationGrade> fromJson(
     Map<String, dynamic> json,
   ) {
-    return MutationSummary.fromWire(json);
+    return MutationGrade.fromWire(json);
   }
 
   Map<String, dynamic> toJson() {
     return toWire();
   }
 
-  /// Resolves a JSON Pointer into a [ZorphyLens] over [MutationSummary].
+  /// Resolves a JSON Pointer into a [ZorphyLens] over [MutationGrade].
   ///
   /// One switch step per segment, so a pointer costs O(depth)
   /// — no regex, no mirrors, no reflective lookup.
   ///
   /// A pointer this node does not carry answers `null`.
-  static ZorphyLens<MutationSummary, Object?>? resolvePath(String pointer) {
+  static ZorphyLens<MutationGrade, Object?>? resolvePath(String pointer) {
     return switch (pointer) {
-      passedPointer => ZorphyLens<MutationSummary, Object?>(
-        path: passedPointer,
-        get: (root) => root.passed,
-        set: (root, value) => root.copyWith(passed: value as bool),
+      mutantsPointer => ZorphyLens<MutationGrade, Object?>(
+        path: mutantsPointer,
+        get: (root) => root.mutants,
+        set: (root, value) =>
+            root.copyWith(mutants: value as List<MutantResult>),
       ),
-      totalPointer => ZorphyLens<MutationSummary, Object?>(
-        path: totalPointer,
-        get: (root) => root.total,
-        set: (root, value) => root.copyWith(total: value as int),
-      ),
-      killedPointer => ZorphyLens<MutationSummary, Object?>(
-        path: killedPointer,
-        get: (root) => root.killed,
-        set: (root, value) => root.copyWith(killed: value as int),
-      ),
-      excludedPointer => ZorphyLens<MutationSummary, Object?>(
-        path: excludedPointer,
-        get: (root) => root.excluded,
-        set: (root, value) => root.copyWith(excluded: value as int),
-      ),
-      blockedPointer => ZorphyLens<MutationSummary, Object?>(
-        path: blockedPointer,
-        get: (root) => root.blocked,
-        set: (root, value) => root.copyWith(blocked: value as int),
-      ),
-      survivedPointer => ZorphyLens<MutationSummary, Object?>(
-        path: survivedPointer,
-        get: (root) => root.survived,
-        set: (root, value) => root.copyWith(survived: value as int),
-      ),
-      zeroMutantFilesPointer => ZorphyLens<MutationSummary, Object?>(
+      zeroMutantFilesPointer => ZorphyLens<MutationGrade, Object?>(
         path: zeroMutantFilesPointer,
         get: (root) => root.zeroMutantFiles,
         set: (root, value) =>
             root.copyWith(zeroMutantFiles: value as List<String>),
-      ),
-      survivorsPointer => ZorphyLens<MutationSummary, Object?>(
-        path: survivorsPointer,
-        get: (root) => root.survivors,
-        set: (root, value) =>
-            root.copyWith(survivors: value as List<SurvivorWire>),
       ),
       _ => null,
     };
   }
 }
 
-abstract interface class MutationSummaryCopyWith {
-  MutationSummary call({
-    bool? passed,
-    int? total,
-    int? killed,
-    int? excluded,
-    int? blocked,
-    int? survived,
+abstract interface class MutationGradeCopyWith {
+  MutationGrade call({
+    List<MutantResult>? mutants,
     List<String>? zeroMutantFiles,
-    List<SurvivorWire>? survivors,
   });
 }
 
-final class _MutationSummaryCopyWith implements MutationSummaryCopyWith {
-  const _MutationSummaryCopyWith(this._value);
+final class _MutationGradeCopyWith implements MutationGradeCopyWith {
+  const _MutationGradeCopyWith(this._value);
 
-  final MutationSummary _value;
+  final MutationGrade _value;
 
   @override
-  MutationSummary call({
-    Object? passed,
-    Object? total,
-    Object? killed,
-    Object? excluded,
-    Object? blocked,
-    Object? survived,
-    Object? zeroMutantFiles,
-    Object? survivors,
-  }) {
+  MutationGrade call({Object? mutants, Object? zeroMutantFiles}) {
     _value;
-    return MutationSummary.fromTrusted(
-      passed: passed == null ? _value.passed : passed as bool,
-      total: total == null ? _value.total : total as int,
-      killed: killed == null ? _value.killed : killed as int,
-      excluded: excluded == null ? _value.excluded : excluded as int,
-      blocked: blocked == null ? _value.blocked : blocked as int,
-      survived: survived == null ? _value.survived : survived as int,
+    return MutationGrade.fromTrusted(
+      mutants: mutants == null ? _value.mutants : mutants as List<MutantResult>,
       zeroMutantFiles: zeroMutantFiles == null
           ? _value.zeroMutantFiles
           : zeroMutantFiles as List<String>,
-      survivors: survivors == null
-          ? _value.survivors
-          : survivors as List<SurvivorWire>,
     );
   }
 }
 
-class MutationSummaryMockData {
-  MutationSummaryMockData._();
+class MutationGradeMockData {
+  MutationGradeMockData._();
 
-  static MutationSummary single({int seed = 0, int depth = 0}) {
+  static MutationGrade single({int seed = 0, int depth = 0}) {
     if (depth > 8) {
       throw UnsupportedError(
-        'MutationSummaryMockData cannot seed a cyclic contract graph: the nested chain is deeper than 8 levels',
+        'MutationGradeMockData cannot seed a cyclic contract graph: the nested chain is deeper than 8 levels',
       );
     }
-    return MutationSummary.fromTrusted(
-      passed: seed.isEven,
-      total: seed % 97 + 828,
-      killed: seed % 97 + 309,
-      excluded: seed % 97 + 26,
-      blocked: seed % 97 + 244,
-      survived: seed % 97 + 818,
-      zeroMutantFiles: ['zeromutantfiles-${seed}'],
-      survivors: [
-        ?SurvivorWireMockData.maybeSingle(seed: seed, depth: depth + 1),
+    return MutationGrade.fromTrusted(
+      mutants: [
+        ?MutantResultMockData.maybeSingle(seed: seed, depth: depth + 1),
       ],
+      zeroMutantFiles: ['zeromutantfiles-${seed}'],
     );
   }
 
-  static MutationSummary? maybeSingle({int seed = 0, int depth = 0}) {
+  static MutationGrade? maybeSingle({int seed = 0, int depth = 0}) {
     try {
       return single(seed: seed, depth: depth);
     } on UnsupportedError {
@@ -659,11 +614,8 @@ class MutationSummaryMockData {
     }
   }
 
-  static List<MutationSummary> list({int count = 10}) {
-    return List<MutationSummary>.generate(
-      count,
-      (index) => single(seed: index),
-    );
+  static List<MutationGrade> list({int count = 10}) {
+    return List<MutationGrade>.generate(count, (index) => single(seed: index));
   }
 }
 
@@ -745,395 +697,360 @@ List<Object?>? _boundaryList(
   return null;
 }
 
-/// Typed lenses over [SurvivorWire] — one per writable field.
+/// Typed lenses over [MutantResult] — one per writable field.
 ///
 /// Compose with `then` to reach a nested value:
-/// `SurvivorWire.lenses.<field>.then(<Nested>.lenses.<leaf>)`.
-final class SurvivorWireLenses {
-  const SurvivorWireLenses();
+/// `MutantResult.lenses.<field>.then(<Nested>.lenses.<leaf>)`.
+final class MutantResultLenses {
+  const MutantResultLenses();
 
-  ZorphyLens<SurvivorWire, String> get file =>
-      const ZorphyLens<SurvivorWire, String>(
-        path: SurvivorWire.filePointer,
+  ZorphyLens<MutantResult, String> get file =>
+      const ZorphyLens<MutantResult, String>(
+        path: MutantResult.filePointer,
         get: _getFile,
         set: _setFile,
       );
 
-  static String _getFile(SurvivorWire root) => root.file;
+  static String _getFile(MutantResult root) => root.file;
 
-  static SurvivorWire _setFile(SurvivorWire root, String value) =>
+  static MutantResult _setFile(MutantResult root, String value) =>
       root.copyWith(file: value);
 
-  ZorphyLens<SurvivorWire, int?> get line =>
-      const ZorphyLens<SurvivorWire, int?>(
-        path: SurvivorWire.linePointer,
-        get: _getLine,
-        set: _setLine,
-      );
-
-  static int? _getLine(SurvivorWire root) => root.line;
-
-  static SurvivorWire _setLine(SurvivorWire root, int? value) =>
-      root.copyWith(line: value);
-
-  ZorphyLens<SurvivorWire, String> get mutator =>
-      const ZorphyLens<SurvivorWire, String>(
-        path: SurvivorWire.mutatorPointer,
+  ZorphyLens<MutantResult, String> get mutator =>
+      const ZorphyLens<MutantResult, String>(
+        path: MutantResult.mutatorPointer,
         get: _getMutator,
         set: _setMutator,
       );
 
-  static String _getMutator(SurvivorWire root) => root.mutator;
+  static String _getMutator(MutantResult root) => root.mutator;
 
-  static SurvivorWire _setMutator(SurvivorWire root, String value) =>
+  static MutantResult _setMutator(MutantResult root, String value) =>
       root.copyWith(mutator: value);
-}
 
-/// Typed lenses over [MutationSummary] — one per writable field.
-///
-/// Compose with `then` to reach a nested value:
-/// `MutationSummary.lenses.<field>.then(<Nested>.lenses.<leaf>)`.
-final class MutationSummaryLenses {
-  const MutationSummaryLenses();
-
-  ZorphyLens<MutationSummary, bool> get passed =>
-      const ZorphyLens<MutationSummary, bool>(
-        path: MutationSummary.passedPointer,
-        get: _getPassed,
-        set: _setPassed,
+  ZorphyLens<MutantResult, int?> get line =>
+      const ZorphyLens<MutantResult, int?>(
+        path: MutantResult.linePointer,
+        get: _getLine,
+        set: _setLine,
       );
 
-  static bool _getPassed(MutationSummary root) => root.passed;
+  static int? _getLine(MutantResult root) => root.line;
 
-  static MutationSummary _setPassed(MutationSummary root, bool value) =>
-      root.copyWith(passed: value);
+  static MutantResult _setLine(MutantResult root, int? value) =>
+      root.copyWith(line: value);
 
-  ZorphyLens<MutationSummary, int> get total =>
-      const ZorphyLens<MutationSummary, int>(
-        path: MutationSummary.totalPointer,
-        get: _getTotal,
-        set: _setTotal,
-      );
-
-  static int _getTotal(MutationSummary root) => root.total;
-
-  static MutationSummary _setTotal(MutationSummary root, int value) =>
-      root.copyWith(total: value);
-
-  ZorphyLens<MutationSummary, int> get killed =>
-      const ZorphyLens<MutationSummary, int>(
-        path: MutationSummary.killedPointer,
+  ZorphyLens<MutantResult, bool> get killed =>
+      const ZorphyLens<MutantResult, bool>(
+        path: MutantResult.killedPointer,
         get: _getKilled,
         set: _setKilled,
       );
 
-  static int _getKilled(MutationSummary root) => root.killed;
+  static bool _getKilled(MutantResult root) => root.killed;
 
-  static MutationSummary _setKilled(MutationSummary root, int value) =>
+  static MutantResult _setKilled(MutantResult root, bool value) =>
       root.copyWith(killed: value);
 
-  ZorphyLens<MutationSummary, int> get excluded =>
-      const ZorphyLens<MutationSummary, int>(
-        path: MutationSummary.excludedPointer,
+  ZorphyLens<MutantResult, bool> get excluded =>
+      const ZorphyLens<MutantResult, bool>(
+        path: MutantResult.excludedPointer,
         get: _getExcluded,
         set: _setExcluded,
       );
 
-  static int _getExcluded(MutationSummary root) => root.excluded;
+  static bool _getExcluded(MutantResult root) => root.excluded;
 
-  static MutationSummary _setExcluded(MutationSummary root, int value) =>
+  static MutantResult _setExcluded(MutantResult root, bool value) =>
       root.copyWith(excluded: value);
 
-  ZorphyLens<MutationSummary, int> get blocked =>
-      const ZorphyLens<MutationSummary, int>(
-        path: MutationSummary.blockedPointer,
+  ZorphyLens<MutantResult, String> get detail =>
+      const ZorphyLens<MutantResult, String>(
+        path: MutantResult.detailPointer,
+        get: _getDetail,
+        set: _setDetail,
+      );
+
+  static String _getDetail(MutantResult root) => root.detail;
+
+  static MutantResult _setDetail(MutantResult root, String value) =>
+      root.copyWith(detail: value);
+
+  ZorphyLens<MutantResult, bool> get blocked =>
+      const ZorphyLens<MutantResult, bool>(
+        path: MutantResult.blockedPointer,
         get: _getBlocked,
         set: _setBlocked,
       );
 
-  static int _getBlocked(MutationSummary root) => root.blocked;
+  static bool _getBlocked(MutantResult root) => root.blocked;
 
-  static MutationSummary _setBlocked(MutationSummary root, int value) =>
+  static MutantResult _setBlocked(MutantResult root, bool value) =>
       root.copyWith(blocked: value);
+}
 
-  ZorphyLens<MutationSummary, int> get survived =>
-      const ZorphyLens<MutationSummary, int>(
-        path: MutationSummary.survivedPointer,
-        get: _getSurvived,
-        set: _setSurvived,
+/// Typed lenses over [MutationGrade] — one per writable field.
+///
+/// Compose with `then` to reach a nested value:
+/// `MutationGrade.lenses.<field>.then(<Nested>.lenses.<leaf>)`.
+final class MutationGradeLenses {
+  const MutationGradeLenses();
+
+  ZorphyLens<MutationGrade, List<MutantResult>> get mutants =>
+      const ZorphyLens<MutationGrade, List<MutantResult>>(
+        path: MutationGrade.mutantsPointer,
+        get: _getMutants,
+        set: _setMutants,
       );
 
-  static int _getSurvived(MutationSummary root) => root.survived;
+  static List<MutantResult> _getMutants(MutationGrade root) => root.mutants;
 
-  static MutationSummary _setSurvived(MutationSummary root, int value) =>
-      root.copyWith(survived: value);
+  static MutationGrade _setMutants(
+    MutationGrade root,
+    List<MutantResult> value,
+  ) => root.copyWith(mutants: value);
 
-  ZorphyLens<MutationSummary, List<String>> get zeroMutantFiles =>
-      const ZorphyLens<MutationSummary, List<String>>(
-        path: MutationSummary.zeroMutantFilesPointer,
+  ZorphyLens<MutationGrade, List<String>> get zeroMutantFiles =>
+      const ZorphyLens<MutationGrade, List<String>>(
+        path: MutationGrade.zeroMutantFilesPointer,
         get: _getZeroMutantFiles,
         set: _setZeroMutantFiles,
       );
 
-  static List<String> _getZeroMutantFiles(MutationSummary root) =>
+  static List<String> _getZeroMutantFiles(MutationGrade root) =>
       root.zeroMutantFiles;
 
-  static MutationSummary _setZeroMutantFiles(
-    MutationSummary root,
+  static MutationGrade _setZeroMutantFiles(
+    MutationGrade root,
     List<String> value,
   ) => root.copyWith(zeroMutantFiles: value);
-
-  ZorphyLens<MutationSummary, List<SurvivorWire>> get survivors =>
-      const ZorphyLens<MutationSummary, List<SurvivorWire>>(
-        path: MutationSummary.survivorsPointer,
-        get: _getSurvivors,
-        set: _setSurvivors,
-      );
-
-  static List<SurvivorWire> _getSurvivors(MutationSummary root) =>
-      root.survivors;
-
-  static MutationSummary _setSurvivors(
-    MutationSummary root,
-    List<SurvivorWire> value,
-  ) => root.copyWith(survivors: value);
 }
 
-/// Typed field descriptors over [SurvivorWire] — one
+/// Typed field descriptors over [MutantResult] — one
 /// `ZorphyField` per payload field, inherited fields
 /// included (issue #247).
 ///
 /// Query with the predicate methods, sort with `asc` /
 /// `desc`, resolve wire pointers through
-/// `SurvivorWireFields.all`.
-abstract final class SurvivorWireFields {
-  static const ZorphyField<SurvivorWire, String> file =
-      ZorphyField<SurvivorWire, String>(
+/// `MutantResultFields.all`.
+abstract final class MutantResultFields {
+  static const ZorphyField<MutantResult, String> file =
+      ZorphyField<MutantResult, String>(
         name: 'file',
         jsonKey: 'file',
-        pointer: SurvivorWire.filePointer,
+        pointer: MutantResult.filePointer,
         get: _getFile,
         set: _setFile,
       );
 
-  static const ZorphyField<SurvivorWire, int?> line =
-      ZorphyField<SurvivorWire, int?>(
-        name: 'line',
-        jsonKey: 'line',
-        pointer: SurvivorWire.linePointer,
-        get: _getLine,
-        set: _setLine,
-      );
-
-  static const ZorphyField<SurvivorWire, String> mutator =
-      ZorphyField<SurvivorWire, String>(
+  static const ZorphyField<MutantResult, String> mutator =
+      ZorphyField<MutantResult, String>(
         name: 'mutator',
         jsonKey: 'mutator',
-        pointer: SurvivorWire.mutatorPointer,
+        pointer: MutantResult.mutatorPointer,
         get: _getMutator,
         set: _setMutator,
       );
 
-  static final List<ZorphyField<SurvivorWire, Object?>> all = List.unmodifiable(
-    [file.asObject, line.asObject, mutator.asObject],
+  static const ZorphyField<MutantResult, int?> line =
+      ZorphyField<MutantResult, int?>(
+        name: 'line',
+        jsonKey: 'line',
+        pointer: MutantResult.linePointer,
+        get: _getLine,
+        set: _setLine,
+      );
+
+  static const ZorphyField<MutantResult, bool> killed =
+      ZorphyField<MutantResult, bool>(
+        name: 'killed',
+        jsonKey: 'killed',
+        pointer: MutantResult.killedPointer,
+        get: _getKilled,
+        set: _setKilled,
+      );
+
+  static const ZorphyField<MutantResult, bool> excluded =
+      ZorphyField<MutantResult, bool>(
+        name: 'excluded',
+        jsonKey: 'excluded',
+        pointer: MutantResult.excludedPointer,
+        get: _getExcluded,
+        set: _setExcluded,
+      );
+
+  static const ZorphyField<MutantResult, String> detail =
+      ZorphyField<MutantResult, String>(
+        name: 'detail',
+        jsonKey: 'detail',
+        pointer: MutantResult.detailPointer,
+        get: _getDetail,
+        set: _setDetail,
+      );
+
+  static const ZorphyField<MutantResult, bool> blocked =
+      ZorphyField<MutantResult, bool>(
+        name: 'blocked',
+        jsonKey: 'blocked',
+        pointer: MutantResult.blockedPointer,
+        get: _getBlocked,
+        set: _setBlocked,
+      );
+
+  static final List<ZorphyField<MutantResult, Object?>> all = List.unmodifiable(
+    [
+      file.asObject,
+      mutator.asObject,
+      line.asObject,
+      killed.asObject,
+      excluded.asObject,
+      detail.asObject,
+      blocked.asObject,
+    ],
   );
 
-  static String _getFile(SurvivorWire root) => root.file;
+  static String _getFile(MutantResult root) => root.file;
 
-  static SurvivorWire _setFile(SurvivorWire root, String value) =>
+  static MutantResult _setFile(MutantResult root, String value) =>
       root.copyWith(file: value);
 
-  static int? _getLine(SurvivorWire root) => root.line;
+  static String _getMutator(MutantResult root) => root.mutator;
 
-  static SurvivorWire _setLine(SurvivorWire root, int? value) =>
+  static MutantResult _setMutator(MutantResult root, String value) =>
+      root.copyWith(mutator: value);
+
+  static int? _getLine(MutantResult root) => root.line;
+
+  static MutantResult _setLine(MutantResult root, int? value) =>
       root.copyWith(line: value);
 
-  static String _getMutator(SurvivorWire root) => root.mutator;
+  static bool _getKilled(MutantResult root) => root.killed;
 
-  static SurvivorWire _setMutator(SurvivorWire root, String value) =>
-      root.copyWith(mutator: value);
+  static MutantResult _setKilled(MutantResult root, bool value) =>
+      root.copyWith(killed: value);
+
+  static bool _getExcluded(MutantResult root) => root.excluded;
+
+  static MutantResult _setExcluded(MutantResult root, bool value) =>
+      root.copyWith(excluded: value);
+
+  static String _getDetail(MutantResult root) => root.detail;
+
+  static MutantResult _setDetail(MutantResult root, String value) =>
+      root.copyWith(detail: value);
+
+  static bool _getBlocked(MutantResult root) => root.blocked;
+
+  static MutantResult _setBlocked(MutantResult root, bool value) =>
+      root.copyWith(blocked: value);
 }
 
-/// Typed field descriptors over [MutationSummary] — one
+/// Typed field descriptors over [MutationGrade] — one
 /// `ZorphyField` per payload field, inherited fields
 /// included (issue #247).
 ///
 /// Query with the predicate methods, sort with `asc` /
 /// `desc`, resolve wire pointers through
-/// `MutationSummaryFields.all`.
-abstract final class MutationSummaryFields {
-  static const ZorphyField<MutationSummary, bool> passed =
-      ZorphyField<MutationSummary, bool>(
-        name: 'passed',
-        jsonKey: 'passed',
-        pointer: MutationSummary.passedPointer,
-        get: _getPassed,
-        set: _setPassed,
+/// `MutationGradeFields.all`.
+abstract final class MutationGradeFields {
+  static const ZorphyField<MutationGrade, List<MutantResult>> mutants =
+      ZorphyField<MutationGrade, List<MutantResult>>(
+        name: 'mutants',
+        jsonKey: 'mutants',
+        pointer: MutationGrade.mutantsPointer,
+        get: _getMutants,
+        set: _setMutants,
       );
 
-  static const ZorphyField<MutationSummary, int> total =
-      ZorphyField<MutationSummary, int>(
-        name: 'total',
-        jsonKey: 'total',
-        pointer: MutationSummary.totalPointer,
-        get: _getTotal,
-        set: _setTotal,
-      );
-
-  static const ZorphyField<MutationSummary, int> killed =
-      ZorphyField<MutationSummary, int>(
-        name: 'killed',
-        jsonKey: 'killed',
-        pointer: MutationSummary.killedPointer,
-        get: _getKilled,
-        set: _setKilled,
-      );
-
-  static const ZorphyField<MutationSummary, int> excluded =
-      ZorphyField<MutationSummary, int>(
-        name: 'excluded',
-        jsonKey: 'excluded',
-        pointer: MutationSummary.excludedPointer,
-        get: _getExcluded,
-        set: _setExcluded,
-      );
-
-  static const ZorphyField<MutationSummary, int> blocked =
-      ZorphyField<MutationSummary, int>(
-        name: 'blocked',
-        jsonKey: 'blocked',
-        pointer: MutationSummary.blockedPointer,
-        get: _getBlocked,
-        set: _setBlocked,
-      );
-
-  static const ZorphyField<MutationSummary, int> survived =
-      ZorphyField<MutationSummary, int>(
-        name: 'survived',
-        jsonKey: 'survived',
-        pointer: MutationSummary.survivedPointer,
-        get: _getSurvived,
-        set: _setSurvived,
-      );
-
-  static const ZorphyField<MutationSummary, List<String>> zeroMutantFiles =
-      ZorphyField<MutationSummary, List<String>>(
+  static const ZorphyField<MutationGrade, List<String>> zeroMutantFiles =
+      ZorphyField<MutationGrade, List<String>>(
         name: 'zeroMutantFiles',
         jsonKey: 'zeroMutantFiles',
-        pointer: MutationSummary.zeroMutantFilesPointer,
+        pointer: MutationGrade.zeroMutantFilesPointer,
         get: _getZeroMutantFiles,
         set: _setZeroMutantFiles,
       );
 
-  static const ZorphyField<MutationSummary, List<SurvivorWire>> survivors =
-      ZorphyField<MutationSummary, List<SurvivorWire>>(
-        name: 'survivors',
-        jsonKey: 'survivors',
-        pointer: MutationSummary.survivorsPointer,
-        get: _getSurvivors,
-        set: _setSurvivors,
-      );
+  static final List<ZorphyField<MutationGrade, Object?>> all =
+      List.unmodifiable([mutants.asObject, zeroMutantFiles.asObject]);
 
-  static final List<ZorphyField<MutationSummary, Object?>> all =
-      List.unmodifiable([
-        passed.asObject,
-        total.asObject,
-        killed.asObject,
-        excluded.asObject,
-        blocked.asObject,
-        survived.asObject,
-        zeroMutantFiles.asObject,
-        survivors.asObject,
-      ]);
+  static List<MutantResult> _getMutants(MutationGrade root) => root.mutants;
 
-  static bool _getPassed(MutationSummary root) => root.passed;
+  static MutationGrade _setMutants(
+    MutationGrade root,
+    List<MutantResult> value,
+  ) => root.copyWith(mutants: value);
 
-  static MutationSummary _setPassed(MutationSummary root, bool value) =>
-      root.copyWith(passed: value);
-
-  static int _getTotal(MutationSummary root) => root.total;
-
-  static MutationSummary _setTotal(MutationSummary root, int value) =>
-      root.copyWith(total: value);
-
-  static int _getKilled(MutationSummary root) => root.killed;
-
-  static MutationSummary _setKilled(MutationSummary root, int value) =>
-      root.copyWith(killed: value);
-
-  static int _getExcluded(MutationSummary root) => root.excluded;
-
-  static MutationSummary _setExcluded(MutationSummary root, int value) =>
-      root.copyWith(excluded: value);
-
-  static int _getBlocked(MutationSummary root) => root.blocked;
-
-  static MutationSummary _setBlocked(MutationSummary root, int value) =>
-      root.copyWith(blocked: value);
-
-  static int _getSurvived(MutationSummary root) => root.survived;
-
-  static MutationSummary _setSurvived(MutationSummary root, int value) =>
-      root.copyWith(survived: value);
-
-  static List<String> _getZeroMutantFiles(MutationSummary root) =>
+  static List<String> _getZeroMutantFiles(MutationGrade root) =>
       root.zeroMutantFiles;
 
-  static MutationSummary _setZeroMutantFiles(
-    MutationSummary root,
+  static MutationGrade _setZeroMutantFiles(
+    MutationGrade root,
     List<String> value,
   ) => root.copyWith(zeroMutantFiles: value);
-
-  static List<SurvivorWire> _getSurvivors(MutationSummary root) =>
-      root.survivors;
-
-  static MutationSummary _setSurvivors(
-    MutationSummary root,
-    List<SurvivorWire> value,
-  ) => root.copyWith(survivors: value);
 }
 
-/// The reflection-free value descriptor for [SurvivorWire] (arrrrny/zorphy#1167).
-final class _SurvivorWireDescriptor
-    implements ZorphyValueDescriptor<SurvivorWire> {
-  const _SurvivorWireDescriptor._();
+/// The reflection-free value descriptor for [MutantResult] (arrrrny/zorphy#1167).
+final class _MutantResultDescriptor
+    implements ZorphyValueDescriptor<MutantResult> {
+  const _MutantResultDescriptor._();
 
   String get typeName {
-    return 'SurvivorWire';
+    return 'MutantResult';
   }
 
-  List<Field<SurvivorWire, Object?>> get fields {
+  List<Field<MutantResult, Object?>> get fields {
     return [
-      Field<SurvivorWire, Object?>(
+      Field<MutantResult, Object?>(
         'file',
         (entity) => entity.file,
         (entity, value) => entity.copyWith(file: value as String),
       ),
-      Field<SurvivorWire, Object?>(
-        'line',
-        (entity) => entity.line,
-        (entity, value) => entity.copyWith(line: value as int?),
-      ),
-      Field<SurvivorWire, Object?>(
+      Field<MutantResult, Object?>(
         'mutator',
         (entity) => entity.mutator,
         (entity, value) => entity.copyWith(mutator: value as String),
       ),
+      Field<MutantResult, Object?>(
+        'line',
+        (entity) => entity.line,
+        (entity, value) => entity.copyWith(line: value as int?),
+      ),
+      Field<MutantResult, Object?>(
+        'killed',
+        (entity) => entity.killed,
+        (entity, value) => entity.copyWith(killed: value as bool),
+      ),
+      Field<MutantResult, Object?>(
+        'excluded',
+        (entity) => entity.excluded,
+        (entity, value) => entity.copyWith(excluded: value as bool),
+      ),
+      Field<MutantResult, Object?>(
+        'detail',
+        (entity) => entity.detail,
+        (entity, value) => entity.copyWith(detail: value as String),
+      ),
+      Field<MutantResult, Object?>(
+        'blocked',
+        (entity) => entity.blocked,
+        (entity, value) => entity.copyWith(blocked: value as bool),
+      ),
     ];
   }
 
-  Map<String, Object?> toWire(SurvivorWire entity) {
+  Map<String, Object?> toWire(MutantResult entity) {
     return entity.toWire();
   }
 
-  ZorphyBoundaryResult<SurvivorWire> fromWire(
+  ZorphyBoundaryResult<MutantResult> fromWire(
     Map<String, Object?> raw, {
     ZorphyWireMode mode = ZorphyWireMode.tolerant,
   }) {
-    return SurvivorWire.fromWire(raw, mode: mode);
+    return MutantResult.fromWire(raw, mode: mode);
   }
 
-  Field<SurvivorWire, Object?>? fieldByPath(String jsonPointer) {
+  Field<MutantResult, Object?>? fieldByPath(String jsonPointer) {
     final name = jsonPointer.startsWith('/')
         ? jsonPointer.substring(1)
         : jsonPointer;
@@ -1144,74 +1061,44 @@ final class _SurvivorWireDescriptor
   }
 }
 
-/// The reflection-free value descriptor for [MutationSummary] (arrrrny/zorphy#1167).
-final class _MutationSummaryDescriptor
-    implements ZorphyValueDescriptor<MutationSummary> {
-  const _MutationSummaryDescriptor._();
+/// The reflection-free value descriptor for [MutationGrade] (arrrrny/zorphy#1167).
+final class _MutationGradeDescriptor
+    implements ZorphyValueDescriptor<MutationGrade> {
+  const _MutationGradeDescriptor._();
 
   String get typeName {
-    return 'MutationSummary';
+    return 'MutationGrade';
   }
 
-  List<Field<MutationSummary, Object?>> get fields {
+  List<Field<MutationGrade, Object?>> get fields {
     return [
-      Field<MutationSummary, Object?>(
-        'passed',
-        (entity) => entity.passed,
-        (entity, value) => entity.copyWith(passed: value as bool),
+      Field<MutationGrade, Object?>(
+        'mutants',
+        (entity) => entity.mutants,
+        (entity, value) =>
+            entity.copyWith(mutants: value as List<MutantResult>),
       ),
-      Field<MutationSummary, Object?>(
-        'total',
-        (entity) => entity.total,
-        (entity, value) => entity.copyWith(total: value as int),
-      ),
-      Field<MutationSummary, Object?>(
-        'killed',
-        (entity) => entity.killed,
-        (entity, value) => entity.copyWith(killed: value as int),
-      ),
-      Field<MutationSummary, Object?>(
-        'excluded',
-        (entity) => entity.excluded,
-        (entity, value) => entity.copyWith(excluded: value as int),
-      ),
-      Field<MutationSummary, Object?>(
-        'blocked',
-        (entity) => entity.blocked,
-        (entity, value) => entity.copyWith(blocked: value as int),
-      ),
-      Field<MutationSummary, Object?>(
-        'survived',
-        (entity) => entity.survived,
-        (entity, value) => entity.copyWith(survived: value as int),
-      ),
-      Field<MutationSummary, Object?>(
+      Field<MutationGrade, Object?>(
         'zeroMutantFiles',
         (entity) => entity.zeroMutantFiles,
         (entity, value) =>
             entity.copyWith(zeroMutantFiles: value as List<String>),
       ),
-      Field<MutationSummary, Object?>(
-        'survivors',
-        (entity) => entity.survivors,
-        (entity, value) =>
-            entity.copyWith(survivors: value as List<SurvivorWire>),
-      ),
     ];
   }
 
-  Map<String, Object?> toWire(MutationSummary entity) {
+  Map<String, Object?> toWire(MutationGrade entity) {
     return entity.toWire();
   }
 
-  ZorphyBoundaryResult<MutationSummary> fromWire(
+  ZorphyBoundaryResult<MutationGrade> fromWire(
     Map<String, Object?> raw, {
     ZorphyWireMode mode = ZorphyWireMode.tolerant,
   }) {
-    return MutationSummary.fromWire(raw, mode: mode);
+    return MutationGrade.fromWire(raw, mode: mode);
   }
 
-  Field<MutationSummary, Object?>? fieldByPath(String jsonPointer) {
+  Field<MutationGrade, Object?>? fieldByPath(String jsonPointer) {
     final name = jsonPointer.startsWith('/')
         ? jsonPointer.substring(1)
         : jsonPointer;

@@ -271,7 +271,7 @@ extension _GateCommandPackages1 on GateCommand {
           for (final file in packageFiles) _under(package.root, file),
         ];
         final listed = parsed.files.map(MutationScope.normalizePath).toSet();
-        graded = MutationGrade(
+        graded = MutationGrade.fromTrusted(
           mutants: parsed.grade.mutants,
           zeroMutantFiles: [
             for (final file in scoped)

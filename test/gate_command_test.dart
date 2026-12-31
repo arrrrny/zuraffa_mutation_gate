@@ -3955,7 +3955,8 @@ ${rows.join('\n')}
           .run(<String>['--report', report.path, '--json']);
 
       expect(code, 0);
-      expect(lines.join('\n'), contains('"total": 1'));
+      expect(lines.join('\n'), contains('"mutants"'));
+      expect(lines.join('\n'), contains('"killed": true'));
     });
 
     test('a failed evidence report names its survivors', () async {
@@ -4431,8 +4432,8 @@ Future<void> main() async {
         final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
         expect(document['skipped'], isTrue);
         expect(document['reason'], contains('shard 5/6 owns no files'));
-        expect(document['total'], 0);
-        expect(document['survived'], 0);
+        expect(document['mutants'], isEmpty);
+        expect(document['zeroMutantFiles'], isEmpty);
       },
     );
 
@@ -6762,8 +6763,8 @@ Future<void> main() async {
       final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
       expect(document['skipped'], isTrue);
       expect(document['reason'], contains('diff touches no scoped files'));
-      expect(document['total'], 0);
-      expect(document['survived'], 0);
+      expect(document['mutants'], isEmpty);
+      expect(document['zeroMutantFiles'], isEmpty);
     });
 
     test('an unresolvable base is a configuration error', () async {
@@ -7296,14 +7297,18 @@ Future<void> main() async {
 
       expect(code, 0);
       const verdict = <String, Object?>{
-        'passed': true,
-        'total': 1,
-        'killed': 1,
-        'excluded': 0,
-        'blocked': 0,
-        'survived': 0,
+        'mutants': [
+          <String, Object?>{
+            'file': 'lib/a.dart',
+            'line': 1,
+            'mutator': 'm',
+            'killed': true,
+            'excluded': false,
+            'detail': '',
+            'blocked': false,
+          },
+        ],
         'zeroMutantFiles': <String>[],
-        'survivors': <Object?>[],
       };
       expect(onlyDocument(lines), <String, Object?>{
         'packages': <Map<String, Object?>>[

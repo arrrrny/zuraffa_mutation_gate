@@ -425,7 +425,7 @@ extension _GateCommandMeasure on GateCommand {
                     JsonMutationReport.parse(source, origin: report.path),
                   )
                   .grade
-            : namespace.mapGrade(MutationGrade.parse(source));
+            : namespace.mapGrade(parseMutationGrade(source));
       } on FormatException catch (error) {
         stderr.writeln(
           'mutation_gate: measure — cannot grade ${report.path}: '

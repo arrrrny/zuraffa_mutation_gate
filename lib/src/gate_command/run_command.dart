@@ -4,7 +4,7 @@ extension _GateCommandRun1 on GateCommand {
   /// Parses mutant rows, or null when the document is not a report at all.
   MutationGrade? _tryRows(String source) {
     try {
-      return MutationGrade.parse(source);
+      return parseMutationGrade(source);
     } on FormatException {
       return null;
     }
@@ -410,7 +410,7 @@ extension _GateCommandRun4 on GateCommand {
     // tests in this package use.
     EvidenceGrade? evidence;
     try {
-      evidence = EvidenceGrade.parse(xunit);
+      evidence = parseEvidenceGrade(xunit);
     } on FormatException catch (error) {
       // A report that declares suite totals but cannot be read is malformed
       // evidence, never a row-graded pass: its rows are valid-looking by
@@ -570,7 +570,7 @@ extension _GateCommandRun4 on GateCommand {
     // No suite totals: the fixture row-grading path. A real engine report
     // carries totals (evidence path above) or is JSON (structured path in
     // _gradeStructured), both of which enforce INCOMPLETE; this fixture path
-    // keeps the original row verdict.
+    // keeps the original row verdict by default.
     if (options.flag('json')) {
       log(const JsonEncoder.withIndent('  ').convert(graded.toWire()));
     } else {

@@ -402,16 +402,16 @@ class CertificationEvidenceMockData {
 final class CertificationDecision
     implements ZorphyValueBase, ZorphyBoundedWireEncodable {
   const CertificationDecision.fromTrusted({
-    required this.shouldRun,
+    required this.run,
     required this.reason,
-    this.certifying,
+    this.evidence,
   });
 
-  final bool shouldRun;
+  final bool run;
 
   final String reason;
 
-  final CertificationEvidence? certifying;
+  final CertificationEvidence? evidence;
 
   static const CertificationDecisionLenses lenses =
       CertificationDecisionLenses();
@@ -419,11 +419,11 @@ final class CertificationDecision
   static const ZorphyValueDescriptor<CertificationDecision> descriptor =
       _CertificationDecisionDescriptor._();
 
-  static const String shouldRunPointer = '/run';
+  static const String runPointer = '/run';
 
   static const String reasonPointer = '/reason';
 
-  static const String certifyingPointer = '/evidence';
+  static const String evidencePointer = '/evidence';
 
   CertificationDecisionCopyWith get copyWith =>
       _CertificationDecisionCopyWith(this);
@@ -432,17 +432,17 @@ final class CertificationDecision
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is CertificationDecision &&
-        this.shouldRun == other.shouldRun &&
+        this.run == other.run &&
         this.reason == other.reason &&
-        this.certifying == other.certifying;
+        this.evidence == other.evidence;
   }
 
   @override
-  int get hashCode => Object.hashAll([shouldRun, reason, certifying]);
+  int get hashCode => Object.hashAll([run, reason, evidence]);
 
   @override
   String toString() =>
-      'CertificationDecision(shouldRun: ${shouldRun}, reason: ${reason}, certifying: ${certifying})';
+      'CertificationDecision(run: ${run}, reason: ${reason}, evidence: ${evidence})';
 
   static ZorphyBoundaryResult<CertificationDecision> fromWire(
     Map<String, Object?> raw, {
@@ -502,38 +502,34 @@ final class CertificationDecision
         }
       }
     }
-    final Object? raw_shouldRun = rawMap['run'];
-    final bool? _shouldRun = _boundaryAs<bool>(
-      raw_shouldRun,
-      shouldRunPointer,
-      violations,
-    );
+    final Object? raw_run = rawMap['run'];
+    final bool? _run = _boundaryAs<bool>(raw_run, runPointer, violations);
     final Object? raw_reason = rawMap['reason'];
     final String? _reason = _boundaryAs<String>(
       raw_reason,
       reasonPointer,
       violations,
     );
-    final Object? raw_certifying = rawMap['evidence'];
-    CertificationEvidence? _certifying;
-    if (raw_certifying != null) {
-      final map_certifying = _boundaryObject(
-        raw_certifying,
-        certifyingPointer,
+    final Object? raw_evidence = rawMap['evidence'];
+    CertificationEvidence? _evidence;
+    if (raw_evidence != null) {
+      final map_evidence = _boundaryObject(
+        raw_evidence,
+        evidencePointer,
         violations,
       );
-      if (map_certifying != null) {
+      if (map_evidence != null) {
         CertificationEvidence.fromWire(
-          map_certifying,
+          map_evidence,
           mode: mode,
           depth: depth + 1,
           maxDepth: maxDepth,
         ).fold(
           (value) {
-            _certifying = value;
+            _evidence = value;
           },
           (error) => violations.addAll(
-            _boundaryPrefix(error.violations, certifyingPointer),
+            _boundaryPrefix(error.violations, evidencePointer),
           ),
         );
       }
@@ -546,9 +542,9 @@ final class CertificationDecision
     }
     return BoundaryOk<CertificationDecision>(
       CertificationDecision.fromTrusted(
-        shouldRun: _shouldRun!,
+        run: _run!,
         reason: _reason!,
-        certifying: _certifying,
+        evidence: _evidence,
       ),
     );
   }
@@ -560,14 +556,11 @@ final class CertificationDecision
       );
     }
     final map = <String, Object?>{};
-    map['run'] = this.shouldRun;
+    map['run'] = this.run;
     map['reason'] = this.reason;
-    final _certifying = this.certifying;
-    if (_certifying != null) {
-      map['evidence'] = _certifying.toWire(
-        depth: depth + 1,
-        maxDepth: maxDepth,
-      );
+    final _evidence = this.evidence;
+    if (_evidence != null) {
+      map['evidence'] = _evidence.toWire(depth: depth + 1, maxDepth: maxDepth);
     }
     return map;
   }
@@ -592,21 +585,21 @@ final class CertificationDecision
     String pointer,
   ) {
     return switch (pointer) {
-      shouldRunPointer => ZorphyLens<CertificationDecision, Object?>(
-        path: shouldRunPointer,
-        get: (root) => root.shouldRun,
-        set: (root, value) => root.copyWith(shouldRun: value as bool),
+      runPointer => ZorphyLens<CertificationDecision, Object?>(
+        path: runPointer,
+        get: (root) => root.run,
+        set: (root, value) => root.copyWith(run: value as bool),
       ),
       reasonPointer => ZorphyLens<CertificationDecision, Object?>(
         path: reasonPointer,
         get: (root) => root.reason,
         set: (root, value) => root.copyWith(reason: value as String),
       ),
-      certifyingPointer => ZorphyLens<CertificationDecision, Object?>(
-        path: certifyingPointer,
-        get: (root) => root.certifying,
+      evidencePointer => ZorphyLens<CertificationDecision, Object?>(
+        path: evidencePointer,
+        get: (root) => root.evidence,
         set: (root, value) =>
-            root.copyWith(certifying: value as CertificationEvidence?),
+            root.copyWith(evidence: value as CertificationEvidence?),
       ),
       _ => null,
     };
@@ -615,9 +608,9 @@ final class CertificationDecision
 
 abstract interface class CertificationDecisionCopyWith {
   CertificationDecision call({
-    bool? shouldRun,
+    bool? run,
     String? reason,
-    Object? certifying = _sentinel,
+    Object? evidence = _sentinel,
   });
 }
 
@@ -629,17 +622,17 @@ final class _CertificationDecisionCopyWith
 
   @override
   CertificationDecision call({
-    Object? shouldRun,
+    Object? run,
     Object? reason,
-    Object? certifying = _sentinel,
+    Object? evidence = _sentinel,
   }) {
     _value;
     return CertificationDecision.fromTrusted(
-      shouldRun: shouldRun == null ? _value.shouldRun : shouldRun as bool,
+      run: run == null ? _value.run : run as bool,
       reason: reason == null ? _value.reason : reason as String,
-      certifying: _zorphyCopyWithIdentical(certifying, _sentinel)
-          ? _value.certifying
-          : certifying as CertificationEvidence?,
+      evidence: _zorphyCopyWithIdentical(evidence, _sentinel)
+          ? _value.evidence
+          : evidence as CertificationEvidence?,
     );
   }
 }
@@ -654,9 +647,9 @@ class CertificationDecisionMockData {
       );
     }
     return CertificationDecision.fromTrusted(
-      shouldRun: seed.isEven,
+      run: (seed + 291) % 2 == 0,
       reason: 'reason-${seed}',
-      certifying: CertificationEvidenceMockData.maybeSingle(
+      evidence: CertificationEvidenceMockData.maybeSingle(
         seed: seed,
         depth: depth + 1,
       ),
@@ -889,19 +882,19 @@ final class CertificationEvidenceLenses {
 final class CertificationDecisionLenses {
   const CertificationDecisionLenses();
 
-  ZorphyLens<CertificationDecision, bool> get shouldRun =>
+  ZorphyLens<CertificationDecision, bool> get run =>
       const ZorphyLens<CertificationDecision, bool>(
-        path: CertificationDecision.shouldRunPointer,
-        get: _getShouldRun,
-        set: _setShouldRun,
+        path: CertificationDecision.runPointer,
+        get: _getRun,
+        set: _setRun,
       );
 
-  static bool _getShouldRun(CertificationDecision root) => root.shouldRun;
+  static bool _getRun(CertificationDecision root) => root.run;
 
-  static CertificationDecision _setShouldRun(
+  static CertificationDecision _setRun(
     CertificationDecision root,
     bool value,
-  ) => root.copyWith(shouldRun: value);
+  ) => root.copyWith(run: value);
 
   ZorphyLens<CertificationDecision, String> get reason =>
       const ZorphyLens<CertificationDecision, String>(
@@ -917,20 +910,20 @@ final class CertificationDecisionLenses {
     String value,
   ) => root.copyWith(reason: value);
 
-  ZorphyLens<CertificationDecision, CertificationEvidence?> get certifying =>
+  ZorphyLens<CertificationDecision, CertificationEvidence?> get evidence =>
       const ZorphyLens<CertificationDecision, CertificationEvidence?>(
-        path: CertificationDecision.certifyingPointer,
-        get: _getCertifying,
-        set: _setCertifying,
+        path: CertificationDecision.evidencePointer,
+        get: _getEvidence,
+        set: _setEvidence,
       );
 
-  static CertificationEvidence? _getCertifying(CertificationDecision root) =>
-      root.certifying;
+  static CertificationEvidence? _getEvidence(CertificationDecision root) =>
+      root.evidence;
 
-  static CertificationDecision _setCertifying(
+  static CertificationDecision _setEvidence(
     CertificationDecision root,
     CertificationEvidence? value,
-  ) => root.copyWith(certifying: value);
+  ) => root.copyWith(evidence: value);
 }
 
 /// Typed field descriptors over [CertificationEvidence] — one
@@ -1092,14 +1085,13 @@ abstract final class CertificationEvidenceFields {
 /// `desc`, resolve wire pointers through
 /// `CertificationDecisionFields.all`.
 abstract final class CertificationDecisionFields {
-  static const ZorphyField<CertificationDecision, bool> shouldRun =
+  static const ZorphyField<CertificationDecision, bool> run =
       ZorphyField<CertificationDecision, bool>(
-        name: 'shouldRun',
+        name: 'run',
         jsonKey: 'run',
-        pointer: CertificationDecision.shouldRunPointer,
-        wireName: 'run',
-        get: _getShouldRun,
-        set: _setShouldRun,
+        pointer: CertificationDecision.runPointer,
+        get: _getRun,
+        set: _setRun,
       );
 
   static const ZorphyField<CertificationDecision, String> reason =
@@ -1112,28 +1104,23 @@ abstract final class CertificationDecisionFields {
       );
 
   static const ZorphyField<CertificationDecision, CertificationEvidence?>
-  certifying = ZorphyField<CertificationDecision, CertificationEvidence?>(
-    name: 'certifying',
+  evidence = ZorphyField<CertificationDecision, CertificationEvidence?>(
+    name: 'evidence',
     jsonKey: 'evidence',
-    pointer: CertificationDecision.certifyingPointer,
-    wireName: 'evidence',
-    get: _getCertifying,
-    set: _setCertifying,
+    pointer: CertificationDecision.evidencePointer,
+    get: _getEvidence,
+    set: _setEvidence,
   );
 
   static final List<ZorphyField<CertificationDecision, Object?>> all =
-      List.unmodifiable([
-        shouldRun.asObject,
-        reason.asObject,
-        certifying.asObject,
-      ]);
+      List.unmodifiable([run.asObject, reason.asObject, evidence.asObject]);
 
-  static bool _getShouldRun(CertificationDecision root) => root.shouldRun;
+  static bool _getRun(CertificationDecision root) => root.run;
 
-  static CertificationDecision _setShouldRun(
+  static CertificationDecision _setRun(
     CertificationDecision root,
     bool value,
-  ) => root.copyWith(shouldRun: value);
+  ) => root.copyWith(run: value);
 
   static String _getReason(CertificationDecision root) => root.reason;
 
@@ -1142,13 +1129,13 @@ abstract final class CertificationDecisionFields {
     String value,
   ) => root.copyWith(reason: value);
 
-  static CertificationEvidence? _getCertifying(CertificationDecision root) =>
-      root.certifying;
+  static CertificationEvidence? _getEvidence(CertificationDecision root) =>
+      root.evidence;
 
-  static CertificationDecision _setCertifying(
+  static CertificationDecision _setEvidence(
     CertificationDecision root,
     CertificationEvidence? value,
-  ) => root.copyWith(certifying: value);
+  ) => root.copyWith(evidence: value);
 }
 
 /// The reflection-free value descriptor for [CertificationEvidence] (arrrrny/zorphy#1167).
@@ -1239,9 +1226,9 @@ final class _CertificationDecisionDescriptor
   List<Field<CertificationDecision, Object?>> get fields {
     return [
       Field<CertificationDecision, Object?>(
-        'shouldRun',
-        (entity) => entity.shouldRun,
-        (entity, value) => entity.copyWith(shouldRun: value as bool),
+        'run',
+        (entity) => entity.run,
+        (entity, value) => entity.copyWith(run: value as bool),
       ),
       Field<CertificationDecision, Object?>(
         'reason',
@@ -1249,10 +1236,10 @@ final class _CertificationDecisionDescriptor
         (entity, value) => entity.copyWith(reason: value as String),
       ),
       Field<CertificationDecision, Object?>(
-        'certifying',
-        (entity) => entity.certifying,
+        'evidence',
+        (entity) => entity.evidence,
         (entity, value) =>
-            entity.copyWith(certifying: value as CertificationEvidence?),
+            entity.copyWith(evidence: value as CertificationEvidence?),
       ),
     ];
   }

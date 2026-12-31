@@ -265,7 +265,7 @@ void main() {
       'lib/a.dart',
       '../sibling/lib/b.dart',
     ]);
-    final grade = MutationGrade.parse(
+    final grade = parseMutationGrade(
       '<testsuites><testsuite>'
       '<testcase classname="sibling/lib/b.dart:3" name="Line3_builtin.op.leq">'
       '<failure type="undetected">all tests passed</failure></testcase>'

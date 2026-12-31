@@ -1,11 +1,26 @@
 # ZFC-001 — enable Zorphy's colocated `*.zorphy.dart` builder for this package.
+#
 # The builder (`zorphy:zorphy`) emits `build_to: source` outputs next to their
-# libraries (never an `_br_/` mirror tree). `source_gen|combining_builder` is
-# disabled so its auto-applied combiner cannot claim the same `.g.dart` files.
+# libraries. The parts are generated, never hand-edited (fleet codegen
+# integrity), and they are NOT hand-written mutation scope: each is covered by
+# the contract suite the descriptors emit (`test/contracts/<path>_zorphy_contract_test.dart`),
+# which is why the mutation-scope inventory test skips `*.zorphy.dart`.
+#
+# issue #174: the `zfa proof check` gate's ZFA012/ZFA011 migration replaces
+# legacy `toJson`/`fromJson`/`dynamic` with these generated strict wire codecs.
 targets:
   $default:
     builders:
       zorphy:zorphy:
         enabled: true
+        generate_for:
+          - lib/**
       source_gen|combining_builder:
         enabled: false
+      # Emits test/contracts/<library>_zorphy_contract_test.dart for every
+      # library that declares an archetype, so the generated parts leave
+      # mutation scope with a structural suite pinning the same surface
+      # (equality, hashCode, copyWith, wire round trip, resolvePath pointers,
+      # BoundaryErr diagnostics) instead of going unguarded.
+      zorphy:zorphy_contract_test:
+        enabled: true

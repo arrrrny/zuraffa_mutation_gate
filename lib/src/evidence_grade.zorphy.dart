@@ -2,9 +2,9 @@
 part of 'evidence_grade.dart';
 
 // ignore_for_file: type=lint
-final class EvidenceWire
+final class EvidenceGrade
     implements ZorphyValueBase, ZorphyBoundedWireEncodable {
-  const EvidenceWire.fromTrusted({
+  const EvidenceGrade.fromTrusted({
     required this.passed,
     required this.total,
     required this.killed,
@@ -22,10 +22,10 @@ final class EvidenceWire
 
   final int blocked;
 
-  static const EvidenceWireLenses lenses = EvidenceWireLenses();
+  static const EvidenceGradeLenses lenses = EvidenceGradeLenses();
 
-  static const ZorphyValueDescriptor<EvidenceWire> descriptor =
-      _EvidenceWireDescriptor._();
+  static const ZorphyValueDescriptor<EvidenceGrade> descriptor =
+      _EvidenceGradeDescriptor._();
 
   static const String passedPointer = '/passed';
 
@@ -37,12 +37,12 @@ final class EvidenceWire
 
   static const String blockedPointer = '/blocked';
 
-  EvidenceWireCopyWith get copyWith => _EvidenceWireCopyWith(this);
+  EvidenceGradeCopyWith get copyWith => _EvidenceGradeCopyWith(this);
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is EvidenceWire &&
+    return other is EvidenceGrade &&
         this.passed == other.passed &&
         this.total == other.total &&
         this.killed == other.killed &&
@@ -56,9 +56,9 @@ final class EvidenceWire
 
   @override
   String toString() =>
-      'EvidenceWire(passed: ${passed}, total: ${total}, killed: ${killed}, undetected: ${undetected}, blocked: ${blocked})';
+      'EvidenceGrade(passed: ${passed}, total: ${total}, killed: ${killed}, undetected: ${undetected}, blocked: ${blocked})';
 
-  static ZorphyBoundaryResult<EvidenceWire> fromWire(
+  static ZorphyBoundaryResult<EvidenceGrade> fromWire(
     Map<String, Object?> raw, {
     ZorphyWireMode mode = ZorphyWireMode.tolerant,
     int depth = 0,
@@ -90,8 +90,8 @@ final class EvidenceWire
       rawMap = Map<String, Object?>.of(rawMap)..remove('schemaVersion');
     }
     if (depth > maxDepth) {
-      return BoundaryErr<EvidenceWire>(
-        targetType: 'EvidenceWire',
+      return BoundaryErr<EvidenceGrade>(
+        targetType: 'EvidenceGrade',
         violations: <FieldViolation>[
           FieldViolation(
             path: '',
@@ -149,13 +149,13 @@ final class EvidenceWire
       violations,
     );
     if (violations.isNotEmpty) {
-      return BoundaryErr<EvidenceWire>(
-        targetType: 'EvidenceWire',
+      return BoundaryErr<EvidenceGrade>(
+        targetType: 'EvidenceGrade',
         violations: violations,
       );
     }
-    return BoundaryOk<EvidenceWire>(
-      EvidenceWire.fromTrusted(
+    return BoundaryOk<EvidenceGrade>(
+      EvidenceGrade.fromTrusted(
         passed: _passed!,
         total: _total!,
         killed: _killed!,
@@ -168,7 +168,7 @@ final class EvidenceWire
   Map<String, Object?> toWire({int depth = 0, int maxDepth = 64}) {
     if (depth > maxDepth) {
       throw StateError(
-        'max_depth_exceeded: depth $depth > maxDepth $maxDepth while encoding EvidenceWire',
+        'max_depth_exceeded: depth $depth > maxDepth $maxDepth while encoding EvidenceGrade',
       );
     }
     final map = <String, Object?>{};
@@ -180,45 +180,45 @@ final class EvidenceWire
     return map;
   }
 
-  static ZorphyBoundaryResult<EvidenceWire> fromJson(
+  static ZorphyBoundaryResult<EvidenceGrade> fromJson(
     Map<String, dynamic> json,
   ) {
-    return EvidenceWire.fromWire(json);
+    return EvidenceGrade.fromWire(json);
   }
 
   Map<String, dynamic> toJson() {
     return toWire();
   }
 
-  /// Resolves a JSON Pointer into a [ZorphyLens] over [EvidenceWire].
+  /// Resolves a JSON Pointer into a [ZorphyLens] over [EvidenceGrade].
   ///
   /// One switch step per segment, so a pointer costs O(depth)
   /// — no regex, no mirrors, no reflective lookup.
   ///
   /// A pointer this node does not carry answers `null`.
-  static ZorphyLens<EvidenceWire, Object?>? resolvePath(String pointer) {
+  static ZorphyLens<EvidenceGrade, Object?>? resolvePath(String pointer) {
     return switch (pointer) {
-      passedPointer => ZorphyLens<EvidenceWire, Object?>(
+      passedPointer => ZorphyLens<EvidenceGrade, Object?>(
         path: passedPointer,
         get: (root) => root.passed,
         set: (root, value) => root.copyWith(passed: value as bool),
       ),
-      totalPointer => ZorphyLens<EvidenceWire, Object?>(
+      totalPointer => ZorphyLens<EvidenceGrade, Object?>(
         path: totalPointer,
         get: (root) => root.total,
         set: (root, value) => root.copyWith(total: value as int),
       ),
-      killedPointer => ZorphyLens<EvidenceWire, Object?>(
+      killedPointer => ZorphyLens<EvidenceGrade, Object?>(
         path: killedPointer,
         get: (root) => root.killed,
         set: (root, value) => root.copyWith(killed: value as int),
       ),
-      undetectedPointer => ZorphyLens<EvidenceWire, Object?>(
+      undetectedPointer => ZorphyLens<EvidenceGrade, Object?>(
         path: undetectedPointer,
         get: (root) => root.undetected,
         set: (root, value) => root.copyWith(undetected: value as int),
       ),
-      blockedPointer => ZorphyLens<EvidenceWire, Object?>(
+      blockedPointer => ZorphyLens<EvidenceGrade, Object?>(
         path: blockedPointer,
         get: (root) => root.blocked,
         set: (root, value) => root.copyWith(blocked: value as int),
@@ -228,8 +228,8 @@ final class EvidenceWire
   }
 }
 
-abstract interface class EvidenceWireCopyWith {
-  EvidenceWire call({
+abstract interface class EvidenceGradeCopyWith {
+  EvidenceGrade call({
     bool? passed,
     int? total,
     int? killed,
@@ -238,13 +238,13 @@ abstract interface class EvidenceWireCopyWith {
   });
 }
 
-final class _EvidenceWireCopyWith implements EvidenceWireCopyWith {
-  const _EvidenceWireCopyWith(this._value);
+final class _EvidenceGradeCopyWith implements EvidenceGradeCopyWith {
+  const _EvidenceGradeCopyWith(this._value);
 
-  final EvidenceWire _value;
+  final EvidenceGrade _value;
 
   @override
-  EvidenceWire call({
+  EvidenceGrade call({
     Object? passed,
     Object? total,
     Object? killed,
@@ -252,7 +252,7 @@ final class _EvidenceWireCopyWith implements EvidenceWireCopyWith {
     Object? blocked,
   }) {
     _value;
-    return EvidenceWire.fromTrusted(
+    return EvidenceGrade.fromTrusted(
       passed: passed == null ? _value.passed : passed as bool,
       total: total == null ? _value.total : total as int,
       killed: killed == null ? _value.killed : killed as int,
@@ -262,11 +262,11 @@ final class _EvidenceWireCopyWith implements EvidenceWireCopyWith {
   }
 }
 
-class EvidenceWireMockData {
-  EvidenceWireMockData._();
+class EvidenceGradeMockData {
+  EvidenceGradeMockData._();
 
-  static EvidenceWire single({int seed = 0, int depth = 0}) {
-    return EvidenceWire.fromTrusted(
+  static EvidenceGrade single({int seed = 0, int depth = 0}) {
+    return EvidenceGrade.fromTrusted(
       passed: seed.isEven,
       total: seed % 97 + 828,
       killed: seed % 97 + 309,
@@ -275,7 +275,7 @@ class EvidenceWireMockData {
     );
   }
 
-  static EvidenceWire? maybeSingle({int seed = 0, int depth = 0}) {
+  static EvidenceGrade? maybeSingle({int seed = 0, int depth = 0}) {
     try {
       return single(seed: seed, depth: depth);
     } on UnsupportedError {
@@ -283,8 +283,8 @@ class EvidenceWireMockData {
     }
   }
 
-  static List<EvidenceWire> list({int count = 10}) {
-    return List<EvidenceWire>.generate(count, (index) => single(seed: index));
+  static List<EvidenceGrade> list({int count = 10}) {
+    return List<EvidenceGrade>.generate(count, (index) => single(seed: index));
   }
 }
 
@@ -311,195 +311,194 @@ T? _boundaryAs<T>(Object? value, String path, List<FieldViolation> violations) {
   return null;
 }
 
-/// Typed lenses over [EvidenceWire] — one per writable field.
+/// Typed lenses over [EvidenceGrade] — one per writable field.
 ///
 /// Compose with `then` to reach a nested value:
-/// `EvidenceWire.lenses.<field>.then(<Nested>.lenses.<leaf>)`.
-final class EvidenceWireLenses {
-  const EvidenceWireLenses();
+/// `EvidenceGrade.lenses.<field>.then(<Nested>.lenses.<leaf>)`.
+final class EvidenceGradeLenses {
+  const EvidenceGradeLenses();
 
-  ZorphyLens<EvidenceWire, bool> get passed =>
-      const ZorphyLens<EvidenceWire, bool>(
-        path: EvidenceWire.passedPointer,
+  ZorphyLens<EvidenceGrade, bool> get passed =>
+      const ZorphyLens<EvidenceGrade, bool>(
+        path: EvidenceGrade.passedPointer,
         get: _getPassed,
         set: _setPassed,
       );
 
-  static bool _getPassed(EvidenceWire root) => root.passed;
+  static bool _getPassed(EvidenceGrade root) => root.passed;
 
-  static EvidenceWire _setPassed(EvidenceWire root, bool value) =>
+  static EvidenceGrade _setPassed(EvidenceGrade root, bool value) =>
       root.copyWith(passed: value);
 
-  ZorphyLens<EvidenceWire, int> get total =>
-      const ZorphyLens<EvidenceWire, int>(
-        path: EvidenceWire.totalPointer,
+  ZorphyLens<EvidenceGrade, int> get total =>
+      const ZorphyLens<EvidenceGrade, int>(
+        path: EvidenceGrade.totalPointer,
         get: _getTotal,
         set: _setTotal,
       );
 
-  static int _getTotal(EvidenceWire root) => root.total;
+  static int _getTotal(EvidenceGrade root) => root.total;
 
-  static EvidenceWire _setTotal(EvidenceWire root, int value) =>
+  static EvidenceGrade _setTotal(EvidenceGrade root, int value) =>
       root.copyWith(total: value);
 
-  ZorphyLens<EvidenceWire, int> get killed =>
-      const ZorphyLens<EvidenceWire, int>(
-        path: EvidenceWire.killedPointer,
+  ZorphyLens<EvidenceGrade, int> get killed =>
+      const ZorphyLens<EvidenceGrade, int>(
+        path: EvidenceGrade.killedPointer,
         get: _getKilled,
         set: _setKilled,
       );
 
-  static int _getKilled(EvidenceWire root) => root.killed;
+  static int _getKilled(EvidenceGrade root) => root.killed;
 
-  static EvidenceWire _setKilled(EvidenceWire root, int value) =>
+  static EvidenceGrade _setKilled(EvidenceGrade root, int value) =>
       root.copyWith(killed: value);
 
-  ZorphyLens<EvidenceWire, int> get undetected =>
-      const ZorphyLens<EvidenceWire, int>(
-        path: EvidenceWire.undetectedPointer,
+  ZorphyLens<EvidenceGrade, int> get undetected =>
+      const ZorphyLens<EvidenceGrade, int>(
+        path: EvidenceGrade.undetectedPointer,
         get: _getUndetected,
         set: _setUndetected,
       );
 
-  static int _getUndetected(EvidenceWire root) => root.undetected;
+  static int _getUndetected(EvidenceGrade root) => root.undetected;
 
-  static EvidenceWire _setUndetected(EvidenceWire root, int value) =>
+  static EvidenceGrade _setUndetected(EvidenceGrade root, int value) =>
       root.copyWith(undetected: value);
 
-  ZorphyLens<EvidenceWire, int> get blocked =>
-      const ZorphyLens<EvidenceWire, int>(
-        path: EvidenceWire.blockedPointer,
+  ZorphyLens<EvidenceGrade, int> get blocked =>
+      const ZorphyLens<EvidenceGrade, int>(
+        path: EvidenceGrade.blockedPointer,
         get: _getBlocked,
         set: _setBlocked,
       );
 
-  static int _getBlocked(EvidenceWire root) => root.blocked;
+  static int _getBlocked(EvidenceGrade root) => root.blocked;
 
-  static EvidenceWire _setBlocked(EvidenceWire root, int value) =>
+  static EvidenceGrade _setBlocked(EvidenceGrade root, int value) =>
       root.copyWith(blocked: value);
 }
 
-/// Typed field descriptors over [EvidenceWire] — one
+/// Typed field descriptors over [EvidenceGrade] — one
 /// `ZorphyField` per payload field, inherited fields
 /// included (issue #247).
 ///
 /// Query with the predicate methods, sort with `asc` /
 /// `desc`, resolve wire pointers through
-/// `EvidenceWireFields.all`.
-abstract final class EvidenceWireFields {
-  static const ZorphyField<EvidenceWire, bool> passed =
-      ZorphyField<EvidenceWire, bool>(
+/// `EvidenceGradeFields.all`.
+abstract final class EvidenceGradeFields {
+  static const ZorphyField<EvidenceGrade, bool> passed =
+      ZorphyField<EvidenceGrade, bool>(
         name: 'passed',
         jsonKey: 'passed',
-        pointer: EvidenceWire.passedPointer,
+        pointer: EvidenceGrade.passedPointer,
         get: _getPassed,
         set: _setPassed,
       );
 
-  static const ZorphyField<EvidenceWire, int> total =
-      ZorphyField<EvidenceWire, int>(
+  static const ZorphyField<EvidenceGrade, int> total =
+      ZorphyField<EvidenceGrade, int>(
         name: 'total',
         jsonKey: 'total',
-        pointer: EvidenceWire.totalPointer,
+        pointer: EvidenceGrade.totalPointer,
         get: _getTotal,
         set: _setTotal,
       );
 
-  static const ZorphyField<EvidenceWire, int> killed =
-      ZorphyField<EvidenceWire, int>(
+  static const ZorphyField<EvidenceGrade, int> killed =
+      ZorphyField<EvidenceGrade, int>(
         name: 'killed',
         jsonKey: 'killed',
-        pointer: EvidenceWire.killedPointer,
+        pointer: EvidenceGrade.killedPointer,
         get: _getKilled,
         set: _setKilled,
       );
 
-  static const ZorphyField<EvidenceWire, int> undetected =
-      ZorphyField<EvidenceWire, int>(
+  static const ZorphyField<EvidenceGrade, int> undetected =
+      ZorphyField<EvidenceGrade, int>(
         name: 'undetected',
         jsonKey: 'undetected',
-        pointer: EvidenceWire.undetectedPointer,
+        pointer: EvidenceGrade.undetectedPointer,
         get: _getUndetected,
         set: _setUndetected,
       );
 
-  static const ZorphyField<EvidenceWire, int> blocked =
-      ZorphyField<EvidenceWire, int>(
+  static const ZorphyField<EvidenceGrade, int> blocked =
+      ZorphyField<EvidenceGrade, int>(
         name: 'blocked',
         jsonKey: 'blocked',
-        pointer: EvidenceWire.blockedPointer,
+        pointer: EvidenceGrade.blockedPointer,
         get: _getBlocked,
         set: _setBlocked,
       );
 
-  static final List<ZorphyField<EvidenceWire, Object?>> all = List.unmodifiable(
-    [
-      passed.asObject,
-      total.asObject,
-      killed.asObject,
-      undetected.asObject,
-      blocked.asObject,
-    ],
-  );
+  static final List<ZorphyField<EvidenceGrade, Object?>> all =
+      List.unmodifiable([
+        passed.asObject,
+        total.asObject,
+        killed.asObject,
+        undetected.asObject,
+        blocked.asObject,
+      ]);
 
-  static bool _getPassed(EvidenceWire root) => root.passed;
+  static bool _getPassed(EvidenceGrade root) => root.passed;
 
-  static EvidenceWire _setPassed(EvidenceWire root, bool value) =>
+  static EvidenceGrade _setPassed(EvidenceGrade root, bool value) =>
       root.copyWith(passed: value);
 
-  static int _getTotal(EvidenceWire root) => root.total;
+  static int _getTotal(EvidenceGrade root) => root.total;
 
-  static EvidenceWire _setTotal(EvidenceWire root, int value) =>
+  static EvidenceGrade _setTotal(EvidenceGrade root, int value) =>
       root.copyWith(total: value);
 
-  static int _getKilled(EvidenceWire root) => root.killed;
+  static int _getKilled(EvidenceGrade root) => root.killed;
 
-  static EvidenceWire _setKilled(EvidenceWire root, int value) =>
+  static EvidenceGrade _setKilled(EvidenceGrade root, int value) =>
       root.copyWith(killed: value);
 
-  static int _getUndetected(EvidenceWire root) => root.undetected;
+  static int _getUndetected(EvidenceGrade root) => root.undetected;
 
-  static EvidenceWire _setUndetected(EvidenceWire root, int value) =>
+  static EvidenceGrade _setUndetected(EvidenceGrade root, int value) =>
       root.copyWith(undetected: value);
 
-  static int _getBlocked(EvidenceWire root) => root.blocked;
+  static int _getBlocked(EvidenceGrade root) => root.blocked;
 
-  static EvidenceWire _setBlocked(EvidenceWire root, int value) =>
+  static EvidenceGrade _setBlocked(EvidenceGrade root, int value) =>
       root.copyWith(blocked: value);
 }
 
-/// The reflection-free value descriptor for [EvidenceWire] (arrrrny/zorphy#1167).
-final class _EvidenceWireDescriptor
-    implements ZorphyValueDescriptor<EvidenceWire> {
-  const _EvidenceWireDescriptor._();
+/// The reflection-free value descriptor for [EvidenceGrade] (arrrrny/zorphy#1167).
+final class _EvidenceGradeDescriptor
+    implements ZorphyValueDescriptor<EvidenceGrade> {
+  const _EvidenceGradeDescriptor._();
 
   String get typeName {
-    return 'EvidenceWire';
+    return 'EvidenceGrade';
   }
 
-  List<Field<EvidenceWire, Object?>> get fields {
+  List<Field<EvidenceGrade, Object?>> get fields {
     return [
-      Field<EvidenceWire, Object?>(
+      Field<EvidenceGrade, Object?>(
         'passed',
         (entity) => entity.passed,
         (entity, value) => entity.copyWith(passed: value as bool),
       ),
-      Field<EvidenceWire, Object?>(
+      Field<EvidenceGrade, Object?>(
         'total',
         (entity) => entity.total,
         (entity, value) => entity.copyWith(total: value as int),
       ),
-      Field<EvidenceWire, Object?>(
+      Field<EvidenceGrade, Object?>(
         'killed',
         (entity) => entity.killed,
         (entity, value) => entity.copyWith(killed: value as int),
       ),
-      Field<EvidenceWire, Object?>(
+      Field<EvidenceGrade, Object?>(
         'undetected',
         (entity) => entity.undetected,
         (entity, value) => entity.copyWith(undetected: value as int),
       ),
-      Field<EvidenceWire, Object?>(
+      Field<EvidenceGrade, Object?>(
         'blocked',
         (entity) => entity.blocked,
         (entity, value) => entity.copyWith(blocked: value as int),
@@ -507,18 +506,18 @@ final class _EvidenceWireDescriptor
     ];
   }
 
-  Map<String, Object?> toWire(EvidenceWire entity) {
+  Map<String, Object?> toWire(EvidenceGrade entity) {
     return entity.toWire();
   }
 
-  ZorphyBoundaryResult<EvidenceWire> fromWire(
+  ZorphyBoundaryResult<EvidenceGrade> fromWire(
     Map<String, Object?> raw, {
     ZorphyWireMode mode = ZorphyWireMode.tolerant,
   }) {
-    return EvidenceWire.fromWire(raw, mode: mode);
+    return EvidenceGrade.fromWire(raw, mode: mode);
   }
 
-  Field<EvidenceWire, Object?>? fieldByPath(String jsonPointer) {
+  Field<EvidenceGrade, Object?>? fieldByPath(String jsonPointer) {
     final name = jsonPointer.startsWith('/')
         ? jsonPointer.substring(1)
         : jsonPointer;

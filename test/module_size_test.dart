@@ -33,6 +33,11 @@ void main() {
     test('no hand-written source exceeds $moduleLineCeiling lines', () {
       final oversized = <String, int>{};
       for (final path in _dartSources('lib/src', root: root)) {
+        // Generated `*.zorphy.dart` parts are emitted by the zorphy builder, not
+        // hand-written; the repo convention (see
+        // mutation_scope_inventory_test.dart) excludes them from scope and size
+        // checks, and the generated contract tests cover them.
+        if (path.endsWith('.zorphy.dart')) continue;
         final count = File('$root/$path').readAsLinesSync().length;
         if (count > moduleLineCeiling) oversized[path] = count;
       }

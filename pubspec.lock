@@ -562,7 +562,7 @@ packages:
     source: hosted
     version: "2.2.4"
   zorphy:
-    dependency: "direct main"
+    dependency: "direct dev"
     description:
       name: zorphy
       sha256: "0524ea8c76de528a19e52ca1d316add6b0496e94869da0222b235f2036da5c6e"

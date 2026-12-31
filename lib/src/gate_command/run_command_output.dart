@@ -10,7 +10,10 @@ Map<String, Object?> _mutantJson(MutantResult mutant) => <String, Object?>{
 
 /// The grade of a run that swept no file: a measured zero-mutant run, not an
 /// unmeasured one.
-const MutationGrade _zeroGrade = MutationGrade(mutants: <MutantResult>[]);
+final MutationGrade _zeroGrade = MutationGrade.fromTrusted(
+  mutants: const <MutantResult>[],
+  zeroMutantFiles: const <String>[],
+);
 
 extension _GateCommandRun5 on GateCommand {
   /// One JSON document on the log stream.
