@@ -62,6 +62,42 @@ void main() {
       );
     });
 
+    test('rejects commands containing newline characters (MG-10)', () {
+      // The docstring contract: a command is emitted verbatim on its own line,
+      // and mutation_test would run a newline inside it as several bogus
+      // commands. So the constructor must refuse it instead of emitting a
+      // manifest that mis-orders the ladder.
+      expect(
+        () => MutationSurvey(
+          files: <String>['lib/a.dart'],
+          commands: <String>['dart test\nrm -rf /'],
+        ),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('newline'),
+          ),
+        ),
+      );
+      expect(
+        () => MutationSurvey(
+          files: <String>['lib/a.dart'],
+          commands: <String>['dart test\rfoo'],
+        ),
+        throwsA(isA<ArgumentError>()),
+        reason: 'carriage returns count as newlines for shell splitting',
+      );
+      // Clean commands still construct (guard must not over-reject).
+      expect(
+        () => MutationSurvey(
+          files: <String>['lib/a.dart'],
+          commands: <String>['dart test', 'dart analyze'],
+        ),
+        returnsNormally,
+      );
+    });
+
     test('escapes a file or command that would break the XML', () {
       // A path may carry `&`, and a shell command routinely carries `<`, `>`
       // and `&` (`2>&1`, `a < b`). Interpolated raw, mutation_test rejects the
