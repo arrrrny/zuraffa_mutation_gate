@@ -443,18 +443,19 @@ final class MutationScope {
   }
 
   /// The explicit `<file>` entries that exist on disk and that [admits]
-  /// accepts, sorted.
-  ///
-  /// A generated entry (`.g.dart`, `.freezed.dart`, etc.) is dropped here when
-  /// `includeGenerated` is false (the default), even when it exists on disk:
-  /// a sweep never mutates builder output.
-  ///
-  /// Resolved against the filesystem rather than a `lib/` scan: a repo-root
-  /// manifest names paths from the repo root while the gate may sit in a subdir.
-  List<String> resolveOnDisk() {
+  /// accepts, sorted. A generated entry (`.g.dart`, `.freezed.dart`, etc.) is
+  /// dropped here when `includeGenerated` is false (the default), even when it
+  /// exists on disk: a sweep never mutates builder output. Looked up on disk
+  /// rather than by a `lib/` scan: a repo-root manifest names paths from the
+  /// repo root while the gate may sit in a subdir ([root], the working
+  /// directory when null), never by moving `Directory.current`.
+  List<String> resolveOnDisk({String? root}) {
+    final base = root ?? Directory.current.path;
+    bool has(String f) =>
+        File(Directory(f).isAbsolute ? f : '$base/$f').existsSync();
     final resolved = <String>[
       for (final file in explicitFiles.map(normalizePath).toSet())
-        if (admits(file) && File(file).existsSync()) file,
+        if (admits(file) && has(file)) file,
     ]..sort();
     return resolved;
   }
