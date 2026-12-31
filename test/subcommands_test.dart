@@ -991,6 +991,35 @@ void main() {
       expect(output.join('\n'), contains('backlog is empty'));
     });
 
+    test(
+      'a gate-owned --engine-arg is a usage error, not a crash (MG-04)',
+      () async {
+        final captured = _CapturedStdout();
+        Object? thrown;
+        var code = -1;
+        try {
+          code = await IOOverrides.runZoned(
+            () => GateCommand(
+              log: lines.add,
+            ).run(<String>['--root', root.path, '--engine-arg=-d', 'ratchet']),
+            stderr: () => captured,
+          );
+        } on FormatException catch (error) {
+          thrown = error;
+        }
+        expect(
+          thrown,
+          isNull,
+          reason:
+              'ratchet must catch the gate-owned --engine-arg refusal and '
+              'answer the usage exit like exclusions and measure do: $thrown',
+        );
+        expect(code, 2, reason: captured.buffer.toString());
+        expect(captured.buffer.toString(), isNotEmpty);
+        await captured.close();
+      },
+    );
+
     test('a missing registry is a usage error', () async {
       File('${root.path}/mutation-sweep-backlog.txt').deleteSync();
 
@@ -1110,6 +1139,41 @@ void main() {
       );
       expect(err, contains('survivors'));
     });
+
+    test(
+      'a revert deletes weights the run created when none existed',
+      () async {
+        // The run starts with no weights table at all: the re-measure writes
+        // one before the sweep, and the revert must not leave a file the run
+        // invented behind (a tracked-absent backup is null, so a restore that
+        // only writes non-null backups would strand it).
+        File('${root.path}/mutation-weights.txt').deleteSync();
+        _git(root, <String>['add', '-A']);
+        _git(root, <String>['commit', '-qm', 'drop the weights table']);
+
+        final (code, _, err) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{
+            'lib/src/cheap.dart': 5,
+            'lib/src/heavy.dart': 20,
+          },
+          survivor: true,
+          mutateTracked: true,
+        );
+
+        expect(code, 1);
+        expect(err, contains('survivors'));
+        expect(
+          File('${root.path}/mutation-weights.txt').existsSync(),
+          isFalse,
+          reason: 'the revert must delete a weights table the run created',
+        );
+        expect(
+          File('${root.path}/lib/src/kept.dart').readAsStringSync(),
+          '// kept\n',
+        );
+      },
+    );
 
     test('a sweep that wrote no report is a finding, not a pass', () async {
       final (code, _, _) = await ratchet(
