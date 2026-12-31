@@ -363,11 +363,11 @@ extension _GateCommandRun4 on GateCommand {
         );
         return 1;
       }
-      if (expected == null ||
-          markerFile.readAsStringSync().trim() != expected) {
+      final actual = markerFile.readAsStringSync().trim();
+      if (expected == null || actual != expected) {
         stderr.writeln(
           'mutation_gate: FAIL — the report does not match HEAD (marker '
-          '${markerFile.readAsStringSync().trim()} vs $expected)',
+          '$actual vs $expected)',
         );
         return 1;
       }

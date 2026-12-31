@@ -381,7 +381,11 @@ extension _GateCommandRatchet on GateCommand {
       final inventory = File(_rooted(root, command.option('inventory')!));
       final inventorySource = inventory.readAsStringSync();
       final budgetName = command.option('budget-constant')!;
-      final budgetLine = RegExp('const int $budgetName = \\d+;');
+      // The constant is an identifier, not a pattern: an unescaped `.` in a
+      // dotted name matched `fooXbar` and rewrote the wrong constant.
+      final budgetLine = RegExp(
+        'const int ${RegExp.escape(budgetName)} = \\d+;',
+      );
       if (!budgetLine.hasMatch(inventorySource)) {
         // Only this path can owe a ledger restore (it appends above).
         _ratchetRestore(
@@ -502,17 +506,23 @@ Future<List<String>> _ratchetRestoreTree(
   // otherwise restore the mutation. The reset puts the index back to HEAD
   // first, then the checkout restores the committed content.
   Future<ProcessResult> restorePath(String pathspec) async {
-    await Process.run('git', <String>[
-      'reset',
-      '-q',
-      '--',
-      pathspec,
-    ], workingDirectory: root);
-    return Process.run('git', <String>[
-      'checkout',
-      '--',
-      pathspec,
-    ], workingDirectory: root);
+    // Both git calls are bounded: a hung restore must surface as a failed
+    // exit (124), never stall the ratchet past its own wall clock.
+    try {
+      await Process.run('git', <String>[
+        'reset',
+        '-q',
+        '--',
+        pathspec,
+      ], workingDirectory: root).timeout(_gitTimeout);
+      return await Process.run('git', <String>[
+        'checkout',
+        '--',
+        pathspec,
+      ], workingDirectory: root).timeout(_gitTimeout);
+    } on TimeoutException {
+      return ProcessResult(0, 124, '', 'git timed out restoring $pathspec');
+    }
   }
 
   final lib = await restorePath('lib');
