@@ -1216,9 +1216,11 @@ void main() {
     test(
       'an ampersand in the root stays inside the emitted manifests',
       () async {
-        // `&` is illegal raw inside an XML attribute: both emitted manifests
-        // spell the working directory with it, so the census (and the batch
-        // sweep) must see an escaped value or refuse the whole config.
+        // `&` is illegal raw inside an XML attribute: the emitted census
+        // manifest spells the working directory with it, so it must carry
+        // the escaped value or refuse the whole config. The batch manifest
+        // is built only in the non-dry-run sweep, so this dry-run pin
+        // covers the census alone.
         final parent = root.parent.path;
         final previous = root.uri.pathSegments.where((s) => s.isNotEmpty).last;
         final renamed = Directory('$parent/ratchet_sub_a&p_$previous');
@@ -1232,6 +1234,11 @@ void main() {
 
         expect(code, 0);
         expect(err, isEmpty);
+        expect(
+          ranConfigs.first,
+          contains('&amp;'),
+          reason: 'census manifest must carry the escaped root',
+        );
       },
     );
 
