@@ -819,7 +819,11 @@ Mutation: if (x != 1) {
     mixed.describe(strict: true).any((String l) => l.startsWith('missing:')),
     'strict describe marks missing file',
   );
-  _expectEqual(mixed.toWire()['survived'], 3, 'toWire survived count');
+  final wireMutants = mixed.toWire()['mutants'] as List;
+  final wireSurvivorCount = wireMutants
+      .where((m) => m['killed'] != true && m['excluded'] != true)
+      .length;
+  _expectEqual(wireSurvivorCount, 3, 'toWire survived count');
   _expectEqual(
     mixed.tally,
     'mutants: 5 (1 killed, 1 excluded by proof, 3 survived)',
