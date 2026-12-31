@@ -388,7 +388,11 @@ extension _GateCommandRatchet on GateCommand {
       final inventory = File(_rooted(root, command.option('inventory')!));
       final inventorySource = inventory.readAsStringSync();
       final budgetName = command.option('budget-constant')!;
-      final budgetLine = RegExp('const int $budgetName = \\d+;');
+      // The constant is an identifier, not a pattern: an unescaped `.` in a
+      // dotted name matched `fooXbar` and rewrote the wrong constant.
+      final budgetLine = RegExp(
+        'const int ${RegExp.escape(budgetName)} = \\d+;',
+      );
       if (!budgetLine.hasMatch(inventorySource)) {
         // Only this path can owe a ledger restore (it appends above).
         _ratchetRestore(

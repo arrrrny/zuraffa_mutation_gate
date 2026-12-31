@@ -1866,6 +1866,49 @@ void main() {
         },
       );
 
+      test('L9b: a dotted budget constant is matched literally, never as a '
+          'regex wildcard (MG-13)', () async {
+        // `RegExp('const int foo.bar = \\d+;')` matches fooXbar: the dot
+        // is a wildcard. The ratchet then rewrites a constant it was never
+        // asked to lower and reports success.
+        _write(
+          root,
+          'mutation-scope.xml',
+          _manifest(files: <String>['lib/src/kept.dart']),
+        );
+        _write(root, 'mutation-swept.txt', '# graded so far\n');
+        _write(root, 'mutation-sweep-backlog.txt', '');
+        _write(
+          root,
+          'test/mutation_scope_inventory_test.dart',
+          'const int fooXbar = 5;\n',
+        );
+        final before = File(
+          '${root.path}/test/mutation_scope_inventory_test.dart',
+        ).readAsStringSync();
+
+        final (code, _, err) = await ratchet(
+          <String>[
+            '--swept',
+            'mutation-swept.txt',
+            '--budget-constant',
+            'foo.bar',
+            '--budget',
+            '10',
+          ],
+          mass: <String, int>{'lib/src/kept.dart': 1},
+        );
+
+        expect(code, 1);
+        expect(err, contains('no foo.bar constant to lower'));
+        expect(
+          File('${root.path}/test/mutation_scope_inventory_test.dart')
+              .readAsStringSync(),
+          before,
+          reason: 'fooXbar is a different constant: it must stay untouched',
+        );
+      });
+
       test(
         'L10: a batch that does not finish the scope leaves the rest counted',
         () async {
