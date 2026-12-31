@@ -479,8 +479,11 @@ void _ratchetRestore(
 }) {
   File(_rooted(root, registryName)).writeAsStringSync(registry);
   File(_rooted(root, _ratchetManifest)).writeAsStringSync(manifest);
+  final weightsFile = File(_rooted(root, _ratchetWeights));
   if (weights != null) {
-    File(_rooted(root, _ratchetWeights)).writeAsStringSync(weights);
+    weightsFile.writeAsStringSync(weights);
+  } else if (weightsFile.existsSync()) {
+    weightsFile.deleteSync();
   }
   if (ledgerBackup != null && ledgerFile != null) {
     ledgerFile.writeAsStringSync(ledgerBackup);
