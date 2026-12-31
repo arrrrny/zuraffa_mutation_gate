@@ -43,8 +43,9 @@ extension _GateCommandSync on GateCommand {
   /// through byte for byte, and a manifest already in sync is not rewritten.
   Future<int> _sync(ArgResults command, ArgResults global, String root) async {
     // The manifest is checked and parsed BEFORE any caller workflow is
-    // rewritten: `sync --workflow` without a manifest is a usage error (exit
-    // 2) and must leave no workflow behind.
+    // rewritten, and the workflows are written only after the verdict: a
+    // `sync --workflow` that cannot reconcile the manifest (no manifest,
+    // no `<files>` block) exits 2 and must leave no workflow behind.
     final configPath = global.option('config')!;
     final ref = (command.option('ref') ?? 'master').trim();
     if (ref.isEmpty || RegExp(r'\s').hasMatch(ref)) {
@@ -62,15 +63,6 @@ extension _GateCommandSync on GateCommand {
       scope = MutationScope.parse(source);
     } on FormatException catch (error) {
       return _usage('$configPath: ${error.message}');
-    }
-
-    if (command.flag('workflow')) {
-      _syncCallerWorkflows(
-        root: root,
-        workspace: command.flag('workspace'),
-        ref: ref,
-        dryRun: command.flag('dry-run'),
-      );
     }
 
     final discovered = _autoScopeFiles(
@@ -106,12 +98,28 @@ extension _GateCommandSync on GateCommand {
     }
 
     if (added.isEmpty && ghosts.isEmpty) {
+      if (command.flag('workflow')) {
+        _syncCallerWorkflows(
+          root: root,
+          workspace: command.flag('workspace'),
+          ref: ref,
+          dryRun: command.flag('dry-run'),
+        );
+      }
       log(
         'mutation_gate: sync: $configPath is in sync (${known.length} entries)',
       );
       return 0;
     }
     if (command.flag('dry-run')) {
+      if (command.flag('workflow')) {
+        _syncCallerWorkflows(
+          root: root,
+          workspace: command.flag('workspace'),
+          ref: ref,
+          dryRun: true,
+        );
+      }
       log(
         'mutation_gate: sync: would add ${added.length} and prune '
         '${ghosts.length} entr(y/ies) in $configPath',
@@ -130,6 +138,14 @@ extension _GateCommandSync on GateCommand {
       updated = _syncManifest(source, added: added, ghosts: ghosts);
     } on FormatException catch (error) {
       return _usage('$configPath: ${error.message}');
+    }
+    if (command.flag('workflow')) {
+      _syncCallerWorkflows(
+        root: root,
+        workspace: command.flag('workspace'),
+        ref: ref,
+        dryRun: false,
+      );
     }
     manifestFile.writeAsStringSync(updated);
     log(
@@ -262,14 +278,15 @@ String? _entryIndent(String maskedInner) {
 /// [entry] re-emitted canonically: the path escaped, any child elements
 /// (e.g. `<lines/>`) carried over verbatim so they are never dropped.
 String _canonicalEntry(String path, String entry) {
-  const open = '<file>';
+  final openEnd = entry.indexOf('>');
   const close = '</file>';
-  final innerStart = entry.indexOf(open) + open.length;
+  final openTag = openEnd < 0 ? '<file>' : entry.substring(0, openEnd + 1);
+  final innerStart = openEnd < 0 ? 0 : openEnd + 1;
   final innerEnd = entry.lastIndexOf(close);
   final inner = entry.substring(innerStart, innerEnd);
   final childStart = inner.indexOf('<');
   final children = childStart < 0 ? '' : inner.substring(childStart);
-  return '<file>${MutationScope.escapeText(path)}$children</file>';
+  return '$openTag${MutationScope.escapeText(path)}$children</file>';
 }
 
 /// [source] with every comment and CDATA section blanked to spaces.
