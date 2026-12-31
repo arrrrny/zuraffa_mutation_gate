@@ -242,7 +242,7 @@ package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart:
     isExcluded (method: bool Function(String))
     packageFor (method: WorkspacePackage? Function(String))
     resolve (method: List<String> Function(Iterable<String>))
-    resolveOnDisk (method: List<String> Function())
+    resolveOnDisk (method: List<String> Function({String? root}))
     withGenerated (method: MutationScope Function({required bool include}))
     withPackages (method: MutationScope Function(List<WorkspacePackage>))
   MutationSurvey (class extends Object, final):

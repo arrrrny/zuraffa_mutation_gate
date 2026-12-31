@@ -590,12 +590,10 @@ void main() {
           root.deleteSync(recursive: true);
         }
       });
-      final previous = Directory.current;
-      addTearDown(() => Directory.current = previous);
-      Directory.current = root.path;
-      Directory('lib/generated').createSync(recursive: true);
-      File('lib/generated/a.g.dart').writeAsStringSync('// generated');
-      File('lib/hand.dart').writeAsStringSync('// hand');
+      Directory('${root.path}/lib/generated').createSync(recursive: true);
+      File('${root.path}/lib/generated/a.g.dart')
+          .writeAsStringSync('// generated');
+      File('${root.path}/lib/hand.dart').writeAsStringSync('// hand');
 
       final scope = MutationScope.parse('''
 <mutations version="1.2">
@@ -606,12 +604,12 @@ void main() {
 </mutations>
 ''');
 
-      expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
+      expect(scope.resolveOnDisk(root: root.path), <String>['lib/hand.dart']);
 
-      expect(scope.withGenerated(include: true).resolveOnDisk(), <String>[
-        'lib/generated/a.g.dart',
-        'lib/hand.dart',
-      ]);
+      expect(
+        scope.withGenerated(include: true).resolveOnDisk(root: root.path),
+        <String>['lib/generated/a.g.dart', 'lib/hand.dart'],
+      );
     });
 
     test('resolveOnDisk collapses duplicate spellings of one file', () {
@@ -621,11 +619,8 @@ void main() {
           root.deleteSync(recursive: true);
         }
       });
-      final previous = Directory.current;
-      addTearDown(() => Directory.current = previous);
-      Directory.current = root.path;
-      Directory('lib').createSync(recursive: true);
-      File('lib/hand.dart').writeAsStringSync('// hand');
+      Directory('${root.path}/lib').createSync(recursive: true);
+      File('${root.path}/lib/hand.dart').writeAsStringSync('// hand');
 
       final scope = MutationScope.parse('''
 <mutations version="1.2">
@@ -636,7 +631,7 @@ void main() {
 </mutations>
 ''');
 
-      expect(scope.resolveOnDisk(), <String>['lib/hand.dart']);
+      expect(scope.resolveOnDisk(root: root.path), <String>['lib/hand.dart']);
     });
 
     test('parse reads <directories><directory> entries as include globs', () {
