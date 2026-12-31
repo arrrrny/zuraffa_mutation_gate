@@ -1150,5 +1150,60 @@ void main() {
       expect(read('mutation-scope.xml'), isNot(contains('triple_barrel.dart')));
       expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
     });
+
+    test('every raw spelling strips to the same verdict', () async {
+      // Parity pin for the O(1) raw-probe strip: the four raw delimiter
+      // spellings keep their exports (barrel excluded). The
+      // identifier-before-quote path is covered by its own real-scan test,
+      // not by the comment-only line below (a `//` line is stripped before
+      // it is ever scanned).
+      write('lib/src/keep_plain.dart', 'int plain() => 1;\n');
+      write(
+        'lib/src/raw_spellings.dart',
+        "export r'a.dart';\n"
+            "export r'''b.dart''';\n"
+            'export r"c.dart";\n'
+            'export r"""d.dart""";\n'
+            "// comment-only illustration (not scanned): var yr=1;r'still-comment';\n"
+            "export 'e.dart';\n",
+      );
+
+      final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+      expect(code, 0);
+      expect(
+        read('mutation-scope.xml'),
+        isNot(contains('raw_spellings.dart')),
+        reason: 'all raw spellings strip to an export-only barrel',
+      );
+      expect(read('mutation-scope.xml'), contains('keep_plain.dart'));
+    });
+
+    test(
+      'an identifier before a quote is not a raw-string prefix (real scan)',
+      () async {
+        // Real scanned code: `foo_r` is an identifier, so the `'` after it
+        // starts a normal string, not a raw-string prefix. The old regex-based
+        // stripper mistook `r'` for a raw prefix and desynced on the escaped
+        // quote; the new _isIdentifierCodeUnit guard keeps it a normal string,
+        // so this real source stays a real source (not swallowed as a barrel).
+        write('lib/src/edge_real.dart', r'''
+export r'a.dart';
+final x = foo_r'it\'s.dart';
+export 'b.dart';
+''');
+
+        final (code, _, _) = await run(<String>['init', '--no-workflow']);
+
+        expect(code, 0);
+        expect(
+          read('mutation-scope.xml'),
+          contains('edge_real.dart'),
+          reason:
+              'a real source with an identifier-before-quote is not '
+              'misclassified as an export-only barrel',
+        );
+      },
+    );
   });
 }

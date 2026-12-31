@@ -231,17 +231,16 @@ String _stripDartComments(String source) {
       continue;
     }
     if (char == 'r' && index + 1 < source.length) {
-      final previous = index > 0 ? source[index - 1] : '';
-      final isIdentifierChar = RegExp(r'[A-Za-z0-9_$]').hasMatch(previous);
-      final rest = source.substring(index + 1);
+      final isIdentifierChar =
+          index > 0 && _isIdentifierCodeUnit(source.codeUnitAt(index - 1));
       String? delimiter;
-      if (rest.startsWith("'''")) {
+      if (source.startsWith("'''", index + 1)) {
         delimiter = "'''";
-      } else if (rest.startsWith('"""')) {
+      } else if (source.startsWith('"""', index + 1)) {
         delimiter = '"""';
-      } else if (rest.startsWith("'")) {
+      } else if (source.startsWith("'", index + 1)) {
         delimiter = "'";
-      } else if (rest.startsWith('"')) {
+      } else if (source.startsWith('"', index + 1)) {
         delimiter = '"';
       }
       if (!isIdentifierChar && delimiter != null) {
@@ -312,3 +311,12 @@ String _autoScopeAttribute(String value) => value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('"', '&quot;');
+
+/// Whether [unit] can appear in a Dart identifier, so a raw-string prefix
+/// (`r`) preceded by it is part of the identifier, not a string opener.
+bool _isIdentifierCodeUnit(int unit) =>
+    (unit >= 0x30 && unit <= 0x39) ||
+    (unit >= 0x41 && unit <= 0x5A) ||
+    (unit >= 0x61 && unit <= 0x7A) ||
+    unit == 0x5F ||
+    unit == 0x24;
