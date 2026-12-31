@@ -1,3 +1,15 @@
+## [0.20.3]
+
+### Added
+
+- Wave-3 parser coverage and scope extensions (#173).
+
+### Fixed
+
+- Skip 0-mutant files when selecting the ratchet batch, with a regression test (#177, #178).
+- `--allow-non-public-types` for API golden checks (#174).
+- Bound the real-engine measure JSON test for loaded hosts.
+
 ## [0.20.2]
 
 ### Added
