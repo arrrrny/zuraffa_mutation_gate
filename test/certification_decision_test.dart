@@ -384,6 +384,25 @@ void main() {
       expect(err, contains('broken.json'));
     });
 
+    test('a schema-invalid evidence object is a configuration error', () async {
+      // `{}` parses as JSON but carries none of the schema fields: the strict
+      // fromWire() reject must surface as a usage error (exit 2), never as an
+      // uncaught StateError.
+      final file = File('${project.path}/schemaless.json')
+        ..writeAsStringSync('{}');
+      final (code, _, err) = await run(<String>[
+        'certify',
+        '--head',
+        head,
+        '--evidence',
+        file.path,
+        '--now',
+        now.toIso8601String(),
+      ]);
+      expect(code, 2);
+      expect(err, contains('schemaless.json'));
+    });
+
     test('--max-age-hours moves the freshness bound', () async {
       final file = writeStatuses('bound', <Map<String, Object?>>[
         status(createdAt: stamp(const Duration(hours: 5))),
