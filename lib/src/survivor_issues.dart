@@ -98,9 +98,13 @@ List<SurvivorIssue> survivorIssues(
       if (byFile != 0) return byFile;
       final byLine = (a.line ?? 0).compareTo(b.line ?? 0);
       if (byLine != 0) return byLine;
-      final byMutator = a.mutator.compareTo(b.mutator);
+      final byMutator = _canonicalMutator(a.mutator)
+          .compareTo(_canonicalMutator(b.mutator));
       if (byMutator != 0) return byMutator;
-      return a.detail.compareTo(b.detail);
+      final byDetail = _stableDetail(a.detail)
+          .compareTo(_stableDetail(b.detail));
+      if (byDetail != 0) return byDetail;
+      return a.mutator.compareTo(b.mutator);
     });
 
   final seen = <String>{};
@@ -122,19 +126,32 @@ List<SurvivorIssue> survivorIssues(
 
 String _body(MutantResult mutant, String label) {
   final detail = mutant.detail.trim();
+  final fence = _codeFence(detail);
   return '''
 ${survivorMarker(mutant)}
 
 `${mutant.location}` — the mutant **`${mutatorLabel(mutant)}`** survived: the test
 command passed with this change in place.
 
-${detail.isEmpty ? '' : '```\n$detail\n```\n'}
+${detail.isEmpty ? '' : '$fence\n$detail\n$fence\n'}
 A survivor is a missing assertion or a source shape that hides the change, and
 never a new exemption: either assert the behaviour this mutant alters, or
 reshape the code so the change cannot pass silently. Filed by the shared gate
 (`zmutation_gate issues`) under the `$label` label; the marker above is its
 identity, so a rerun updates this issue instead of opening another.
 ''';
+}
+
+/// The markdown fence that safely wraps [content]: one backtick longer than
+/// the longest backtick run inside it, so a detail that itself carries a
+/// code block cannot terminate the outer fence early.
+String _codeFence(String content) {
+  var longest = 2;
+  for (final match in RegExp(r'`+').allMatches(content)) {
+    final length = match.group(0)!.length;
+    if (length > longest) longest = length;
+  }
+  return '`' * (longest + 1);
 }
 
 /// A 64-bit digests of [input], as 16 hex characters.
