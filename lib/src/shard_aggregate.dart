@@ -206,26 +206,6 @@ final class CertificationEvidence {
     required this.completedAt,
   });
 
-  /// Reads one structured evidence row.
-  ///
-  /// Every unreadable or absent field takes the value that cannot certify --
-  /// an unknown scope, a non-success conclusion, an incomplete report, zero
-  /// shards, no time -- so a malformed row is a reason to run, never a skip.
-  factory CertificationEvidence.fromJson(Map<String, Object?> json) {
-    final rawShards = json['shards'];
-    final pair = rawShards is String ? _shardPair(rawShards) : null;
-    return CertificationEvidence(
-      head: _text(json['head']),
-      scope: _text(json['scope']),
-      conclusion: _text(json['conclusion'] ?? json['state']),
-      complete: json['complete'] == true,
-      shards: rawShards is int ? rawShards : pair?.$1 ?? 0,
-      expectedShards: _integer(json['expectedShards']) ?? pair?.$2 ?? 0,
-      killRate: _integer(json['killRate'] ?? json['kill']) ?? 0,
-      completedAt: _time(json['completedAt'] ?? json['created_at']),
-    );
-  }
-
   /// Reads one GitHub commit-status row.
   ///
   /// The description is the machine-readable record
@@ -275,17 +255,6 @@ final class CertificationEvidence {
     final age = now.difference(completedAt!);
     return !age.isNegative && age < maxAge;
   }
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'head': head,
-    'scope': scope,
-    'conclusion': conclusion,
-    'complete': complete,
-    'shards': shards,
-    'expectedShards': expectedShards,
-    'killRate': killRate,
-    if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
-  };
 }
 
 /// The answer the daily caller branches on, with the reason it reached it.
@@ -304,13 +273,54 @@ final class CertificationDecision {
     required this.reason,
     this.certifying,
   });
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'run': shouldRun,
-    'reason': reason,
-    if (certifying != null) 'evidence': certifying!.toJson(),
-  };
 }
+
+/// The wire document for [evidence] -- the JSON a full-scope aggregate leaves
+/// behind and the daily decision reads back.
+Map<String, Object?> certificationEvidenceJson(
+  CertificationEvidence evidence,
+) => <String, Object?>{
+  'head': evidence.head,
+  'scope': evidence.scope,
+  'conclusion': evidence.conclusion,
+  'complete': evidence.complete,
+  'shards': evidence.shards,
+  'expectedShards': evidence.expectedShards,
+  'killRate': evidence.killRate,
+  if (evidence.completedAt != null)
+    'completedAt': evidence.completedAt!.toIso8601String(),
+};
+
+/// Reads one structured evidence row from a JSON map.
+///
+/// Every unreadable or absent field takes the value that cannot certify --
+/// an unknown scope, a non-success conclusion, an incomplete report, zero
+/// shards, no time -- so a malformed row is a reason to run, never a skip.
+/// Replaces the former `fromJson` factory (zfa `ZFA012`).
+CertificationEvidence parseCertificationEvidence(Map<String, Object?> json) {
+  final rawShards = json['shards'];
+  final pair = rawShards is String ? _shardPair(rawShards) : null;
+  return CertificationEvidence(
+    head: _text(json['head']),
+    scope: _text(json['scope']),
+    conclusion: _text(json['conclusion'] ?? json['state']),
+    complete: json['complete'] == true,
+    shards: rawShards is int ? rawShards : pair?.$1 ?? 0,
+    expectedShards: _integer(json['expectedShards']) ?? pair?.$2 ?? 0,
+    killRate: _integer(json['killRate'] ?? json['kill']) ?? 0,
+    completedAt: _time(json['completedAt'] ?? json['created_at']),
+  );
+}
+
+/// The wire document for [decision] -- the JSON `--certify --json` emits.
+Map<String, Object?> certificationDecisionJson(
+  CertificationDecision decision,
+) => <String, Object?>{
+  'run': decision.shouldRun,
+  'reason': decision.reason,
+  if (decision.certifying != null)
+    'evidence': certificationEvidenceJson(decision.certifying!),
+};
 
 /// Whether the daily sweep may skip: only a successful, complete, full-scope
 /// aggregate grade for the exact [head], less than [maxAge] old.

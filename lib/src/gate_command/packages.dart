@@ -356,7 +356,7 @@ extension _GateCommandPackages1 on GateCommand {
       if (json) {
         verdicts.add(<String, Object?>{
           'package': package.root,
-          ...graded.toJson(),
+          ...mutationGradeJson(graded),
         });
       } else {
         for (final line in graded.describe()) {
@@ -515,7 +515,7 @@ extension _GateCommandRun5 on GateCommand {
       _logJson(<String, Object?>{
         'skipped': true,
         'reason': reason,
-        ..._zeroGrade.toJson(),
+        ...mutationGradeJson(_zeroGrade),
       });
     } else {
       log('mutation_gate: SKIPPED: $reason');

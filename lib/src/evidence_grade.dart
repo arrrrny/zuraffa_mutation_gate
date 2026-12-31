@@ -114,12 +114,19 @@ final class EvidenceGrade {
       'mutation_gate: FAIL — $notKilled mutant(s) of $tests NOT killed in the '
           'mutation scope',
   ];
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'passed': passed,
-    'total': tests,
-    'killed': tests - notKilled,
-    'undetected': failures,
-    'blocked': errors,
-  };
 }
+
+/// The wire document for [grade] -- the JSON the gate emits for an `--json`
+/// run and the shape its consumers parse.
+///
+/// [evidenceGradeJson] replaces the former `toJson` member: the wire shape is
+/// explicit and named, so the report boundary is not an implicit JSON method
+/// (zfa `ZFA012`).
+Map<String, Object?> evidenceGradeJson(EvidenceGrade grade) =>
+    <String, Object?>{
+      'passed': grade.passed,
+      'total': grade.tests,
+      'killed': grade.tests - grade.notKilled,
+      'undetected': grade.failures,
+      'blocked': grade.errors,
+    };

@@ -819,7 +819,11 @@ Mutation: if (x != 1) {
     mixed.describe(strict: true).any((String l) => l.startsWith('missing:')),
     'strict describe marks missing file',
   );
-  _expectEqual(mixed.toJson()['survived'], 3, 'toJson survived count');
+  _expectEqual(
+    mutationGradeJson(mixed)['survived'],
+    3,
+    'mutationGradeJson survived count',
+  );
   _expectEqual(
     mixed.tally,
     'mutants: 5 (1 killed, 1 excluded by proof, 3 survived)',
@@ -981,9 +985,9 @@ Future<void> _req05() async {
   _expectEqual(multiSuite.notKilled, 3, 'EvidenceGrade notKilled');
   _expect(!multiSuite.passed && !multiSuite.isEmpty, 'EvidenceGrade failed');
   _expectEqual(
-    multiSuite.toJson()['killed'],
+    evidenceGradeJson(multiSuite)['killed'],
     12,
-    'EvidenceGrade toJson killed',
+    'EvidenceGrade wire killed',
   );
   _expect(
     multiSuite.describe().any((String l) => l.contains('FAIL')),

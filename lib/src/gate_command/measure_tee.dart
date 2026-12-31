@@ -66,7 +66,7 @@ final class _TeeStdout implements Stdout {
   void writeln([Object? object = '']) => _text('$object${_out.lineTerminator}');
 
   @override
-  void writeAll(Iterable<dynamic> objects, [String separator = '']) =>
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
       _text(objects.map((Object? object) => '$object').join(separator));
 
   @override

@@ -29,7 +29,7 @@ void main() {
       final grade = EvidenceGrade.parse(report);
 
       expect(grade.passed, isTrue);
-      expect(grade.toJson()['killed'], 412);
+      expect(evidenceGradeJson(grade)['killed'], 412);
     });
 
     test('a report with zero mutants is a failure, not a pass', () {
@@ -79,7 +79,7 @@ void main() {
         grade.describe().first,
         'mutants: 400 (397 killed, 2 undetected, 1 blocked/timeout)',
       );
-      expect(grade.toJson()['killed'], 397);
+      expect(evidenceGradeJson(grade)['killed'], 397);
     });
 
     test('names the exact pass line', () {

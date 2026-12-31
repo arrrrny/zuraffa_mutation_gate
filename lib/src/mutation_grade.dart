@@ -207,25 +207,32 @@ final class MutationGrade {
     lines.add(passed ? 'mutation_gate: pass' : 'mutation_gate: FAIL');
     return lines;
   }
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'passed': passed,
-    'total': mutants.length,
-    'killed': killedCount,
-    'excluded': excludedCount,
-    'blocked': blockedCount,
-    'survived': survivors.length,
-    'zeroMutantFiles': zeroMutantFiles,
-    'survivors': <Map<String, Object?>>[
-      for (final survivor in survivors)
-        <String, Object?>{
-          'file': survivor.file,
-          'line': survivor.line,
-          'mutator': survivor.mutator,
-        },
-    ],
-  };
 }
+
+/// The wire document for [grade] -- the JSON the gate emits for a sweep
+/// (`--json`) and the shape its consumers parse.
+///
+/// [mutationGradeJson] replaces the former `toJson` member: the wire shape is
+/// explicit and named, so the report boundary is not an implicit JSON method
+/// (zfa `ZFA012`).
+Map<String, Object?> mutationGradeJson(MutationGrade grade) =>
+    <String, Object?>{
+      'passed': grade.passed,
+      'total': grade.mutants.length,
+      'killed': grade.killedCount,
+      'excluded': grade.excludedCount,
+      'blocked': grade.blockedCount,
+      'survived': grade.survivors.length,
+      'zeroMutantFiles': grade.zeroMutantFiles,
+      'survivors': <Map<String, Object?>>[
+        for (final survivor in grade.survivors)
+          <String, Object?>{
+            'file': survivor.file,
+            'line': survivor.line,
+            'mutator': survivor.mutator,
+          },
+      ],
+    };
 
 /// One structured sweep report, `mutation-test-report.json`.
 ///

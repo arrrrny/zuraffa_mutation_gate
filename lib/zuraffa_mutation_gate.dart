@@ -6,7 +6,7 @@
 /// implementations with three shard counts again.
 library;
 
-export 'src/evidence_grade.dart' show EvidenceGrade;
+export 'src/evidence_grade.dart' show EvidenceGrade, evidenceGradeJson;
 export 'src/gate_command.dart'
     show
         GateCommand,
@@ -28,7 +28,7 @@ export 'src/mutation_exclusions.dart'
         parseExclusions,
         renderProbe;
 export 'src/mutation_grade.dart'
-    show JsonMutationReport, MutantResult, MutationGrade;
+    show JsonMutationReport, MutantResult, MutationGrade, mutationGradeJson;
 export 'src/mutation_scope.dart'
     show MutationScope, ScopeExclusion, wellFormedComments;
 export 'src/mutation_survey.dart' show MutationSurvey;
@@ -49,6 +49,9 @@ export 'src/shard_aggregate.dart'
         ShardAggregate,
         ShardEvidence,
         certificationContext,
-        decideCertification;
+        certificationDecisionJson,
+        certificationEvidenceJson,
+        decideCertification,
+        parseCertificationEvidence;
 export 'src/shard_plan.dart' show ShardPlan, ShardUnit;
 export 'src/workspace.dart' show Workspace, WorkspacePackage;

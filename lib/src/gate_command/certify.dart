@@ -122,7 +122,7 @@ extension _GateCommandCertify on GateCommand {
       minKillRate: minKillRate,
     );
     if (command.flag('json')) {
-      _logJson(decision.toJson());
+      _logJson(certificationDecisionJson(decision));
     } else {
       log('run=${decision.shouldRun}');
       log('reason=${decision.reason}');
@@ -177,7 +177,7 @@ List<CertificationEvidence> _evidenceRows(File file) {
   return <CertificationEvidence>[
     for (final row in rows)
       if (row is Map<String, Object?>)
-        CertificationEvidence.fromJson(row)
+        parseCertificationEvidence(row)
       else
         throw FormatException('${file.path} carries a non-object evidence row'),
   ];

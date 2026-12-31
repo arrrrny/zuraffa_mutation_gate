@@ -161,7 +161,7 @@ void main() {
 
       expect(grade.survivorMassByFile.first.key, 'lib/a.dart');
       expect(grade.survivorMassByFile.first.value, 2);
-      expect(grade.toJson()['survived'], 3);
+      expect(mutationGradeJson(grade)['survived'], 3);
     });
 
     test('a classname carrying line and column keeps the line, not the column', () {
@@ -254,7 +254,7 @@ void main() {
     test('toJson names every survivor with its file, line and mutator', () {
       final grade = MutationGrade.parse(_report);
 
-      expect(grade.toJson()['survivors'], <Map<String, Object?>>[
+      expect(mutationGradeJson(grade)['survivors'], <Map<String, Object?>>[
         <String, Object?>{
           'file': 'lib/a.dart',
           'line': 14,
@@ -345,7 +345,7 @@ void main() {
       expect(byLine[2]!.blocked, isTrue);
       expect(byLine[3]!.blocked, isFalse);
       expect(report.grade.blockedCount, 2);
-      expect(report.grade.toJson()['blocked'], 2);
+      expect(mutationGradeJson(report.grade)['blocked'], 2);
     });
 
     test('xunit error=timeout sets blocked; failure=undetected does not', () {
