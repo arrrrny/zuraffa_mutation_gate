@@ -672,87 +672,92 @@ void main() {
     });
   });
 
-  group('mutation scope delta (dart twin: deleted manifests and command order)', () {
-    late Directory root;
-    late String base;
+  group(
+    'mutation scope delta (dart twin: deleted manifests and command order)',
+    () {
+      late Directory root;
+      late String base;
 
-    setUp(() {
-      root = Directory.systemTemp.createTempSync('zmg_delta_twin_');
-      _git(root, ['init', '-q']);
-      _git(root, ['config', 'user.email', 'test@example.com']);
-      _git(root, ['config', 'user.name', 'Test']);
-      _write(root, 'README.md', '# base\n');
-      _write(root, 'lib/src/aaa.dart', '// aaa\n');
-      _write(root, 'mutation-scope.xml', _twoCommandManifest());
-      _git(root, ['add', '-A']);
-      _git(root, ['commit', '-q', '-m', 'base']);
-      base = _run(root, ['git', 'rev-parse', 'HEAD']);
-    });
+      setUp(() {
+        root = Directory.systemTemp.createTempSync('zmg_delta_twin_');
+        _git(root, ['init', '-q']);
+        _git(root, ['config', 'user.email', 'test@example.com']);
+        _git(root, ['config', 'user.name', 'Test']);
+        _write(root, 'README.md', '# base\n');
+        _write(root, 'lib/src/aaa.dart', '// aaa\n');
+        _write(root, 'mutation-scope.xml', _twoCommandManifest());
+        _git(root, ['add', '-A']);
+        _git(root, ['commit', '-q', '-m', 'base']);
+        base = _run(root, ['git', 'rev-parse', 'HEAD']);
+      });
 
-    tearDown(() => root.deleteSync(recursive: true));
+      tearDown(() => root.deleteSync(recursive: true));
 
-    /// Commits the current working tree and returns the new HEAD sha.
-    String commitChange(String message) {
-      _git(root, ['add', '-A']);
-      _git(root, ['commit', '-q', '-m', message]);
-      return _run(root, ['git', 'rev-parse', 'HEAD']);
-    }
-
-    /// Runs the Dart delta with the DEFAULT manifest list (no explicit
-    /// manifests) against [baseSha] and returns its verdict line.
-    Future<String> dartVerdict(String baseSha) async {
-      final logs = <String>[];
-      final code = await GateCommand(
-        log: logs.add,
-      ).run(['--root', root.path, 'delta', baseSha]);
-      final verdict = logs.where((l) => l.startsWith('required=')).lastOrNull;
-      if (verdict == null) {
-        fail(
-          'zmutation_gate delta printed no verdict (exit $code): '
-          '${logs.join(' | ')}',
-        );
+      /// Commits the current working tree and returns the new HEAD sha.
+      String commitChange(String message) {
+        _git(root, ['add', '-A']);
+        _git(root, ['commit', '-q', '-m', message]);
+        return _run(root, ['git', 'rev-parse', 'HEAD']);
       }
-      return verdict;
-    }
 
-    test('deleting the default manifest requires the sweep', () async {
-      File('${root.path}/mutation-scope.xml').deleteSync();
-      commitChange('delete the scope manifest');
+      /// Runs the Dart delta with the DEFAULT manifest list (no explicit
+      /// manifests) against [baseSha] and returns its verdict line.
+      Future<String> dartVerdict(String baseSha) async {
+        final logs = <String>[];
+        final code = await GateCommand(log: logs.add)
+            .run(['--root', root.path, 'delta', baseSha]);
+        final verdict = logs.where((l) => l.startsWith('required=')).lastOrNull;
+        if (verdict == null) {
+          fail(
+            'zmutation_gate delta printed no verdict (exit $code): '
+            '${logs.join(' | ')}',
+          );
+        }
+        return verdict;
+      }
 
-      expect(
-        await dartVerdict(base),
-        'required=true',
-        reason: 'a deleted default manifest is a scope change the sweep '
-            'must re-judge, even with no lib/ edit',
-      );
-    });
+      test('deleting the default manifest requires the sweep', () async {
+        File('${root.path}/mutation-scope.xml').deleteSync();
+        commitChange('delete the scope manifest');
 
-    test('reordering <command> children requires the sweep', () async {
-      _write(root, 'mutation-scope.xml', _twoCommandManifest(swap: true));
-      commitChange('swap the command order');
+        expect(
+          await dartVerdict(base),
+          'required=true',
+          reason:
+              'a deleted default manifest is a scope change the sweep '
+              'must re-judge, even with no lib/ edit',
+        );
+      });
 
-      expect(
-        await dartVerdict(base),
-        'required=true',
-        reason: '<commands> is an ordered list: swapping the sweep and the '
-            'analyze command changes what the gate runs',
-      );
-    });
+      test('reordering <command> children requires the sweep', () async {
+        _write(root, 'mutation-scope.xml', _twoCommandManifest(swap: true));
+        commitChange('swap the command order');
 
-    test('deleting a 0-byte default manifest requires the sweep', () async {
-      _write(root, 'mutation-scope.xml', '');
-      final emptyBase = commitChange('empty the manifest');
-      File('${root.path}/mutation-scope.xml').deleteSync();
-      commitChange('delete the empty manifest');
+        expect(
+          await dartVerdict(base),
+          'required=true',
+          reason:
+              '<commands> is an ordered list: swapping the sweep and the '
+              'analyze command changes what the gate runs',
+        );
+      });
 
-      expect(
-        await dartVerdict(emptyBase),
-        'required=true',
-        reason: 'deleting an (invalid) empty manifest must be judged, not '
-            'silently read as empty-vs-empty no-change',
-      );
-    });
-  });
+      test('deleting a 0-byte default manifest requires the sweep', () async {
+        _write(root, 'mutation-scope.xml', '');
+        final emptyBase = commitChange('empty the manifest');
+        File('${root.path}/mutation-scope.xml').deleteSync();
+        commitChange('delete the empty manifest');
+
+        expect(
+          await dartVerdict(emptyBase),
+          'required=true',
+          reason:
+              'deleting an (invalid) empty manifest must be judged, not '
+              'silently read as empty-vs-empty no-change',
+        );
+      });
+    },
+  );
 }
 
 /// The package root, resolved from the package URI rather than the process
@@ -779,10 +784,8 @@ String _twoCommandManifest({bool swap = false}) =>
     '<file>lib/src/aaa.dart</file>\n'
     '</files>\n'
     '<commands>\n'
-    '${swap
-        ? '<command group="ci">dart analyze --fatal-infos</command>\n'
-              '<command group="test">bash ../scripts/mutation_test_command.sh</command>\n'
-        : '<command group="test">bash ../scripts/mutation_test_command.sh</command>\n'
+    '${swap ? '<command group="ci">dart analyze --fatal-infos</command>\n'
+              '<command group="test">bash ../scripts/mutation_test_command.sh</command>\n' : '<command group="test">bash ../scripts/mutation_test_command.sh</command>\n'
               '<command group="ci">dart analyze --fatal-infos</command>\n'}'
     '</commands>\n'
     '</mutations>\n';
