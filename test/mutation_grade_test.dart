@@ -160,7 +160,7 @@ void main() {
 
       expect(grade.survivorMassByFile.first.key, 'lib/a.dart');
       expect(grade.survivorMassByFile.first.value, 2);
-      expect(grade.toJson()['survived'], 3);
+      expect(grade.survivors, hasLength(3));
     });
 
     test('a classname carrying line and column keeps the line, not the column', () {
@@ -257,16 +257,42 @@ void main() {
       );
     });
 
-    test('toJson names every survivor with its file, line and mutator', () {
+    test('toJson carries every mutant with its full state', () {
       final grade = parseMutationGrade(_report);
 
-      expect(grade.toJson()['survivors'], <Map<String, Object?>>[
+      // The JSON is the full state; the summary tallies are derived from it
+      // through the extension getters (`survivors`, `blockedCount`, ...), not
+      // emitted as top-level keys.
+      expect(grade.toJson()['mutants'], <Map<String, Object?>>[
+        <String, Object?>{
+          'file': 'lib/a.dart',
+          'line': 12,
+          'mutator': 'builtin.op.leq',
+          'killed': true,
+          'excluded': false,
+          'detail': '',
+          'blocked': false,
+        },
         <String, Object?>{
           'file': 'lib/a.dart',
           'line': 14,
           'mutator': 'builtin.arith.add',
+          'killed': false,
+          'excluded': false,
+          'detail': 'survived — the mutant survived',
+          'blocked': false,
+        },
+        <String, Object?>{
+          'file': 'lib/b.dart',
+          'line': 3,
+          'mutator': 'function.arg2',
+          'killed': false,
+          'excluded': true,
+          'detail': '',
+          'blocked': false,
         },
       ]);
+      expect(grade.toJson()['zeroMutantFiles'], <String>[]);
     });
   });
 
@@ -351,7 +377,7 @@ void main() {
       expect(byLine[2]!.blocked, isTrue);
       expect(byLine[3]!.blocked, isFalse);
       expect(report.grade.blockedCount, 2);
-      expect(report.grade.toJson()['blocked'], 2);
+      expect(report.grade.blockedCount, 2);
     });
 
     test('xunit error=timeout sets blocked; failure=undetected does not', () {
