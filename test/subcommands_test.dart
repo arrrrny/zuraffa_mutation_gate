@@ -1283,6 +1283,54 @@ void main() {
       );
     });
 
+    test('a promoted batch manifest narrows only the test command and leaves '
+        'a non-test command whole (issue 206)', () async {
+      // Two-command scope: a compile leg and the test leg. #207 claimed a
+      // non-test command is left as the scope wrote it but no fixture covered
+      // that branch — this is the covering fixture. The compile leg is not a
+      // `dart test` command, so `_isDartTestCommand` must leave it whole.
+      _write(
+        root,
+        'mutation-scope.xml',
+        '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <file>lib/src/kept.dart</file>\n'
+            '  </files>\n'
+            '  <commands>\n'
+            '    <command group="test" expected-return="0">'
+            'dart compile exe bin/main.dart -o out/main</command>\n'
+            '    <command group="test" expected-return="0">dart test</command>\n'
+            '  </commands>\n'
+            '</mutations>\n',
+      );
+
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
+      );
+
+      expect(code, 0);
+      final batch = XmlDocument.parse(ranConfigs.last);
+      final commands = batch.findAllElements('command');
+      expect(commands, hasLength(2));
+      // The compile leg is NOT narrowed: same body, no import selection, no
+      // {tests} placeholder — it runs whole for the batch. Its
+      // working-directory is repointed at the root like every command.
+      final compile = commands.first;
+      expect(compile.innerText, 'dart compile exe bin/main.dart -o out/main');
+      expect(compile.getAttribute('select-tests'), isNull);
+      expect(compile.innerText, isNot(contains('{tests}')));
+      expect(compile.getAttribute('working-directory'), root.path);
+      // The test leg IS narrowed: import selection + the {tests} placeholder.
+      final testCommand = commands.last;
+      expect(testCommand.getAttribute('select-tests'), 'imports');
+      expect(testCommand.innerText, 'dart test {tests}');
+      expect(testCommand.getAttribute('working-directory'), root.path);
+      // The census manifest is untouched: still the never-runs `true` command.
+      final census = XmlDocument.parse(ranConfigs.first);
+      expect(census.findAllElements('command').single.innerText, 'true');
+    });
+
     test('a survivor reverts the batch, restores the tree and fails', () async {
       final manifestBefore = File('${root.path}/mutation-scope.xml')
           .readAsStringSync();
