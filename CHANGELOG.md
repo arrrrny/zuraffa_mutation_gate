@@ -1,3 +1,16 @@
+## [0.20.5]
+
+### Changed
+
+- Regenerated the `*.zorphy.dart` wire-codec parts with zorphy 5.0.0: the bare
+  `Field` query class is removed upstream in favor of
+  `ZorphyDescriptorField` (arrrrny/zorphy#1746/#1747), so the parts now emit
+  `ZorphyDescriptorField` descriptors. `zorphy_annotation` moves to `^5.0.0`
+  accordingly — the regenerated code does not compile against 4.x.
+- The zorphy builder dev-dependency moves to `^5.0.0` in lockstep; it was
+  published through a local path override because zorphy 5.0.0 itself lands in
+  the same coordinated window (the annotation-first coordinated break).
+
 ## [0.20.4]
 
 ### Added

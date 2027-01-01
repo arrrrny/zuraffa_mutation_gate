@@ -3,7 +3,7 @@ description: >-
   The shared 100% mutation gate for the Zuraffa v8 repos: one sharded scope
   model over mutation_test's xunit report, so zorphy, zuraffa_core and
   zuraffa_codegen grade mutants the same way.
-version: 0.20.4
+version: 0.20.5
 repository: https://github.com/arrrrny/zuraffa_mutation_gate
 
 environment:
@@ -15,14 +15,14 @@ dependencies:
   # Generated strict wire codecs (issue #174: the zfa proof check's ZFA012/
   # ZFA011 migration). The `*.zorphy.dart` parts are emitted by build_runner;
   # see build.yaml.
-  zorphy_annotation: ^3.11.8
+  zorphy_annotation: ^5.0.0
 
 dev_dependencies:
   lints: ^6.0.0
   test: ^1.31.1
   # The zorphy builder that emits the colocated `*.zorphy.dart` wire-codec
   # parts (issue #174) plus the contract tests it emits per archetype.
-  zorphy: ^3.11.8
+  zorphy: ^5.0.0
   build_runner: ^2.17.2
   # The reusable workflow is a shipped artifact: the test parses it instead of
   # trusting that a YAML edit kept it valid.

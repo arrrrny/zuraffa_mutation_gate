@@ -399,6 +399,35 @@ class CertificationEvidenceMockData {
   }
 }
 
+class CertificationEvidenceWireFixtures {
+  CertificationEvidenceWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return CertificationEvidenceMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('head'));
+    maps.add(Map<String, Object?>.of(base)..['head'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..remove('scope'));
+    maps.add(Map<String, Object?>.of(base)..['scope'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..remove('conclusion'));
+    maps.add(Map<String, Object?>.of(base)..['conclusion'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..remove('complete'));
+    maps.add(Map<String, Object?>.of(base)..['complete'] = 'not-a-bool');
+    maps.add(Map<String, Object?>.of(base)..remove('shards'));
+    maps.add(Map<String, Object?>.of(base)..['shards'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('expectedShards'));
+    maps.add(Map<String, Object?>.of(base)..['expectedShards'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('killRate'));
+    maps.add(Map<String, Object?>.of(base)..['killRate'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..['completedAt'] = 'not-a-datetime');
+    return maps;
+  }
+}
+
 final class CertificationDecision
     implements ZorphyValueBase, ZorphyBoundedWireEncodable {
   const CertificationDecision.fromTrusted({
@@ -669,6 +698,24 @@ class CertificationDecisionMockData {
       count,
       (index) => single(seed: index),
     );
+  }
+}
+
+class CertificationDecisionWireFixtures {
+  CertificationDecisionWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return CertificationDecisionMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('run'));
+    maps.add(Map<String, Object?>.of(base)..['run'] = 'not-a-bool');
+    maps.add(Map<String, Object?>.of(base)..remove('reason'));
+    maps.add(Map<String, Object?>.of(base)..['reason'] = 12345);
+    return maps;
   }
 }
 
@@ -1143,48 +1190,114 @@ final class _CertificationEvidenceDescriptor
     implements ZorphyValueDescriptor<CertificationEvidence> {
   const _CertificationEvidenceDescriptor._();
 
+  static final List<ZorphyDescriptorField<CertificationEvidence, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'head',
+      (entity) => entity.head,
+      (entity, value) => entity.copyWith(head: value as String),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'scope',
+      (entity) => entity.scope,
+      (entity, value) => entity.copyWith(scope: value as String),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'conclusion',
+      (entity) => entity.conclusion,
+      (entity, value) => entity.copyWith(conclusion: value as String),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'complete',
+      (entity) => entity.complete,
+      (entity, value) => entity.copyWith(complete: value as bool),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'shards',
+      (entity) => entity.shards,
+      (entity, value) => entity.copyWith(shards: value as int),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'expectedShards',
+      (entity) => entity.expectedShards,
+      (entity, value) => entity.copyWith(expectedShards: value as int),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'killRate',
+      (entity) => entity.killRate,
+      (entity, value) => entity.copyWith(killRate: value as int),
+    )),
+    (ZorphyDescriptorField<CertificationEvidence, Object?>(
+      'completedAt',
+      (entity) => entity.completedAt,
+      (entity, value) => entity.copyWith(completedAt: value as DateTime?),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    CertificationEvidence.headPointer,
+    CertificationEvidence.scopePointer,
+    CertificationEvidence.conclusionPointer,
+    CertificationEvidence.completePointer,
+    CertificationEvidence.shardsPointer,
+    CertificationEvidence.expectedShardsPointer,
+    CertificationEvidence.killRatePointer,
+    CertificationEvidence.completedAtPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    CertificationEvidence.headPointer,
+    CertificationEvidence.scopePointer,
+    CertificationEvidence.conclusionPointer,
+    CertificationEvidence.completePointer,
+    CertificationEvidence.shardsPointer,
+    CertificationEvidence.expectedShardsPointer,
+    CertificationEvidence.killRatePointer,
+    CertificationEvidence.completedAtPointer,
+  ];
+
   String get typeName {
     return 'CertificationEvidence';
   }
 
-  List<Field<CertificationEvidence, Object?>> get fields {
+  List<ZorphyDescriptorField<CertificationEvidence, Object?>> get fields {
     return [
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'head',
         (entity) => entity.head,
         (entity, value) => entity.copyWith(head: value as String),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'scope',
         (entity) => entity.scope,
         (entity, value) => entity.copyWith(scope: value as String),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'conclusion',
         (entity) => entity.conclusion,
         (entity, value) => entity.copyWith(conclusion: value as String),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'complete',
         (entity) => entity.complete,
         (entity, value) => entity.copyWith(complete: value as bool),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'shards',
         (entity) => entity.shards,
         (entity, value) => entity.copyWith(shards: value as int),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'expectedShards',
         (entity) => entity.expectedShards,
         (entity, value) => entity.copyWith(expectedShards: value as int),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'killRate',
         (entity) => entity.killRate,
         (entity, value) => entity.copyWith(killRate: value as int),
       ),
-      Field<CertificationEvidence, Object?>(
+      ZorphyDescriptorField<CertificationEvidence, Object?>(
         'completedAt',
         (entity) => entity.completedAt,
         (entity, value) => entity.copyWith(completedAt: value as DateTime?),
@@ -1203,12 +1316,25 @@ final class _CertificationEvidenceDescriptor
     return CertificationEvidence.fromWire(raw, mode: mode);
   }
 
-  Field<CertificationEvidence, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<CertificationEvidence, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<CertificationEvidence, Object?>?
+  _descriptorByPointer(String pointer) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }
@@ -1219,23 +1345,55 @@ final class _CertificationDecisionDescriptor
     implements ZorphyValueDescriptor<CertificationDecision> {
   const _CertificationDecisionDescriptor._();
 
+  static final List<ZorphyDescriptorField<CertificationDecision, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<CertificationDecision, Object?>(
+      'run',
+      (entity) => entity.run,
+      (entity, value) => entity.copyWith(run: value as bool),
+    )),
+    (ZorphyDescriptorField<CertificationDecision, Object?>(
+      'reason',
+      (entity) => entity.reason,
+      (entity, value) => entity.copyWith(reason: value as String),
+    )),
+    (ZorphyDescriptorField<CertificationDecision, Object?>(
+      'evidence',
+      (entity) => entity.evidence,
+      (entity, value) =>
+          entity.copyWith(evidence: value as CertificationEvidence?),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    CertificationDecision.runPointer,
+    CertificationDecision.reasonPointer,
+    CertificationDecision.evidencePointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    CertificationDecision.runPointer,
+    CertificationDecision.reasonPointer,
+    CertificationDecision.evidencePointer,
+  ];
+
   String get typeName {
     return 'CertificationDecision';
   }
 
-  List<Field<CertificationDecision, Object?>> get fields {
+  List<ZorphyDescriptorField<CertificationDecision, Object?>> get fields {
     return [
-      Field<CertificationDecision, Object?>(
+      ZorphyDescriptorField<CertificationDecision, Object?>(
         'run',
         (entity) => entity.run,
         (entity, value) => entity.copyWith(run: value as bool),
       ),
-      Field<CertificationDecision, Object?>(
+      ZorphyDescriptorField<CertificationDecision, Object?>(
         'reason',
         (entity) => entity.reason,
         (entity, value) => entity.copyWith(reason: value as String),
       ),
-      Field<CertificationDecision, Object?>(
+      ZorphyDescriptorField<CertificationDecision, Object?>(
         'evidence',
         (entity) => entity.evidence,
         (entity, value) =>
@@ -1255,12 +1413,25 @@ final class _CertificationDecisionDescriptor
     return CertificationDecision.fromWire(raw, mode: mode);
   }
 
-  Field<CertificationDecision, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<CertificationDecision, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<CertificationDecision, Object?>?
+  _descriptorByPointer(String pointer) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }

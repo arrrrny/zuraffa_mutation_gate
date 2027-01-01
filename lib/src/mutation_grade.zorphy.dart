@@ -353,6 +353,33 @@ class MutantResultMockData {
   }
 }
 
+class MutantResultWireFixtures {
+  MutantResultWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return MutantResultMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('file'));
+    maps.add(Map<String, Object?>.of(base)..['file'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..remove('mutator'));
+    maps.add(Map<String, Object?>.of(base)..['mutator'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..['line'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('killed'));
+    maps.add(Map<String, Object?>.of(base)..['killed'] = 'not-a-bool');
+    maps.add(Map<String, Object?>.of(base)..remove('excluded'));
+    maps.add(Map<String, Object?>.of(base)..['excluded'] = 'not-a-bool');
+    maps.add(Map<String, Object?>.of(base)..remove('detail'));
+    maps.add(Map<String, Object?>.of(base)..['detail'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..remove('blocked'));
+    maps.add(Map<String, Object?>.of(base)..['blocked'] = 'not-a-bool');
+    return maps;
+  }
+}
+
 final class MutationGrade
     implements ZorphyValueBase, ZorphyBoundedWireEncodable {
   MutationGrade.fromTrusted({
@@ -616,6 +643,24 @@ class MutationGradeMockData {
 
   static List<MutationGrade> list({int count = 10}) {
     return List<MutationGrade>.generate(count, (index) => single(seed: index));
+  }
+}
+
+class MutationGradeWireFixtures {
+  MutationGradeWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return MutationGradeMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('mutants'));
+    maps.add(Map<String, Object?>.of(base)..['mutants'] = 'not-a-list');
+    maps.add(Map<String, Object?>.of(base)..remove('zeroMutantFiles'));
+    maps.add(Map<String, Object?>.of(base)..['zeroMutantFiles'] = 'not-a-list');
+    return maps;
   }
 }
 
@@ -995,43 +1040,102 @@ final class _MutantResultDescriptor
     implements ZorphyValueDescriptor<MutantResult> {
   const _MutantResultDescriptor._();
 
+  static final List<ZorphyDescriptorField<MutantResult, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'file',
+      (entity) => entity.file,
+      (entity, value) => entity.copyWith(file: value as String),
+    )),
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'mutator',
+      (entity) => entity.mutator,
+      (entity, value) => entity.copyWith(mutator: value as String),
+    )),
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'line',
+      (entity) => entity.line,
+      (entity, value) => entity.copyWith(line: value as int?),
+    )),
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'killed',
+      (entity) => entity.killed,
+      (entity, value) => entity.copyWith(killed: value as bool),
+    )),
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'excluded',
+      (entity) => entity.excluded,
+      (entity, value) => entity.copyWith(excluded: value as bool),
+    )),
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'detail',
+      (entity) => entity.detail,
+      (entity, value) => entity.copyWith(detail: value as String),
+    )),
+    (ZorphyDescriptorField<MutantResult, Object?>(
+      'blocked',
+      (entity) => entity.blocked,
+      (entity, value) => entity.copyWith(blocked: value as bool),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    MutantResult.filePointer,
+    MutantResult.mutatorPointer,
+    MutantResult.linePointer,
+    MutantResult.killedPointer,
+    MutantResult.excludedPointer,
+    MutantResult.detailPointer,
+    MutantResult.blockedPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    MutantResult.filePointer,
+    MutantResult.mutatorPointer,
+    MutantResult.linePointer,
+    MutantResult.killedPointer,
+    MutantResult.excludedPointer,
+    MutantResult.detailPointer,
+    MutantResult.blockedPointer,
+  ];
+
   String get typeName {
     return 'MutantResult';
   }
 
-  List<Field<MutantResult, Object?>> get fields {
+  List<ZorphyDescriptorField<MutantResult, Object?>> get fields {
     return [
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'file',
         (entity) => entity.file,
         (entity, value) => entity.copyWith(file: value as String),
       ),
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'mutator',
         (entity) => entity.mutator,
         (entity, value) => entity.copyWith(mutator: value as String),
       ),
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'line',
         (entity) => entity.line,
         (entity, value) => entity.copyWith(line: value as int?),
       ),
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'killed',
         (entity) => entity.killed,
         (entity, value) => entity.copyWith(killed: value as bool),
       ),
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'excluded',
         (entity) => entity.excluded,
         (entity, value) => entity.copyWith(excluded: value as bool),
       ),
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'detail',
         (entity) => entity.detail,
         (entity, value) => entity.copyWith(detail: value as String),
       ),
-      Field<MutantResult, Object?>(
+      ZorphyDescriptorField<MutantResult, Object?>(
         'blocked',
         (entity) => entity.blocked,
         (entity, value) => entity.copyWith(blocked: value as bool),
@@ -1050,12 +1154,26 @@ final class _MutantResultDescriptor
     return MutantResult.fromWire(raw, mode: mode);
   }
 
-  Field<MutantResult, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<MutantResult, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<MutantResult, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }
@@ -1066,19 +1184,44 @@ final class _MutationGradeDescriptor
     implements ZorphyValueDescriptor<MutationGrade> {
   const _MutationGradeDescriptor._();
 
+  static final List<ZorphyDescriptorField<MutationGrade, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<MutationGrade, Object?>(
+      'mutants',
+      (entity) => entity.mutants,
+      (entity, value) => entity.copyWith(mutants: value as List<MutantResult>),
+    )),
+    (ZorphyDescriptorField<MutationGrade, Object?>(
+      'zeroMutantFiles',
+      (entity) => entity.zeroMutantFiles,
+      (entity, value) =>
+          entity.copyWith(zeroMutantFiles: value as List<String>),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    MutationGrade.mutantsPointer,
+    MutationGrade.zeroMutantFilesPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    MutationGrade.mutantsPointer,
+    MutationGrade.zeroMutantFilesPointer,
+  ];
+
   String get typeName {
     return 'MutationGrade';
   }
 
-  List<Field<MutationGrade, Object?>> get fields {
+  List<ZorphyDescriptorField<MutationGrade, Object?>> get fields {
     return [
-      Field<MutationGrade, Object?>(
+      ZorphyDescriptorField<MutationGrade, Object?>(
         'mutants',
         (entity) => entity.mutants,
         (entity, value) =>
             entity.copyWith(mutants: value as List<MutantResult>),
       ),
-      Field<MutationGrade, Object?>(
+      ZorphyDescriptorField<MutationGrade, Object?>(
         'zeroMutantFiles',
         (entity) => entity.zeroMutantFiles,
         (entity, value) =>
@@ -1098,12 +1241,26 @@ final class _MutationGradeDescriptor
     return MutationGrade.fromWire(raw, mode: mode);
   }
 
-  Field<MutationGrade, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<MutationGrade, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<MutationGrade, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }

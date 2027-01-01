@@ -326,6 +326,62 @@ void main() {
     });
   });
   group('MutationGrade generated contract', () {
+    test('round-trips, compares structurally, and renders every field', () {
+      final baseline = MutationGrade.fromTrusted(
+        mutants: <MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+        ],
+        zeroMutantFiles: <String>['zeroMutantFilesItem-alpha-2'],
+      );
+      final clone = MutationGrade.fromTrusted(
+        mutants: <MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+        ],
+        zeroMutantFiles: <String>['zeroMutantFilesItem-alpha-2'],
+      );
+      expect(baseline, equals(clone));
+      expect(clone, equals(baseline));
+      expect(baseline.hashCode, equals(clone.hashCode));
+      expect(baseline, isNot(equals(Object())));
+      expect(baseline.copyWith(), equals(baseline));
+      final wire = baseline.toWire();
+      final decoded = MutationGrade.fromWire(Map<String, Object?>.of(wire));
+      expect(decoded.isOk, isTrue);
+      expect(decoded.valueOrNull, equals(baseline));
+      expect(decoded.getOrThrow().hashCode, equals(baseline.hashCode));
+      final trusted = MutationGrade.fromTrusted(
+        mutants: <MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+        ],
+        zeroMutantFiles: <String>['zeroMutantFilesItem-alpha-1'],
+      );
+      expect(trusted, isA<MutationGrade>());
+      final rendered = baseline.toString();
+      expect(rendered, contains('MutationGrade'));
+      expect(rendered, contains('mutants'));
+      expect(rendered, contains('zeroMutantFiles'));
+    });
     test('resolves every declared JSON pointer', () {
       final lensMutants = MutationGrade.resolvePath('/mutants');
       expect(lensMutants, isNotNull);
@@ -334,14 +390,107 @@ void main() {
       expect(lensZeroMutantFiles, isNotNull);
       expect(lensZeroMutantFiles!.path, equals('/zeroMutantFiles'));
     });
-    test('rejects a wire missing a required field', () {
-      final emptyWire = <String, Object?>{};
-      final emptyResultWire = Map<String, Object?>.of(emptyWire);
-      final emptyResult = MutationGrade.fromWire(emptyResultWire);
-      expect(emptyResult.isOk, isFalse);
-      expect(emptyResult, isA<BoundaryErr<MutationGrade>>());
+    test('isolates every field in ==, hashCode and copyWith', () {
+      final baseline = MutationGrade.fromTrusted(
+        mutants: <MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+        ],
+        zeroMutantFiles: <String>['zeroMutantFilesItem-alpha-2'],
+      );
+      final updated0 = baseline.copyWith(
+        mutants: <MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+          MutantResult.fromTrusted(
+            file: 'file-beta-5',
+            mutator: 'mutator-beta-6',
+            killed: false,
+            excluded: false,
+            detail: 'detail-beta-10',
+            blocked: false,
+          ),
+        ],
+      );
       expect(
-        (emptyResult as BoundaryErr<MutationGrade>).violations.any(
+        updated0.mutants,
+        equals(<MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+          MutantResult.fromTrusted(
+            file: 'file-beta-5',
+            mutator: 'mutator-beta-6',
+            killed: false,
+            excluded: false,
+            detail: 'detail-beta-10',
+            blocked: false,
+          ),
+        ]),
+      );
+      expect(updated0, isNot(equals(baseline)));
+      expect(baseline, isNot(equals(updated0)));
+      expect(updated0 != baseline, isTrue);
+      expect(baseline != updated0, isTrue);
+      expect(updated0.hashCode, isNot(equals(baseline.hashCode)));
+      final updated1 = baseline.copyWith(
+        zeroMutantFiles: <String>[
+          'zeroMutantFilesItem-alpha-2',
+          'zeroMutantFilesItem-beta-3',
+        ],
+      );
+      expect(
+        updated1.zeroMutantFiles,
+        equals(<String>[
+          'zeroMutantFilesItem-alpha-2',
+          'zeroMutantFilesItem-beta-3',
+        ]),
+      );
+      expect(updated1, isNot(equals(baseline)));
+      expect(baseline, isNot(equals(updated1)));
+      expect(updated1 != baseline, isTrue);
+      expect(baseline != updated1, isTrue);
+      expect(updated1.hashCode, isNot(equals(baseline.hashCode)));
+    });
+    test('names the offending pointer on a bad wire field', () {
+      final baseline = MutationGrade.fromTrusted(
+        mutants: <MutantResult>[
+          MutantResult.fromTrusted(
+            file: 'file-alpha-2',
+            mutator: 'mutator-alpha-3',
+            killed: true,
+            excluded: true,
+            detail: 'detail-alpha-7',
+            blocked: true,
+          ),
+        ],
+        zeroMutantFiles: <String>['zeroMutantFilesItem-alpha-2'],
+      );
+      final validWire = baseline.toWire();
+      final bad0Wire = Map<String, Object?>.of(validWire);
+      bad0Wire['mutants'] = Object();
+      final bad0 = MutationGrade.fromWire(bad0Wire);
+      expect(bad0.isOk, isFalse);
+      expect(bad0, isA<BoundaryErr<MutationGrade>>());
+      expect(
+        (bad0 as BoundaryErr<MutationGrade>).violations.any(
           (FieldViolation v) =>
               v.path == '/mutants' &&
               v.expected.isNotEmpty &&
@@ -349,7 +498,67 @@ void main() {
         ),
         isTrue,
       );
-      expect(() => emptyResult.getOrThrow(), throwsStateError);
+      expect(() => bad0.getOrThrow(), throwsStateError);
+      final bad1Wire = Map<String, Object?>.of(validWire);
+      bad1Wire['zeroMutantFiles'] = Object();
+      final bad1 = MutationGrade.fromWire(bad1Wire);
+      expect(bad1.isOk, isFalse);
+      expect(bad1, isA<BoundaryErr<MutationGrade>>());
+      expect(
+        (bad1 as BoundaryErr<MutationGrade>).violations.any(
+          (FieldViolation v) =>
+              v.path == '/zeroMutantFiles' &&
+              v.expected.isNotEmpty &&
+              v.actual.isNotEmpty,
+        ),
+        isTrue,
+      );
+      expect(() => bad1.getOrThrow(), throwsStateError);
+    });
+    test('describes every field with its own wire key and pointer', () {
+      expect(MutationGradeFields.mutants.name, equals('mutants'));
+      expect(MutationGradeFields.mutants.jsonKey, equals('mutants'));
+      expect(MutationGradeFields.mutants.pointer, equals('/mutants'));
+      expect(
+        MutationGradeFields.zeroMutantFiles.name,
+        equals('zeroMutantFiles'),
+      );
+      expect(
+        MutationGradeFields.zeroMutantFiles.jsonKey,
+        equals('zeroMutantFiles'),
+      );
+      expect(
+        MutationGradeFields.zeroMutantFiles.pointer,
+        equals('/zeroMutantFiles'),
+      );
+      expect(MutationGradeFields.all.length, 2);
+      expect(MutationGradeFields.all.first.name, equals('mutants'));
+      expect(
+        MutationGradeFields.all.map((f) => f.name).toSet(),
+        equals(<String>{'mutants', 'zeroMutantFiles'}),
+      );
+    });
+    test('seeds deterministic, list-agreeing mock fixtures', () {
+      final seededOnce = MutationGradeMockData.single(seed: 3);
+      expect(seededOnce, equals(MutationGradeMockData.single(seed: 3)));
+      final seededList = MutationGradeMockData.list(count: 4);
+      expect(seededList.length, 4);
+      expect(
+        seededList.elementAt(0),
+        equals(MutationGradeMockData.single(seed: 0)),
+      );
+      expect(
+        seededList.elementAt(1),
+        equals(MutationGradeMockData.single(seed: 1)),
+      );
+      expect(
+        seededList.elementAt(2),
+        equals(MutationGradeMockData.single(seed: 2)),
+      );
+      expect(
+        seededList.elementAt(3),
+        equals(MutationGradeMockData.single(seed: 3)),
+      );
     });
   });
 }

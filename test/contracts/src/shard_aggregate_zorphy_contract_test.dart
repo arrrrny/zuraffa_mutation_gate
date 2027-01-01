@@ -393,6 +393,38 @@ void main() {
     });
   });
   group('CertificationDecision generated contract', () {
+    test('round-trips, compares structurally, and renders every field', () {
+      final baseline = CertificationDecision.fromTrusted(
+        run: true,
+        reason: 'reason-alpha-1',
+      );
+      final clone = CertificationDecision.fromTrusted(
+        run: true,
+        reason: 'reason-alpha-1',
+      );
+      expect(baseline, equals(clone));
+      expect(clone, equals(baseline));
+      expect(baseline.hashCode, equals(clone.hashCode));
+      expect(baseline, isNot(equals(Object())));
+      expect(baseline.copyWith(), equals(baseline));
+      final wire = baseline.toWire();
+      final decoded = CertificationDecision.fromWire(
+        Map<String, Object?>.of(wire),
+      );
+      expect(decoded.isOk, isTrue);
+      expect(decoded.valueOrNull, equals(baseline));
+      expect(decoded.getOrThrow().hashCode, equals(baseline.hashCode));
+      final trusted = CertificationDecision.fromTrusted(
+        run: true,
+        reason: 'reason-alpha-0',
+      );
+      expect(trusted, isA<CertificationDecision>());
+      final rendered = baseline.toString();
+      expect(rendered, contains('CertificationDecision'));
+      expect(rendered, contains('run'));
+      expect(rendered, contains('reason'));
+      expect(rendered, contains('evidence'));
+    });
     test('resolves every declared JSON pointer', () {
       final lensRun = CertificationDecision.resolvePath('/run');
       expect(lensRun, isNotNull);
@@ -404,20 +436,164 @@ void main() {
       expect(lensEvidence, isNotNull);
       expect(lensEvidence!.path, equals('/evidence'));
     });
-    test('rejects a wire missing a required field', () {
-      final emptyWire = <String, Object?>{};
-      final emptyResultWire = Map<String, Object?>.of(emptyWire);
-      final emptyResult = CertificationDecision.fromWire(emptyResultWire);
-      expect(emptyResult.isOk, isFalse);
-      expect(emptyResult, isA<BoundaryErr<CertificationDecision>>());
+    test('isolates every field in ==, hashCode and copyWith', () {
+      final baseline = CertificationDecision.fromTrusted(
+        run: true,
+        reason: 'reason-alpha-1',
+      );
+      final updated0 = baseline.copyWith(run: false);
+      expect(updated0.run, equals(false));
+      expect(updated0, isNot(equals(baseline)));
+      expect(baseline, isNot(equals(updated0)));
+      expect(updated0 != baseline, isTrue);
+      expect(baseline != updated0, isTrue);
+      expect(updated0.hashCode, isNot(equals(baseline.hashCode)));
+      final updated1 = baseline.copyWith(reason: 'reason-beta-2');
+      expect(updated1.reason, equals('reason-beta-2'));
+      expect(updated1, isNot(equals(baseline)));
+      expect(baseline, isNot(equals(updated1)));
+      expect(updated1 != baseline, isTrue);
+      expect(baseline != updated1, isTrue);
+      expect(updated1.hashCode, isNot(equals(baseline.hashCode)));
+      final updated2 = baseline.copyWith(
+        evidence: CertificationEvidence.fromTrusted(
+          head: 'head-beta-6',
+          scope: 'scope-beta-7',
+          conclusion: 'conclusion-beta-8',
+          complete: false,
+          shards: 209,
+          expectedShards: 210,
+          killRate: 211,
+        ),
+      );
       expect(
-        (emptyResult as BoundaryErr<CertificationDecision>).violations.any(
+        updated2.evidence,
+        equals(
+          CertificationEvidence.fromTrusted(
+            head: 'head-beta-6',
+            scope: 'scope-beta-7',
+            conclusion: 'conclusion-beta-8',
+            complete: false,
+            shards: 209,
+            expectedShards: 210,
+            killRate: 211,
+          ),
+        ),
+      );
+      expect(updated2, isNot(equals(baseline)));
+      expect(baseline, isNot(equals(updated2)));
+      expect(updated2 != baseline, isTrue);
+      expect(baseline != updated2, isTrue);
+      expect(updated2.hashCode, isNot(equals(baseline.hashCode)));
+      final cleared2 = updated2.copyWith(evidence: null);
+      expect(cleared2.evidence, isNull);
+      expect(cleared2 != updated2, isTrue);
+      expect(cleared2, isNot(equals(updated2)));
+    });
+    test('names the offending pointer on a bad wire field', () {
+      final baseline = CertificationDecision.fromTrusted(
+        run: true,
+        reason: 'reason-alpha-1',
+      );
+      final validWire = baseline.toWire();
+      final bad0Wire = Map<String, Object?>.of(validWire);
+      bad0Wire['run'] = Object();
+      final bad0 = CertificationDecision.fromWire(bad0Wire);
+      expect(bad0.isOk, isFalse);
+      expect(bad0, isA<BoundaryErr<CertificationDecision>>());
+      expect(
+        (bad0 as BoundaryErr<CertificationDecision>).violations.any(
           (FieldViolation v) =>
               v.path == '/run' && v.expected.isNotEmpty && v.actual.isNotEmpty,
         ),
         isTrue,
       );
-      expect(() => emptyResult.getOrThrow(), throwsStateError);
+      expect(() => bad0.getOrThrow(), throwsStateError);
+      final bad1Wire = Map<String, Object?>.of(validWire);
+      bad1Wire['reason'] = Object();
+      final bad1 = CertificationDecision.fromWire(bad1Wire);
+      expect(bad1.isOk, isFalse);
+      expect(bad1, isA<BoundaryErr<CertificationDecision>>());
+      expect(
+        (bad1 as BoundaryErr<CertificationDecision>).violations.any(
+          (FieldViolation v) =>
+              v.path == '/reason' &&
+              v.expected.isNotEmpty &&
+              v.actual.isNotEmpty,
+        ),
+        isTrue,
+      );
+      expect(() => bad1.getOrThrow(), throwsStateError);
+      final bad2Wire = Map<String, Object?>.of(validWire);
+      bad2Wire['evidence'] = Object();
+      final bad2 = CertificationDecision.fromWire(bad2Wire);
+      expect(bad2.isOk, isFalse);
+      expect(bad2, isA<BoundaryErr<CertificationDecision>>());
+      expect(
+        (bad2 as BoundaryErr<CertificationDecision>).violations.any(
+          (FieldViolation v) =>
+              v.path == '/evidence' &&
+              v.expected.isNotEmpty &&
+              v.actual.isNotEmpty,
+        ),
+        isTrue,
+      );
+      expect(() => bad2.getOrThrow(), throwsStateError);
+      final omittedNullable_2Wire = Map<String, Object?>.of(validWire);
+      omittedNullable_2Wire.remove('evidence');
+      final omittedNullable_2 = CertificationDecision.fromWire(
+        omittedNullable_2Wire,
+      );
+      expect(omittedNullable_2.isOk, isTrue);
+      expect(omittedNullable_2.valueOrNull?.evidence, isNull);
+      final nullNullable_2Wire = Map<String, Object?>.of(validWire);
+      nullNullable_2Wire['evidence'] = null;
+      final nullNullable_2 = CertificationDecision.fromWire(nullNullable_2Wire);
+      expect(nullNullable_2.isOk, isTrue);
+      expect(nullNullable_2.valueOrNull?.evidence, isNull);
+    });
+    test('describes every field with its own wire key and pointer', () {
+      expect(CertificationDecisionFields.run.name, equals('run'));
+      expect(CertificationDecisionFields.run.jsonKey, equals('run'));
+      expect(CertificationDecisionFields.run.pointer, equals('/run'));
+      expect(CertificationDecisionFields.reason.name, equals('reason'));
+      expect(CertificationDecisionFields.reason.jsonKey, equals('reason'));
+      expect(CertificationDecisionFields.reason.pointer, equals('/reason'));
+      expect(CertificationDecisionFields.evidence.name, equals('evidence'));
+      expect(CertificationDecisionFields.evidence.jsonKey, equals('evidence'));
+      expect(CertificationDecisionFields.evidence.pointer, equals('/evidence'));
+      expect(CertificationDecisionFields.all.length, 3);
+      expect(CertificationDecisionFields.all.first.name, equals('run'));
+      expect(
+        CertificationDecisionFields.all.map((f) => f.name).toSet(),
+        equals(<String>{'run', 'reason', 'evidence'}),
+      );
+    });
+    test('seeds deterministic, list-agreeing mock fixtures', () {
+      final seededOnce = CertificationDecisionMockData.single(seed: 3);
+      expect(seededOnce, equals(CertificationDecisionMockData.single(seed: 3)));
+      final seededList = CertificationDecisionMockData.list(count: 4);
+      expect(seededList.length, 4);
+      expect(
+        seededList.elementAt(0),
+        equals(CertificationDecisionMockData.single(seed: 0)),
+      );
+      expect(
+        seededList.elementAt(1),
+        equals(CertificationDecisionMockData.single(seed: 1)),
+      );
+      expect(
+        seededList.elementAt(2),
+        equals(CertificationDecisionMockData.single(seed: 2)),
+      );
+      expect(
+        seededList.elementAt(3),
+        equals(CertificationDecisionMockData.single(seed: 3)),
+      );
+      expect(
+        CertificationDecisionMockData.single(seed: 3),
+        isNot(equals(CertificationDecisionMockData.single(seed: 9))),
+      );
     });
   });
 }

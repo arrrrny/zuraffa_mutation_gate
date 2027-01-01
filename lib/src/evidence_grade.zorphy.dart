@@ -288,6 +288,30 @@ class EvidenceGradeMockData {
   }
 }
 
+class EvidenceGradeWireFixtures {
+  EvidenceGradeWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return EvidenceGradeMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('passed'));
+    maps.add(Map<String, Object?>.of(base)..['passed'] = 'not-a-bool');
+    maps.add(Map<String, Object?>.of(base)..remove('total'));
+    maps.add(Map<String, Object?>.of(base)..['total'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('killed'));
+    maps.add(Map<String, Object?>.of(base)..['killed'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('undetected'));
+    maps.add(Map<String, Object?>.of(base)..['undetected'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('blocked'));
+    maps.add(Map<String, Object?>.of(base)..['blocked'] = 'not-an-int');
+    return maps;
+  }
+}
+
 String _boundaryDescribe(Object? value) {
   if (value == null) {
     return 'null';
@@ -472,33 +496,78 @@ final class _EvidenceGradeDescriptor
     implements ZorphyValueDescriptor<EvidenceGrade> {
   const _EvidenceGradeDescriptor._();
 
+  static final List<ZorphyDescriptorField<EvidenceGrade, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<EvidenceGrade, Object?>(
+      'passed',
+      (entity) => entity.passed,
+      (entity, value) => entity.copyWith(passed: value as bool),
+    )),
+    (ZorphyDescriptorField<EvidenceGrade, Object?>(
+      'total',
+      (entity) => entity.total,
+      (entity, value) => entity.copyWith(total: value as int),
+    )),
+    (ZorphyDescriptorField<EvidenceGrade, Object?>(
+      'killed',
+      (entity) => entity.killed,
+      (entity, value) => entity.copyWith(killed: value as int),
+    )),
+    (ZorphyDescriptorField<EvidenceGrade, Object?>(
+      'undetected',
+      (entity) => entity.undetected,
+      (entity, value) => entity.copyWith(undetected: value as int),
+    )),
+    (ZorphyDescriptorField<EvidenceGrade, Object?>(
+      'blocked',
+      (entity) => entity.blocked,
+      (entity, value) => entity.copyWith(blocked: value as int),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    EvidenceGrade.passedPointer,
+    EvidenceGrade.totalPointer,
+    EvidenceGrade.killedPointer,
+    EvidenceGrade.undetectedPointer,
+    EvidenceGrade.blockedPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    EvidenceGrade.passedPointer,
+    EvidenceGrade.totalPointer,
+    EvidenceGrade.killedPointer,
+    EvidenceGrade.undetectedPointer,
+    EvidenceGrade.blockedPointer,
+  ];
+
   String get typeName {
     return 'EvidenceGrade';
   }
 
-  List<Field<EvidenceGrade, Object?>> get fields {
+  List<ZorphyDescriptorField<EvidenceGrade, Object?>> get fields {
     return [
-      Field<EvidenceGrade, Object?>(
+      ZorphyDescriptorField<EvidenceGrade, Object?>(
         'passed',
         (entity) => entity.passed,
         (entity, value) => entity.copyWith(passed: value as bool),
       ),
-      Field<EvidenceGrade, Object?>(
+      ZorphyDescriptorField<EvidenceGrade, Object?>(
         'total',
         (entity) => entity.total,
         (entity, value) => entity.copyWith(total: value as int),
       ),
-      Field<EvidenceGrade, Object?>(
+      ZorphyDescriptorField<EvidenceGrade, Object?>(
         'killed',
         (entity) => entity.killed,
         (entity, value) => entity.copyWith(killed: value as int),
       ),
-      Field<EvidenceGrade, Object?>(
+      ZorphyDescriptorField<EvidenceGrade, Object?>(
         'undetected',
         (entity) => entity.undetected,
         (entity, value) => entity.copyWith(undetected: value as int),
       ),
-      Field<EvidenceGrade, Object?>(
+      ZorphyDescriptorField<EvidenceGrade, Object?>(
         'blocked',
         (entity) => entity.blocked,
         (entity, value) => entity.copyWith(blocked: value as int),
@@ -517,12 +586,26 @@ final class _EvidenceGradeDescriptor
     return EvidenceGrade.fromWire(raw, mode: mode);
   }
 
-  Field<EvidenceGrade, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<EvidenceGrade, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<EvidenceGrade, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }

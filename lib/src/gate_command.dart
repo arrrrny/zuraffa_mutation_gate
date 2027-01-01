@@ -50,7 +50,7 @@ part 'gate_command/incomplete.dart';
 /// test/version_test.dart — a release-prep bump must move both (PUBLISH.md).
 /// `zmutation_gate --version` prints it and exits 0 before any manifest or
 /// root validation, the same slot `--help` takes, so a script can always ask.
-const String gateVersion = '0.20.4';
+const String gateVersion = '0.20.5';
 
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
