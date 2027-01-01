@@ -148,8 +148,21 @@ String _ratchetCensusManifest(List<String> files, String root) {
       '</mutations>\n';
 }
 
+/// One `<command>…</command>` element, matched on the masked copy so a
+/// commented-out or CDATA-spelled closer can't extend the span.
+final RegExp _commandElement = RegExp(
+  r'<command\b[^>]*>.*?</command>',
+  dotAll: true,
+);
+
 /// The sweep manifest: promoted files under the scope's own commands, with
-/// `<command>`s repointed at [root] by masked offset (exclude/package kept).
+/// `<command>`s repointed at [root] by masked offset (exclude/package kept)
+/// and every Dart/Flutter test command narrowed to the suites that import the
+/// mutated file (`select-tests="imports"` + the `{tests}` placeholder) so one
+/// slow full-suite run cannot kill the whole batch sweep before a report is
+/// written (issue 206). A non-test command (compile, make) is left as the
+/// scope wrote it, and the scope manifest and the census manifest are not
+/// touched — a non-ratchet full-scope sweep stays full-suite.
 String _ratchetBatchManifest(
   GateCommand command,
   List<String> files,
@@ -159,21 +172,61 @@ String _ratchetBatchManifest(
   final scope = MutationScope.parse(manifestSource);
   final subset = command._routedSubset(scope, files);
   final masked = maskedNonMarkup(subset);
-  final workingDirectory = RegExp(r'\bworking-directory="[^"]*"');
   final escapedRoot = _escapeAttribute(root);
+  final edits = <(int, int, String)>[];
+  for (final match in _commandElement.allMatches(masked)) {
+    final element = match.group(0)!;
+    final openEnd = element.indexOf('>') + 1;
+    final opening = element.substring(0, openEnd);
+    final body = element.substring(
+      openEnd,
+      element.length - '</command>'.length,
+    );
+    final narrow = _isDartTestCommand(body) && !body.contains('{tests}');
+    edits.add((
+      match.start,
+      match.end,
+      '${_repointOpening(opening, escapedRoot, narrow: narrow)}'
+          '${narrow ? '${body.trimRight()} {tests}' : body}'
+          '</command>',
+    ));
+  }
   var result = subset;
-  final tags = RegExp(r'<command\b[^>]*>').allMatches(masked).toList();
-  for (final match in tags.reversed) {
-    final tag = match.group(0)!;
-    final rewritten = workingDirectory.hasMatch(tag)
-        ? tag.replaceFirst(workingDirectory, 'working-directory="$escapedRoot"')
-        : tag.replaceFirst(
-            '<command',
-            '<command working-directory="$escapedRoot"',
-          );
-    result = result.replaceRange(match.start, match.end, rewritten);
+  for (final edit in edits.reversed) {
+    result = result.replaceRange(edit.$1, edit.$2, edit.$3);
   }
   return result;
+}
+
+/// Whether [body] runs a Dart/Flutter test suite — the shape the import
+/// selection narrows. Anything else (compile, make, a custom runner) is left
+/// to run whole for the batch, which is unchanged from today.
+bool _isDartTestCommand(String body) =>
+    RegExp(r'^\s*(dart|flutter)\s+test\b').hasMatch(body);
+
+/// The opening tag with `working-directory` repointed at [root] (added when
+/// absent — the declared attribute is replaced, never duplicated) and, for a
+/// narrowed test command, `select-tests="imports"` added so the engine runs
+/// only the test files that import the mutated file.
+String _repointOpening(
+  String opening,
+  String escapedRoot, {
+  required bool narrow,
+}) {
+  final workingDirectory = RegExp(r'\bworking-directory="[^"]*"');
+  var tag = workingDirectory.hasMatch(opening)
+      ? opening.replaceFirst(
+          workingDirectory,
+          'working-directory="$escapedRoot"',
+        )
+      : opening.replaceFirst(
+          '<command',
+          '<command working-directory="$escapedRoot"',
+        );
+  if (narrow && !RegExp(r'\bselect-tests=').hasMatch(tag)) {
+    tag = tag.replaceFirst('<command', '<command select-tests="imports"');
+  }
+  return tag;
 }
 
 /// Puts the registry, manifest, weights table and swept ledger back.

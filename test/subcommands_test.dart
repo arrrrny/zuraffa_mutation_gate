@@ -1223,7 +1223,10 @@ void main() {
       expect(census.findAllElements('command').single.innerText, 'true');
       final batch = XmlDocument.parse(ranConfigs.last);
       final command = batch.findAllElements('command').single;
-      expect(command.innerText, 'dart test');
+      // Issue 206: the batch command is narrowed to the import-selected suite
+      // instead of the scope's full-suite command.
+      expect(command.getAttribute('select-tests'), 'imports');
+      expect(command.innerText, 'dart test {tests}');
       expect(command.getAttribute('working-directory'), root.path);
       expect(output.join('\n'), contains('batch (mutants, file):'));
       expect(output.join('\n'), contains('mutationBacklogBudget lowered to 1'));
@@ -1233,6 +1236,99 @@ void main() {
         '${root.path}/mutation-out',
         reason: 'the sweep report is read from <root>/mutation-out',
       );
+    });
+
+    test('a promoted batch manifest narrows the test command to the importing '
+        'suites (issue 206)', () async {
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
+      );
+
+      expect(code, 0);
+      // The batch is the promoted file only: the manifest is narrow in
+      // <files>, not just the command.
+      final batch = XmlDocument.parse(ranConfigs.last);
+      expect(
+        batch
+            .findAllElements('file')
+            .map((XmlElement e) => e.innerText)
+            .toList(),
+        <String>['lib/src/cheap.dart'],
+      );
+      // The test command carries the import selection and the {tests}
+      // placeholder, so the batch no longer runs the scope's full-suite
+      // command once per mutant. The other attributes ride along untouched.
+      final commands = batch.findAllElements('command');
+      expect(commands, hasLength(1));
+      final command = commands.single;
+      expect(command.getAttribute('select-tests'), 'imports');
+      expect(command.innerText, contains('dart test'));
+      expect(command.innerText, contains('{tests}'));
+      expect(command.getAttribute('expected-return'), '0');
+      expect(command.getAttribute('working-directory'), root.path);
+      // The full-scope census manifest is NOT narrowed: it is still the
+      // never-runs `true` command over the whole backlog, so a non-ratchet
+      // full-scope sweep keeps today's full-suite manifest.
+      expect(ranConfigs.first, isNot(contains('{tests}')));
+      expect(ranConfigs.first, isNot(contains('select-tests')));
+      final census = XmlDocument.parse(ranConfigs.first);
+      expect(census.findAllElements('command').single.innerText, 'true');
+      expect(
+        census
+            .findAllElements('file')
+            .map((XmlElement e) => e.innerText)
+            .toList(),
+        containsAll(<String>['lib/src/cheap.dart', 'lib/src/heavy.dart']),
+      );
+    });
+
+    test('a promoted batch manifest narrows only the test command and leaves '
+        'a non-test command whole (issue 206)', () async {
+      // Two-command scope: a compile leg and the test leg. #207 claimed a
+      // non-test command is left as the scope wrote it but no fixture covered
+      // that branch — this is the covering fixture. The compile leg is not a
+      // `dart test` command, so `_isDartTestCommand` must leave it whole.
+      _write(
+        root,
+        'mutation-scope.xml',
+        '<mutations version="1.2">\n'
+            '  <files>\n'
+            '    <file>lib/src/kept.dart</file>\n'
+            '  </files>\n'
+            '  <commands>\n'
+            '    <command group="test" expected-return="0">'
+            'dart compile exe bin/main.dart -o out/main</command>\n'
+            '    <command group="test" expected-return="0">dart test</command>\n'
+            '  </commands>\n'
+            '</mutations>\n',
+      );
+
+      final (code, _, _) = await ratchet(
+        <String>['--budget', '10'],
+        mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
+      );
+
+      expect(code, 0);
+      final batch = XmlDocument.parse(ranConfigs.last);
+      final commands = batch.findAllElements('command');
+      expect(commands, hasLength(2));
+      // The compile leg is NOT narrowed: same body, no import selection, no
+      // {tests} placeholder — it runs whole for the batch. Its
+      // working-directory is repointed at the root like every command.
+      final compile = commands.first;
+      expect(compile.innerText, 'dart compile exe bin/main.dart -o out/main');
+      expect(compile.getAttribute('select-tests'), isNull);
+      expect(compile.innerText, isNot(contains('{tests}')));
+      expect(compile.getAttribute('working-directory'), root.path);
+      // The test leg IS narrowed: import selection + the {tests} placeholder.
+      final testCommand = commands.last;
+      expect(testCommand.getAttribute('select-tests'), 'imports');
+      expect(testCommand.innerText, 'dart test {tests}');
+      expect(testCommand.getAttribute('working-directory'), root.path);
+      // The census manifest is untouched: still the never-runs `true` command.
+      final census = XmlDocument.parse(ranConfigs.first);
+      expect(census.findAllElements('command').single.innerText, 'true');
     });
 
     test('a survivor reverts the batch, restores the tree and fails', () async {
