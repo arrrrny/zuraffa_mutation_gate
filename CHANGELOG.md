@@ -1,3 +1,12 @@
+## [0.20.6]
+
+### Fixed
+
+- Ratchet batch test commands narrowed to the suites importing the promoted
+  files (`select-tests="imports"` + the `{tests}` placeholder) so a swept batch
+  no longer runs the scope's full suite per mutant under the 900s cap and
+  reports MISSING REPORT / exit 2 (issue #206, PR #207 / commit f3bfaba6).
+
 ## [0.20.5]
 
 ### Changed
