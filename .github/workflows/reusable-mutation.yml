@@ -17,6 +17,8 @@ name: reusable-mutation
 #   auto-workspace: true, min-kill-rate: 100; a weekly full sweep.
 # Tier 3 (apps: zik_zak, zuraffa_browser): mode: diff, auto-scope: true,
 #   min-kill-rate: 90 (the ratchet floor), generated trees discovered away.
+# mode: files sweeps an explicit `files` list (a bounded set no diff or shard
+#   describes, e.g. one builder_core set) via --files/--emit-files-config.
 #
 # The caller must have `zuraffa_mutation_test` and `zuraffa_mutation_gate` as dev
 # dependencies, and its test command must be declared in the scope (or implied

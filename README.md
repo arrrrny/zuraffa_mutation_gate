@@ -329,7 +329,8 @@ jobs:
       auto-scope: true
 ```
 
-Inputs: `mode` (`diff` | `sharded`), `auto-scope`, `auto-workspace`, `shards`,
+Inputs: `mode` (`diff` | `sharded` | `files`), `files` (the exact list for
+`mode: files`), `auto-scope`, `auto-workspace`, `shards`,
 `min-kill-rate`, `aggregate-shards`, `base-ref`, `scope`, `weights`, `flutter`,
 `engine-args`, `certify`. The optional `engine-args` string is split into engine arguments
 for both diff and sharded sweeps. Recommended fast PR defaults:
@@ -349,6 +350,42 @@ downloaded artifacts together via `--aggregate-shards --shards <n>
 `statuses: write`) a passing aggregate posts a `mutation/certification` commit
 status on the exact HEAD it graded: `scope=full shards=<n>/<n> kill=100
 head=<sha> complete=true`. A failed, partial or canceled run posts nothing.
+
+### Bounded file-set dispatch (`mode: files`)
+
+When the set to sweep is a specific list rather than a diff or a weight shard
+(one `builder_core` set, say), pass `mode: files` and a `files` input; the job
+emits a manifest of exactly those files with the gate's `--files` /
+`--emit-files-config` and sweeps and grades that set and nothing more:
+
+```yaml
+uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
+with:
+  mode: files
+  files: |
+    packages/zorphy/lib/src/builder_core.dart
+    packages/zorphy/lib/src/graph.dart
+```
+
+Locally the same dispatch is the gate's own flags: `--files <path>[,<path>...]`
+(repeatable, newline/comma separated) with `--emit-files-config <out>` writes a
+manifest of exactly those files, routed to their packages, and exits; sweep and
+grade that manifest as usual. A listed path that does not exist is a usage
+error (exit 2), and an empty `--files` with `--emit-files-config` is too.
+
+### Sustained/background runs and the engine stall detector
+
+A sweep runs the mutation engine as a child; a silent run (no progress, no live
+test child, no output) used to hang it indefinitely. The engine now carries a
+run-level stall detector (#2674, arrrrny/zuraffa_mutation_test) that kills a
+silent no-child run and reports the last mutant, instead of waiting on an
+external watchdog. The gate pins its engine dev-dependency to that fix commit
+(`c483c896`); a consumer's CI sweep uses the caller's `zuraffa_mutation_test`
+version, so bump that dev-dependency to the same fix — `2.0.13` once it
+publishes, else the pinned commit — to pick the detector up in the caller's
+sweeps, and switch to `^2.0.13` from pub when it lands. A bounded sweep
+(`mode: files`, or any slice) then runs to completion, or terminates with a
+clear stall report, without a per-call foreground cap.
 
 ### Hosted certification: one reusable workflow, three modes
 
