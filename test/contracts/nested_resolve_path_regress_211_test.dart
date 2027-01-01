@@ -1,13 +1,13 @@
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/src/shard_aggregate.dart';
 
-// Regression for #205: the generated codec must resolve JSON pointers INTO a
+// Regression for #211: the generated codec must resolve JSON pointers INTO a
 // nullable nested object (CertificationDecision.evidence: CertificationEvidence?),
 // not only the top-level /evidence. The zorphy 5.0.0 emitter omitted those
 // nested arms (issue #1755; fixed upstream by #1757). Regeneration with the
 // fixed emitter must restore them.
 void main() {
-  group('CertificationDecision nested nullable resolvePath (#205)', () {
+  group('CertificationDecision nested nullable resolvePath (#211)', () {
     late CertificationDecision root;
 
     setUp(() {

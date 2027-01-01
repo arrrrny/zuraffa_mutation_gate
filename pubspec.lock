@@ -564,10 +564,11 @@ packages:
   zorphy:
     dependency: "direct dev"
     description:
-      name: zorphy
-      sha256: "8686ddcb927df5a71210e995c5e137ab9a696c579d23956f4edc894810bbb936"
-      url: "https://pub.dev"
-    source: hosted
+      path: zorphy
+      ref: "15e9e7faee37f02e4765a247d0c475013c08fcfc"
+      resolved-ref: "15e9e7faee37f02e4765a247d0c475013c08fcfc"
+      url: "https://github.com/arrrrny/zorphy.git"
+    source: git
     version: "5.0.0"
   zorphy_annotation:
     dependency: "direct main"
