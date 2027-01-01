@@ -435,6 +435,49 @@ void main() {
       final lensEvidence = CertificationDecision.resolvePath('/evidence');
       expect(lensEvidence, isNotNull);
       expect(lensEvidence!.path, equals('/evidence'));
+      final lensEvidenceHead = CertificationDecision.resolvePath(
+        '/evidence/head',
+      );
+      expect(lensEvidenceHead, isNotNull);
+      expect(lensEvidenceHead!.path, equals('/evidence/head'));
+      final lensEvidenceScope = CertificationDecision.resolvePath(
+        '/evidence/scope',
+      );
+      expect(lensEvidenceScope, isNotNull);
+      expect(lensEvidenceScope!.path, equals('/evidence/scope'));
+      final lensEvidenceConclusion = CertificationDecision.resolvePath(
+        '/evidence/conclusion',
+      );
+      expect(lensEvidenceConclusion, isNotNull);
+      expect(lensEvidenceConclusion!.path, equals('/evidence/conclusion'));
+      final lensEvidenceComplete = CertificationDecision.resolvePath(
+        '/evidence/complete',
+      );
+      expect(lensEvidenceComplete, isNotNull);
+      expect(lensEvidenceComplete!.path, equals('/evidence/complete'));
+      final lensEvidenceShards = CertificationDecision.resolvePath(
+        '/evidence/shards',
+      );
+      expect(lensEvidenceShards, isNotNull);
+      expect(lensEvidenceShards!.path, equals('/evidence/shards'));
+      final lensEvidenceExpectedShards = CertificationDecision.resolvePath(
+        '/evidence/expectedShards',
+      );
+      expect(lensEvidenceExpectedShards, isNotNull);
+      expect(
+        lensEvidenceExpectedShards!.path,
+        equals('/evidence/expectedShards'),
+      );
+      final lensEvidenceKillRate = CertificationDecision.resolvePath(
+        '/evidence/killRate',
+      );
+      expect(lensEvidenceKillRate, isNotNull);
+      expect(lensEvidenceKillRate!.path, equals('/evidence/killRate'));
+      final lensEvidenceCompletedAt = CertificationDecision.resolvePath(
+        '/evidence/completedAt',
+      );
+      expect(lensEvidenceCompletedAt, isNotNull);
+      expect(lensEvidenceCompletedAt!.path, equals('/evidence/completedAt'));
     });
     test('isolates every field in ==, hashCode and copyWith', () {
       final baseline = CertificationDecision.fromTrusted(

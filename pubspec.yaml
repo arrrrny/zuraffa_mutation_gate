@@ -22,7 +22,11 @@ dev_dependencies:
   test: ^1.31.1
   # The zorphy builder that emits the colocated `*.zorphy.dart` wire-codec
   # parts (issue #174) plus the contract tests it emits per archetype.
-  zorphy: ^5.0.0
+  zorphy:
+    git:
+      url: https://github.com/arrrrny/zorphy.git
+      path: zorphy
+      ref: 15e9e7faee37f02e4765a247d0c475013c08fcfc
   build_runner: ^2.17.2
   # The reusable workflow is a shipped artifact: the test parses it instead of
   # trusting that a YAML edit kept it valid.
