@@ -1505,6 +1505,82 @@ Mutation: if (a || b) return 1;
 
       expect(code, 2);
     });
+
+    test('a requested file with no explicit manifest entry is emitted, not '
+        'dropped', () async {
+      // Reproduces the review finding: --files names c, the manifest lists a,b
+      // explicitly and scopes nothing else, yet the emitted manifest held only
+      // a — a requested file silently dropped (false-green under-cover).
+      File('${project.path}/lib/c.dart').writeAsStringSync('// scoped\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+</mutations>
+''');
+
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--files',
+        'lib/a.dart,lib/c.dart',
+        '--emit-files-config',
+        'out.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/out.xml').readAsStringSync();
+      expect(emitted, contains('<file>lib/a.dart</file>'));
+      expect(
+        emitted,
+        contains('<file>lib/c.dart</file>'),
+        reason:
+            'a requested file the manifest does not list explicitly must '
+            'still be carried — never silently dropped',
+      );
+      expect(
+        emitted,
+        isNot(contains('lib/src/b.dart')),
+        reason: 'a file not in the --files list stays out of the manifest',
+      );
+    });
+
+    test(
+      'a requested file covered only by an include is emitted, not dropped',
+      () async {
+        // The include variant: the manifest scopes c via <include> but has no
+        // explicit entry for it. mutation_test reads <files>, not <include>, so
+        // the subset must materialize c as an explicit entry or the slice
+        // under-covers the requested set.
+        File('${project.path}/lib/c.dart').writeAsStringSync('// scoped\n');
+        File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file></files>
+  <include>lib/*.dart</include>
+</mutations>
+''');
+
+        final code = await GateCommand(log: (_) {}).run(<String>[
+          '--files',
+          'lib/a.dart,lib/c.dart',
+          '--emit-files-config',
+          'out.xml',
+        ]);
+
+        expect(code, 0);
+        final emitted = File('${project.path}/out.xml').readAsStringSync();
+        expect(emitted, contains('<file>lib/a.dart</file>'));
+        expect(
+          emitted,
+          contains('<file>lib/c.dart</file>'),
+          reason:
+              'an include-covered requested file must be carried as an '
+              'explicit <file> entry — mutation_test reads <files> only',
+        );
+        expect(
+          emitted,
+          isNot(contains('lib/src/b.dart')),
+          reason: 'a file not in the --files list stays out of the manifest',
+        );
+      },
+    );
   });
 
   group('--aggregate-shards', () {

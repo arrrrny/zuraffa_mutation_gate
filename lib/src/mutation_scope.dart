@@ -158,7 +158,7 @@ final class MutationScope {
     // block; mutation_test 2.x reads `<files>`, so emit concrete entries.
     final scoped = explicitFiles.isEmpty
         ? _materializeFileEntries(filtered, wanted)
-        : filtered;
+        : _carryAllRequested(filtered, wanted);
     // The original routing table is stale for a subset: rebuild it from the
     // owners of the kept files, never carry a package whose files were dropped.
     final unrouted = replaceMasked(
@@ -206,6 +206,64 @@ final class MutationScope {
       RegExp(r'</mutations>'),
       (Match _) => '${buffer.toString()}</mutations>',
     );
+  }
+
+  /// Adds every [wanted] path that [xml] does not carry as a `<file>` entry,
+  /// sorted, into its first populated `<files>` block (appending after the
+  /// last entry, or after the opening tag when every block is empty).
+  ///
+  /// A manifest can scope a file through `<include>`/`<directories>` or not
+  /// list it explicitly at all; `mutation_test` reads `<files>` and not
+  /// `<include>`, so such a file would otherwise drop out of a subset manifest
+  /// and the sweep would under-cover the requested set — a false green. Every
+  /// caller of [emitSubset] asks for an exact set, so the emitted manifest
+  /// must carry all of it.
+  static String _carryAllRequested(String xml, Set<String> wanted) {
+    final masked = maskedNonMarkup(xml);
+    final open = RegExp(r'<files\b[^>]*>');
+    final entry = RegExp(r'<file>[\s\S]*?</file>');
+    final blocks = <Match>[];
+    final carried = <String>{};
+    for (final block in open.allMatches(masked)) {
+      if (block.group(0)!.endsWith('/>')) continue;
+      final close = masked.indexOf('</files>', block.end);
+      if (close < 0) continue;
+      blocks.add(block);
+      for (final e in entry.allMatches(masked.substring(block.end, close))) {
+        carried.add(_entryPath(e.group(0)!));
+      }
+    }
+    final missing = wanted.difference(carried).toList()..sort();
+    if (missing.isEmpty) return xml;
+    final additions = missing
+        .map((f) => '    <file>${escapeText(f)}</file>\n')
+        .join();
+    if (blocks.isEmpty) {
+      // Safety net: no <files> block at all — materialise one.
+      final block = StringBuffer()
+        ..writeln('  <files>')
+        ..write(additions)
+        ..writeln('  </files>');
+      return replaceMasked(
+        xml,
+        RegExp(r'</mutations>'),
+        (Match _) => '$block</mutations>',
+      );
+    }
+    // Insert into the first populated <files> block; if none is populated,
+    // append into the first block after its opening tag.
+    var insertAt = -1;
+    for (final block in blocks) {
+      final close = masked.indexOf('</files>', block.end);
+      final blockEntries = entry
+          .allMatches(masked.substring(block.end, close))
+          .toList();
+      if (blockEntries.isEmpty) continue;
+      insertAt = block.end + blockEntries.last.end;
+      break;
+    }
+    if (insertAt < 0) insertAt = blocks.first.end;
+    return xml.substring(0, insertAt) + additions + xml.substring(insertAt);
   }
 
   /// Rewrites the `<file>` entries of every `<files>` element in [raw].
