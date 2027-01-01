@@ -9,10 +9,17 @@ import 'package:zuraffa_mutation_gate/src/mutation_scope.dart'
 /// verbatim, how far an unclosed construct runs, and that masking preserves
 /// every offset and line break.
 ///
-/// Both helpers only recognise a comment or a CDATA section that is closed:
-/// an unclosed `<!--` / `<![CDATA[` is ordinary text to them and is copied
-/// (or masked) verbatim through EOF. That is pinned here as the contract, not
-/// assumed.
+/// The two helpers differ on an unclosed construct, and both rules are
+/// pinned here as the contract, not assumed:
+///
+/// * `wellFormedComments` only rewrites a comment it can see the end of; an
+///   unclosed `<!--` / `<![CDATA[` is ordinary text and is copied verbatim
+///   through EOF (nothing is rewritten, so nothing can be corrupted).
+/// * `maskedNonMarkup` blanks an unclosed `<!--` / `<![CDATA[` through EOF
+///   (MG-08): a truncated comment never closes, so a closing-delimiter regex
+///   lets every tag after the opener through, and a match that maps into the
+///   comment body is a false positive. Four call sites (`sync.dart`,
+///   `packages.dart`, `ratchet.dart`, `ratchet_helpers.dart`) rely on that.
 
 /// The reference mask: every character of [construct] becomes a space except
 /// line breaks, so a pin built from it proves both the exact byte length and
@@ -131,16 +138,16 @@ void main() {
       expect(maskedNonMarkup(xml).length, xml.length);
     });
 
-    test('leaves an unclosed comment verbatim (no `-->` to close it)', () {
+    test('blanks an unclosed comment through EOF (no `-->` to close it)', () {
       const xml = '<a><!-- open';
-      expect(maskedNonMarkup(xml), xml);
+      expect(maskedNonMarkup(xml), '<a>${_blank('<!-- open')}');
     });
 
     test(
-      'leaves an unclosed CDATA section verbatim (no `]]>` to close it)',
+      'blanks an unclosed CDATA section through EOF (no `]]>` to close it)',
       () {
         const xml = '<a><![CDATA[open';
-        expect(maskedNonMarkup(xml), xml);
+        expect(maskedNonMarkup(xml), '<a>${_blank('<![CDATA[open')}');
       },
     );
 
