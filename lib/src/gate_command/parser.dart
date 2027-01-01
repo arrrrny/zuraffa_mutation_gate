@@ -231,6 +231,22 @@ ArgParser _buildParser() => ArgParser()
         'Write a manifest of the scoped files the `--base`/`--head` diff '
         'touches, and exit. A push sweep then costs the diff, not the scope.',
   )
+  ..addMultiOption(
+    'files',
+    help:
+        'Explicit file list for --emit-files-config: repo-relative paths, '
+        'repeatable or newline/comma separated. The emitted manifest holds '
+        'exactly these files, routed to their packages. The CI dispatch for a '
+        'bounded file set (a specific builder_core set, say) that no diff or '
+        'shard describes.',
+  )
+  ..addOption(
+    'emit-files-config',
+    help:
+        'Write a manifest of exactly the `--files` list, routed to their '
+        'packages, and exit. Pairs with `--files`; the sweep then grades that '
+        'file set and nothing more.',
+  )
   ..addFlag(
     'survey',
     negatable: false,

@@ -92,11 +92,11 @@ void main() {
     expect(source, contains('--expect-head'));
   });
 
-  test('the diff and shard paths restore the tree they mutate', () {
+  test('the diff, file-set and shard paths restore the tree they mutate', () {
     expect(
       RegExp('tree-guard --restore').allMatches(source).length,
-      2,
-      reason: 'one restore per sweeping job',
+      3,
+      reason: 'one restore per sweeping job (diff, files, shards)',
     );
   });
 

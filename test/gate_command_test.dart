@@ -1437,6 +1437,76 @@ Mutation: if (a || b) return 1;
     });
   });
 
+  group('--emit-files-config', () {
+    // The outer fixture provides `project` (lib/a.dart, lib/src/b.dart and a
+    // scope over them) with the working directory already set to it. Add a
+    // third file and widen the scope so the "not listed stays out" assertion
+    // has a real excluded file; cwd and the lifecycle belong to the fixture.
+    setUp(() {
+      File('${project.path}/lib/src/d.dart').writeAsStringSync('// scoped\n');
+      File('${project.path}/mutation-scope.xml').writeAsStringSync('''
+<mutations version="1.2">
+  <files><file>lib/a.dart</file><file>lib/src/b.dart</file><file>lib/src/d.dart</file></files>
+</mutations>
+''');
+    });
+
+    test('emits exactly the listed files, not the rest of the scope', () async {
+      final lines = <String>[];
+      final code = await GateCommand(log: lines.add).run(<String>[
+        '--files',
+        'lib/a.dart,lib/src/d.dart',
+        '--emit-files-config',
+        'out.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/out.xml').readAsStringSync();
+      expect(emitted, contains('<file>lib/a.dart</file>'));
+      expect(emitted, contains('<file>lib/src/d.dart</file>'));
+      expect(
+        emitted,
+        isNot(contains('lib/src/b.dart')),
+        reason: 'a file not in the --files list stays out of the manifest',
+      );
+    });
+
+    test('repeatable --files entries union into one set', () async {
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--files',
+        'lib/a.dart',
+        '--files',
+        'lib/src/d.dart',
+        '--emit-files-config',
+        'out.xml',
+      ]);
+
+      expect(code, 0);
+      final emitted = File('${project.path}/out.xml').readAsStringSync();
+      expect(emitted, contains('<file>lib/a.dart</file>'));
+      expect(emitted, contains('<file>lib/src/d.dart</file>'));
+      expect(emitted, isNot(contains('lib/src/b.dart')));
+    });
+
+    test('a path that does not exist is a usage error (exit 2)', () async {
+      final code = await GateCommand(log: (_) {}).run(<String>[
+        '--files',
+        'lib/a.dart,nope.dart',
+        '--emit-files-config',
+        'out.xml',
+      ]);
+
+      expect(code, 2);
+    });
+
+    test('--emit-files-config without --files is a usage error', () async {
+      final code = await GateCommand(log: (_) {})
+          .run(<String>['--emit-files-config', 'out.xml']);
+
+      expect(code, 2);
+    });
+  });
+
   group('--aggregate-shards', () {
     void shard(
       Directory root,
