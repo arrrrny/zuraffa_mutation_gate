@@ -613,6 +613,27 @@ final class CertificationDecision
   static ZorphyLens<CertificationDecision, Object?>? resolvePath(
     String pointer,
   ) {
+    final separator = pointer.indexOf('/', 1);
+    if (separator > 0) {
+      final remainder = pointer.substring(separator);
+      if (pointer.startsWith('/evidence/')) {
+        final nested = CertificationEvidence.resolvePath(remainder);
+        if (nested == null) return null;
+        return ZorphyLens<CertificationDecision, Object?>(
+          path: evidencePointer + nested.path,
+          get: (root) {
+            final evidence = root.evidence;
+            return evidence == null ? null : nested.get(evidence);
+          },
+          set: (root, value) {
+            final evidence = root.evidence;
+            if (evidence == null) return root;
+            if (value == null) return root;
+            return root.copyWith(evidence: nested.set(evidence, value));
+          },
+        );
+      }
+    }
     return switch (pointer) {
       runPointer => ZorphyLens<CertificationDecision, Object?>(
         path: runPointer,
