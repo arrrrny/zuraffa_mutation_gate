@@ -500,6 +500,11 @@ ArgParser _buildParser() => ArgParser()
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.'),
   )
+  ..addFlag(
+    'version',
+    negatable: false,
+    help: 'Prints the gate version and exits.',
+  )
   ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
 /// The `--engine-arg` tokens, validated, in the order given.

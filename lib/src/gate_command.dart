@@ -46,6 +46,12 @@ part 'gate_command/issues.dart';
 part 'gate_command/exclusions.dart';
 part 'gate_command/incomplete.dart';
 
+/// The gate's version, held in lockstep with `version:` in pubspec.yaml by
+/// test/version_test.dart — a release-prep bump must move both (PUBLISH.md).
+/// `zmutation_gate --version` prints it and exits 0 before any manifest or
+/// root validation, the same slot `--help` takes, so a script can always ask.
+const String gateVersion = '0.20.3';
+
 /// Runs `mutation_test` and returns its exit code.
 typedef SweepRunner = Future<int> Function(
   String configPath,
@@ -233,6 +239,10 @@ final class GateCommand {
     }
     if (options.flag('help')) {
       log(buildParser().usage);
+      return 0;
+    }
+    if (options.flag('version')) {
+      log(gateVersion);
       return 0;
     }
     final command = options.command;

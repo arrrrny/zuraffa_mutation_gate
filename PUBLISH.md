@@ -47,7 +47,9 @@
    closed when `[Unreleased]` is non-empty; `--allow-unreleased` is the explicit
    override and ships those entries inside the released version.
 2. `version:` in `pubspec.yaml` matches the top released `## [<version>]`
-   section of `CHANGELOG.md`.
+   section of `CHANGELOG.md`, and `gateVersion` in `lib/src/gate_command.dart`
+   is bumped in the same commit — test/version_test.dart holds the two in
+   lockstep, so a release prep that moves only one fails the suite.
 3. No `: any` constraints and no `dependency_overrides` anywhere (pub does not
    strip overrides, so they would land in the published archive).
 4. The release-prep commit is pushed: `production` refuses unless
