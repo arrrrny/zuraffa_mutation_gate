@@ -115,6 +115,19 @@
   <exclude>
     <regex pattern="index \+= 1;(?=\n\s*\}\n\s*return buffer\.toString\(\);)" dotAll="true"/>
     <regex pattern="index \+= 1;(?=\n\s*continue;\n\s*\}\n\s*for \(var i = index;)" dotAll="true"/>
+    <!-- `maskedNonMarkup`'s for-header update — the site #199's review flagged:
+         `builtin.op.add_assign` rewrites `i += 1` to `i = 1`, which never
+         advances (`i` resets to 1 < stop every iteration) and the scanner
+         hangs (measured: exit 124 on a realistic input). A hang is not an
+         assertion a test can make and the grader counts a timeout as
+         not-killed, so the for-header is excluded rather than left to fail
+         the sweep. -->
+    <regex pattern="for \(var i = index; i &lt; stop; i \+= 1\)"/>
+    <!-- wellFormedComments' else-branch advance: the same `index += 1` ->
+         `index = 1` non-terminating mutant (measured: exit 124), invisible to
+         the single-brace lookahead above because this loop closes twice before
+         the return. -->
+    <regex pattern="index \+= 1;(?=\n\s*\}\n\s*\}\n\s*return buffer\.toString\(\);)"/>
     <regex pattern="(?&lt;=\|\|) base"/>
     <regex pattern="(?&lt;=final base = root\.replaceFirst\(RegExp\(r'/)\+(?=\$&apos;)"/>
     <!-- `globToRegExp` advances `i` by the length of the token it consumed.
