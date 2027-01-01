@@ -1235,6 +1235,48 @@ void main() {
       );
     });
 
+    test(
+      'a promoted batch manifest narrows the test command to the importing '
+      'suites (issue 206)',
+      () async {
+        final (code, _, _) = await ratchet(
+          <String>['--budget', '10'],
+          mass: <String, int>{'lib/src/cheap.dart': 5, 'lib/src/heavy.dart': 20},
+        );
+
+        expect(code, 0);
+        // The batch is the promoted file only: the manifest is narrow in
+        // <files>, not just the command.
+        final batch = XmlDocument.parse(ranConfigs.last);
+        expect(
+          batch.findAllElements('file').map((XmlElement e) => e.innerText).toList(),
+          <String>['lib/src/cheap.dart'],
+        );
+        // The test command carries the import selection and the {tests}
+        // placeholder, so the batch no longer runs the scope's full-suite
+        // command once per mutant. The other attributes ride along untouched.
+        final commands = batch.findAllElements('command');
+        expect(commands, hasLength(1));
+        final command = commands.single;
+        expect(command.getAttribute('select-tests'), 'imports');
+        expect(command.innerText, contains('dart test'));
+        expect(command.innerText, contains('{tests}'));
+        expect(command.getAttribute('expected-return'), '0');
+        expect(command.getAttribute('working-directory'), root.path);
+        // The full-scope census manifest is NOT narrowed: it is still the
+        // never-runs `true` command over the whole backlog, so a non-ratchet
+        // full-scope sweep keeps today's full-suite manifest.
+        expect(ranConfigs.first, isNot(contains('{tests}')));
+        expect(ranConfigs.first, isNot(contains('select-tests')));
+        final census = XmlDocument.parse(ranConfigs.first);
+        expect(census.findAllElements('command').single.innerText, 'true');
+        expect(
+          census.findAllElements('file').map((XmlElement e) => e.innerText).toList(),
+          containsAll(<String>['lib/src/cheap.dart', 'lib/src/heavy.dart']),
+        );
+      },
+    );
+
     test('a survivor reverts the batch, restores the tree and fails', () async {
       final manifestBefore = File('${root.path}/mutation-scope.xml')
           .readAsStringSync();
