@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- `zmutation_gate --version` prints the gate version and exits 0 before any manifest or root validation, the same slot `--help` takes. The version lives in `gateVersion` (lib/src/gate_command.dart), held in lockstep with `version:` in pubspec.yaml by test/version_test.dart.
+
 ## [0.20.3]
 
 ### Added
