@@ -379,11 +379,12 @@ A sweep runs the mutation engine as a child; a silent run (no progress, no live
 test child, no output) used to hang it indefinitely. The engine now carries a
 run-level stall detector (#2674, arrrrny/zuraffa_mutation_test) that kills a
 silent no-child run and reports the last mutant, instead of waiting on an
-external watchdog. The gate pins its engine dev-dependency to that fix commit
-(`c483c896`); a consumer's CI sweep uses the caller's `zuraffa_mutation_test`
-version, so bump that dev-dependency to the same fix — `2.0.13` once it
-publishes, else the pinned commit — to pick the detector up in the caller's
-sweeps, and switch to `^2.0.13` from pub when it lands. A bounded sweep
+external watchdog. The gate's engine dev-dependency is
+`zuraffa_mutation_test ^2.0.13`, the first published release carrying the
+detector (it pinned the fix commit `c483c896` while 2.0.13 was unpublished);
+a consumer's CI sweep uses the caller's `zuraffa_mutation_test` version, so
+bump that dev-dependency to `^2.0.13` or later to pick the detector up in the
+caller's sweeps. A bounded sweep
 (`mode: files`, or any slice) then runs to completion, or terminates with a
 clear stall report, without a per-call foreground cap.
 

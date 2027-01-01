@@ -581,18 +581,17 @@ packages:
     dependency: "direct dev"
     description:
       name: zuraffa_ci
-      sha256: fe5c4f91ed7193e80446455fbb7d699f016f9cd5b0d7ca129f6b0f559a4eec21
+      sha256: f2b81cc9b00a919606465306627fe45da5b1b9f6358d88fb0214157724d14b04
       url: "https://pub.dev"
     source: hosted
-    version: "1.5.14"
+    version: "1.5.15"
   zuraffa_mutation_test:
     dependency: "direct dev"
     description:
-      path: "."
-      ref: c483c896a49dcca1652b35647d179afaf107166f
-      resolved-ref: c483c896a49dcca1652b35647d179afaf107166f
-      url: "https://github.com/arrrrny/zuraffa_mutation_test.git"
-    source: git
-    version: "2.0.12"
+      name: zuraffa_mutation_test
+      sha256: e5771c6c97d19984c83b7c7cd7b6db61f5c89116e361434a4c6a44ef16e24cfe
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.13"
 sdks:
   dart: ">=3.14.0 <4.0.0"

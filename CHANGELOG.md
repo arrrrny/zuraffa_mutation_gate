@@ -3,12 +3,14 @@
 ### Added
 
 - Wave-3 parser coverage and scope extensions (#173).
+- Bounded file-set dispatch: `mode: files` with a `files` input in `reusable-mutation.yml`, and the gate's own `--files` / `--emit-files-config` flags, sweep and grade an explicit list of files and nothing more (#200, #201).
 
 ### Fixed
 
 - Skip 0-mutant files when selecting the ratchet batch, with a regression test (#177, #178).
 - `--allow-non-public-types` for API golden checks (#174).
 - Bound the real-engine measure JSON test for loaded hosts.
+- The engine dev-dependency moves to `zuraffa_mutation_test ^2.0.13`, the first published release carrying the #2674 run-level stall detector (a silent no-child run is killed and reported instead of hanging the sweep); the temporary git pin to the fix commit is retired.
 
 ## [0.20.2]
 
