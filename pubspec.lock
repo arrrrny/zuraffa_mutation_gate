@@ -588,10 +588,11 @@ packages:
   zuraffa_mutation_test:
     dependency: "direct dev"
     description:
-      name: zuraffa_mutation_test
-      sha256: "0600c3a78d12b7e35d12f4fb9f68fe72b62cd9a75c4291bdd3551efd29826222"
-      url: "https://pub.dev"
-    source: hosted
+      path: "."
+      ref: c483c896a49dcca1652b35647d179afaf107166f
+      resolved-ref: c483c896a49dcca1652b35647d179afaf107166f
+      url: "https://github.com/arrrrny/zuraffa_mutation_test.git"
+    source: git
     version: "2.0.12"
 sdks:
   dart: ">=3.14.0 <4.0.0"

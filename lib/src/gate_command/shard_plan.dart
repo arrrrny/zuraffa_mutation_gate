@@ -298,6 +298,54 @@ extension _GateCommandShardPlan4 on GateCommand {
     return 0;
   }
 
+  /// The explicit `--files` slice: a manifest of exactly those files, routed
+  /// to their packages and namespace-translated, written to [out] and exited.
+  /// A bounded set that is neither a diff nor a weight shard (one named
+  /// builder_core set, say) gets the same emitted manifest the diff and shard
+  /// paths produce, so a sweep of it grades exactly that set.
+  Future<int> _emitFilesConfig(
+    ArgResults options,
+    String out,
+    String configPath,
+    MutationScope scope,
+    List<String> scopeFiles,
+    int? commandTimeout,
+    String root,
+  ) async {
+    final files = <String>{
+      for (final raw in options.multiOption('files'))
+        for (final part in raw.split(RegExp(r'[\n,]'))) part.trim(),
+    }.where((f) => f.isNotEmpty).toList()..sort();
+    if (files.isEmpty) {
+      return _usage('--emit-files-config needs --files <path>[,<path>...]');
+    }
+    final missing = [
+      for (final f in files)
+        if (!File(_rooted(root, f)).existsSync()) f,
+    ];
+    if (missing.isNotEmpty) {
+      stderr.writeln(
+        'mutation_gate: --files names no such file(s): ${missing.join(', ')}',
+      );
+      return 2;
+    }
+    final outFile = File(_rooted(root, out))
+      ..parent.createSync(recursive: true);
+    // Same re-rooting as a shard: the slice is emitted for a sweep started at
+    // the namespace's root, and a sibling entry must reach it without `..`.
+    final manifest = ScopeNamespace.of(
+      _manifestDirectory(root, configPath),
+      files,
+    ).translateManifest(_routedSubset(scope, files));
+    outFile.writeAsStringSync(
+      commandTimeout == null
+          ? manifest
+          : ShardPlan.withCommandTimeout(manifest, commandTimeout),
+    );
+    log('mutation_gate: ${files.length} file(s) requested -> $out');
+    return 0;
+  }
+
   int _emitShardPlan(
     String planSpec,
     List<String> scopeFiles,

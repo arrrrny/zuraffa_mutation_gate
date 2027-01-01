@@ -17,6 +17,8 @@ name: reusable-mutation
 #   auto-workspace: true, min-kill-rate: 100; a weekly full sweep.
 # Tier 3 (apps: zik_zak, zuraffa_browser): mode: diff, auto-scope: true,
 #   min-kill-rate: 90 (the ratchet floor), generated trees discovered away.
+# mode: files sweeps an explicit `files` list (a bounded set no diff or shard
+#   describes, e.g. one builder_core set) via --files/--emit-files-config.
 #
 # The caller must have `zuraffa_mutation_test` and `zuraffa_mutation_gate` as dev
 # dependencies, and its test command must be declared in the scope (or implied
@@ -69,6 +71,10 @@ on:
         description: 'Manifest path when auto-scope is false'
         type: string
         default: mutation-scope.xml
+      files:
+        description: 'Mode files: the exact file list to sweep (newline/comma separated), one bounded set per dispatch'
+        type: string
+        default: ''
       weights:
         description: 'Mass table for mode: sharded'
         type: string
@@ -114,7 +120,7 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           case "$MODE" in
-            diff|sharded) ;;
+            diff|sharded|files) ;;
             *) echo "unknown mode '$MODE'"; exit 2 ;;
           esac
       - id: sdk
@@ -322,6 +328,122 @@ jobs:
           fi
           dart run zuraffa_mutation_gate:zmutation_gate \
             --config changed-scope.xml \
+            --report "$REPORT" \
+            --require-report \
+            --require-cover \
+            --min-kill-rate "$MIN_KILL_RATE"
+      - name: Restore the tree the sweep mutated
+        if: always()
+        run: dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore
+
+  # CI dispatch for a bounded file set: sweep exactly the listed files, with no
+  # diff and no shard partition. The caller names the set in `files`; the gate
+  # emits a manifest of exactly those files and the sweep grades it, so a set a
+  # diff or a weight shard does not describe (one builder_core set, say) is
+  # graded clean in a single dispatch.
+  files:
+    needs: guard
+    if: inputs.mode == 'files' && inputs.files != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: needs.guard.outputs.is_flutter != 'true'
+        with:
+          sdk: stable
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        if: needs.guard.outputs.is_flutter == 'true'
+        with:
+          channel: stable
+      - name: The tree must be clean before the sweep
+        run: |
+          dirty="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$dirty" ]; then echo "$dirty"; exit 1; fi
+      - run: dart pub get
+      - id: changed
+        name: Emit the file-set scope
+        env:
+          FILES: ${{ inputs.files }}
+          AUTO_SCOPE: ${{ inputs.auto-scope }}
+          AUTO_WORKSPACE: ${{ inputs.auto-workspace }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$AUTO_SCOPE" = "true" ]; then args+=(--auto-scope); else args+=(--config "$SCOPE"); fi
+          if [ "$AUTO_WORKSPACE" = "true" ]; then args+=(--auto-workspace); fi
+          rm -f files-scope.xml
+          dart run zuraffa_mutation_gate:zmutation_gate "${args[@]}" \
+            --files "$FILES" \
+            --emit-files-config files-scope.xml
+          if [ -s files-scope.xml ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "the --files list produced no manifest: nothing to sweep"
+          fi
+      - name: Sweep the file set
+        if: steps.changed.outputs.run == 'true'
+        env:
+          ENGINE_ARGS: ${{ inputs.engine-args }}
+        run: |
+          set -euo pipefail
+          rm -rf mutation-out
+          read -r -a engine_args <<< "${ENGINE_ARGS//$'\n'/ }"
+          for argument in "${engine_args[@]}"; do
+            case "${argument%%=*}" in
+              -d|--dry|-o|--output|-o*)
+                echo "engine-args $argument is gate-owned: the gate decides the census/grade switch and the output directory it reads" >&2
+                exit 2
+                ;;
+            esac
+          done
+          expect_value=false
+          for argument in "${engine_args[@]}"; do
+            if [ "$expect_value" = true ]; then
+              expect_value=false
+              continue
+            fi
+            case "$argument" in
+              -f|--format) expect_value=true ;;
+              -*) ;;
+              *)
+                echo "engine-args positional argument '$argument' is forbidden: the gate passes the config path" >&2
+                exit 2
+                ;;
+            esac
+          done
+          format=
+          for argument in "${engine_args[@]}"; do
+            case "$argument" in
+              -f|--format) format=next ;;
+              -f=*) format="${argument#-f=}" ;;
+              --format=*) format="${argument#*=}" ;;
+              -f?*) format="${argument#-f}" ;;
+              *) if [ "$format" = next ]; then format="$argument"; fi ;;
+            esac
+          done
+          if [ "$format" = next ]; then
+            echo "engine format flag needs a value" >&2
+            exit 2
+          fi
+          args=(-f all)
+          if [ -n "$format" ]; then args=(); fi
+          dart run zuraffa_mutation_test "${args[@]}" -o mutation-out "${engine_args[@]}" files-scope.xml
+      - name: Grade the sweep
+        if: always() && steps.changed.outputs.run == 'true'
+        env:
+          MIN_KILL_RATE: ${{ inputs.min-kill-rate }}
+        run: |
+          set -euo pipefail
+          REPORT=mutation-out/mutation-test.xunit.xml
+          if [ ! -f "$REPORT" ] && [ -f mutation-out/mutation-test-report.json ]; then
+            REPORT=mutation-out/mutation-test-report.json
+          fi
+          dart run zuraffa_mutation_gate:zmutation_gate \
+            --config files-scope.xml \
             --report "$REPORT" \
             --require-report \
             --require-cover \

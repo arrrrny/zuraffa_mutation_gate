@@ -417,6 +417,22 @@ final class GateCommand {
       );
     }
 
+    // An explicit file set: the caller names the exact files to sweep, so the
+    // emitted manifest holds those and nothing else — no diff, no shard
+    // partition. A bounded set a diff or a weight shard does not describe.
+    final filesOut = options.option('emit-files-config');
+    if (filesOut != null) {
+      return _emitFilesConfig(
+        options,
+        filesOut,
+        configPath,
+        scope,
+        scopeFiles,
+        commandTimeout,
+        root,
+      );
+    }
+
     // The sweep needs a manifest on disk, and an auto scope only exists in
     // memory: write it under the out directory before anything reads the
     // config path. A report-only run reads no manifest, so it writes none.
