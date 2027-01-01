@@ -56,7 +56,7 @@
     <file>lib/src/mutation_grade.dart</file>
     <file>lib/src/measure_plan.dart</file>
     <file>lib/src/mutation_scope.dart</file>
-    <file>lib/src/mutation_scope/scope_exclusion.dart</file>
+    <file>lib/src/mutation_scope/internal.dart</file>
     <file>lib/src/mutation_survey.dart</file>
     <file>lib/src/mutation_weights.dart</file>
     <file>lib/src/scope_namespace.dart</file>

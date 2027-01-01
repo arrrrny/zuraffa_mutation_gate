@@ -31,8 +31,8 @@ lib/src/gate_command/working_tree_guard.dart 25
 lib/src/measure_plan.dart 23
 lib/src/mutation_exclusions.dart 27
 lib/src/mutation_grade.dart 70
-lib/src/mutation_scope.dart 38
-lib/src/mutation_scope/scope_exclusion.dart 4
+lib/src/mutation_scope.dart 21
+lib/src/mutation_scope/internal.dart 21
 lib/src/mutation_survey.dart 6
 lib/src/mutation_weights.dart 68
 lib/src/scope_namespace.dart 51
@@ -725,26 +725,26 @@ lib/src/xml_mask.dart 9
 # mutant-line lib/src/mutation_scope.dart 130 1
 # mutant-line lib/src/mutation_scope.dart 140 2
 # mutant-line lib/src/mutation_scope.dart 149 2
-# mutant-line lib/src/mutation_scope.dart 232 1
-# mutant-line lib/src/mutation_scope.dart 257 1
-# mutant-line lib/src/mutation_scope.dart 264 1
-# mutant-line lib/src/mutation_scope.dart 268 2
-# mutant-line lib/src/mutation_scope.dart 292 3
-# mutant-line lib/src/mutation_scope.dart 305 1
-# mutant-line lib/src/mutation_scope.dart 322 1
-# mutant-line lib/src/mutation_scope.dart 323 1
-# mutant-line lib/src/mutation_scope.dart 324 1
-# mutant-line lib/src/mutation_scope.dart 328 1
-# mutant-line lib/src/mutation_scope.dart 329 1
-# mutant-line lib/src/mutation_scope.dart 331 3
-# mutant-line lib/src/mutation_scope.dart 333 2
-# mutant-line lib/src/mutation_scope.dart 341 1
-# mutant-line lib/src/mutation_scope.dart 348 1
-# mutant-line lib/src/mutation_scope.dart 359 1
-# mutant-line lib/src/mutation_scope/scope_exclusion.dart 55 1
-# mutant-line lib/src/mutation_scope/scope_exclusion.dart 76 1
-# mutant-line lib/src/mutation_scope/scope_exclusion.dart 78 1
-# mutant-line lib/src/mutation_scope/scope_exclusion.dart 80 1
+# mutant-line lib/src/mutation_scope.dart 210 3
+# mutant-line lib/src/mutation_scope.dart 223 1
+# mutant-line lib/src/mutation_scope.dart 481 1
+# mutant-line lib/src/mutation_scope/internal.dart 46 1
+# mutant-line lib/src/mutation_scope/internal.dart 71 1
+# mutant-line lib/src/mutation_scope/internal.dart 78 1
+# mutant-line lib/src/mutation_scope/internal.dart 82 2
+# mutant-line lib/src/mutation_scope/internal.dart 97 1
+# mutant-line lib/src/mutation_scope/internal.dart 98 1
+# mutant-line lib/src/mutation_scope/internal.dart 99 1
+# mutant-line lib/src/mutation_scope/internal.dart 103 1
+# mutant-line lib/src/mutation_scope/internal.dart 104 1
+# mutant-line lib/src/mutation_scope/internal.dart 106 3
+# mutant-line lib/src/mutation_scope/internal.dart 108 2
+# mutant-line lib/src/mutation_scope/internal.dart 116 1
+# mutant-line lib/src/mutation_scope/internal.dart 123 1
+# mutant-line lib/src/mutation_scope/internal.dart 134 1
+# mutant-line lib/src/mutation_scope/internal.dart 165 1
+# mutant-line lib/src/mutation_scope/internal.dart 167 1
+# mutant-line lib/src/mutation_scope/internal.dart 169 1
 # mutant-line lib/src/mutation_survey.dart 43 1
 # mutant-line lib/src/mutation_survey.dart 62 1
 # mutant-line lib/src/mutation_survey.dart 65 1
@@ -1624,26 +1624,26 @@ lib/src/xml_mask.dart 9
 # mutant-span lib/src/mutation_scope.dart 130 131
 # mutant-span lib/src/mutation_scope.dart 140 140
 # mutant-span lib/src/mutation_scope.dart 149 150
-# mutant-span lib/src/mutation_scope.dart 232 233
-# mutant-span lib/src/mutation_scope.dart 257 257
-# mutant-span lib/src/mutation_scope.dart 264 264
-# mutant-span lib/src/mutation_scope.dart 268 268
-# mutant-span lib/src/mutation_scope.dart 292 292
-# mutant-span lib/src/mutation_scope.dart 305 306
-# mutant-span lib/src/mutation_scope.dart 322 322
-# mutant-span lib/src/mutation_scope.dart 323 323
-# mutant-span lib/src/mutation_scope.dart 324 324
-# mutant-span lib/src/mutation_scope.dart 328 328
-# mutant-span lib/src/mutation_scope.dart 329 330
-# mutant-span lib/src/mutation_scope.dart 331 332
-# mutant-span lib/src/mutation_scope.dart 333 333
-# mutant-span lib/src/mutation_scope.dart 341 341
-# mutant-span lib/src/mutation_scope.dart 348 349
-# mutant-span lib/src/mutation_scope.dart 359 359
-# mutant-span lib/src/mutation_scope/scope_exclusion.dart 55 56
-# mutant-span lib/src/mutation_scope/scope_exclusion.dart 76 76
-# mutant-span lib/src/mutation_scope/scope_exclusion.dart 78 78
-# mutant-span lib/src/mutation_scope/scope_exclusion.dart 80 81
+# mutant-span lib/src/mutation_scope.dart 210 210
+# mutant-span lib/src/mutation_scope.dart 223 224
+# mutant-span lib/src/mutation_scope.dart 481 482
+# mutant-span lib/src/mutation_scope/internal.dart 46 47
+# mutant-span lib/src/mutation_scope/internal.dart 71 71
+# mutant-span lib/src/mutation_scope/internal.dart 78 78
+# mutant-span lib/src/mutation_scope/internal.dart 82 82
+# mutant-span lib/src/mutation_scope/internal.dart 97 97
+# mutant-span lib/src/mutation_scope/internal.dart 98 98
+# mutant-span lib/src/mutation_scope/internal.dart 99 99
+# mutant-span lib/src/mutation_scope/internal.dart 103 103
+# mutant-span lib/src/mutation_scope/internal.dart 104 105
+# mutant-span lib/src/mutation_scope/internal.dart 106 107
+# mutant-span lib/src/mutation_scope/internal.dart 108 108
+# mutant-span lib/src/mutation_scope/internal.dart 116 116
+# mutant-span lib/src/mutation_scope/internal.dart 123 124
+# mutant-span lib/src/mutation_scope/internal.dart 134 134
+# mutant-span lib/src/mutation_scope/internal.dart 165 165
+# mutant-span lib/src/mutation_scope/internal.dart 167 167
+# mutant-span lib/src/mutation_scope/internal.dart 169 170
 # mutant-span lib/src/mutation_survey.dart 43 43
 # mutant-span lib/src/mutation_survey.dart 62 62
 # mutant-span lib/src/mutation_survey.dart 65 65
