@@ -1,14 +1,18 @@
 import 'package:test/test.dart';
 import 'package:zuraffa_mutation_gate/src/shard_aggregate.dart';
 
-// Regression for #211: the generated codec must resolve JSON pointers INTO a
-// nullable nested object (CertificationDecision.evidence: CertificationEvidence?),
-// not only the top-level /evidence. The zorphy 5.0.0 emitter omitted those
-// nested arms (issue #1755; fixed upstream by #1757). Regeneration with the
-// fixed emitter must restore them.
+// Regression for #211: the generated codec must resolve JSON pointers INTO the
+// nullable nested CertificationDecision.evidence object — /evidence/head,
+// /evidence/scope, /evidence/conclusion, /evidence/complete, /evidence/shards,
+// /evidence/expectedShards, /evidence/killRate, /evidence/completedAt — and not
+// only the top-level /evidence. The zorphy 5.0.0 emitter skipped nullable
+// nested fields during descent (issue #1755), so a committed part generated
+// with it omits these arms and resolvePath answers null for every nested
+// pointer. The upstream fix (#1757, commit 15e9e7fa) restores them.
 void main() {
   group('CertificationDecision nested nullable resolvePath (#211)', () {
     late CertificationDecision root;
+    final completedAt = DateTime.utc(2027, 1, 1, 12, 0, 0);
 
     setUp(() {
       root = CertificationDecision.fromTrusted(
@@ -19,9 +23,10 @@ void main() {
           scope: 'scope-alpha-1',
           conclusion: 'conclusion-alpha-2',
           complete: true,
-          shards: 104,
-          expectedShards: 105,
-          killRate: 106,
+          shards: 11,
+          expectedShards: 22,
+          killRate: 33,
+          completedAt: completedAt,
         ),
       );
     });
@@ -43,10 +48,40 @@ void main() {
       }
     });
 
-    test('reads the nested value through the composed lens', () {
-      final lens = CertificationDecision.resolvePath('/evidence/head');
-      expect(lens, isNotNull);
-      expect(lens!.get(root), equals('head-alpha-0'));
+    test('reads the nested value through each composed lens', () {
+      expect(
+        CertificationDecision.resolvePath('/evidence/head')!.get(root),
+        equals('head-alpha-0'),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/scope')!.get(root),
+        equals('scope-alpha-1'),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/conclusion')!.get(root),
+        equals('conclusion-alpha-2'),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/complete')!.get(root),
+        equals(true),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/shards')!.get(root),
+        equals(11),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/expectedShards')!
+            .get(root),
+        equals(22),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/killRate')!.get(root),
+        equals(33),
+      );
+      expect(
+        CertificationDecision.resolvePath('/evidence/completedAt')!.get(root),
+        equals(completedAt),
+      );
     });
   });
 }
