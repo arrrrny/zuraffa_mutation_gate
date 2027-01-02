@@ -1,3 +1,12 @@
+## [0.20.7]
+
+### Fixed
+
+- Regenerated `lib/src/shard_aggregate.zorphy.dart` with nested nullable
+  `resolvePath` arms (via the zorphy #1757 emitter fix) and added regression
+  tests so nested nullable `/evidence/*` paths resolve cleanly (issues #205,
+  #211; PRs #210, #212).
+
 ## [0.20.6]
 
 ### Fixed
