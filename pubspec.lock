@@ -564,28 +564,27 @@ packages:
   zorphy:
     dependency: "direct dev"
     description:
-      path: zorphy
-      ref: "15e9e7fa"
-      resolved-ref: "15e9e7faee37f02e4765a247d0c475013c08fcfc"
-      url: "https://github.com/arrrrny/zorphy.git"
-    source: git
-    version: "5.0.0"
+      name: zorphy
+      sha256: "7a9ec408c67e67819dd0dc93f2c1f9b020801b82a8a29ec5120df31845224e6d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.0.1"
   zorphy_annotation:
     dependency: "direct main"
     description:
       name: zorphy_annotation
-      sha256: ae05174361d008b12c059837816e24b88b2d5336b729214ec6bc6723796ee91a
+      sha256: "97d25928f41bcd47c457a02e87949cfbe3047064157b394147069d7d9ca7ee5e"
       url: "https://pub.dev"
     source: hosted
-    version: "5.0.0"
+    version: "5.0.1"
   zuraffa_ci:
     dependency: "direct dev"
     description:
       name: zuraffa_ci
-      sha256: f2b81cc9b00a919606465306627fe45da5b1b9f6358d88fb0214157724d14b04
+      sha256: fb0b19da88b50c6cc7f979858cc6b72f22fd2b57021b619cae5b7f637c755637
       url: "https://pub.dev"
     source: hosted
-    version: "1.5.15"
+    version: "1.5.16"
   zuraffa_mutation_test:
     dependency: "direct dev"
     description:

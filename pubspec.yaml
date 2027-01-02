@@ -22,16 +22,10 @@ dev_dependencies:
   test: ^1.31.1
   # The zorphy builder that emits the colocated `*.zorphy.dart` wire-codec
   # parts (issue #174) plus the contract tests it emits per archetype.
-  # Pinned to the #1757 emitter (commit 15e9e7fa, "emit nested nullable
-  # resolvePath arms") because released 5.0.0 skips nullable nested fields
-  # during descent and omits the /evidence/* arms (issue #211, root cause
-  # #1755). Until 5.0.1 publishes, the git pin keeps committed parts
-  # reproducible from the locked toolchain.
-  zorphy:
-    git:
-      url: https://github.com/arrrrny/zorphy.git
-      ref: 15e9e7fa
-      path: zorphy
+  # ^5.0.1 is the first published release carrying the #1757 emitter fix
+  # (nested nullable resolvePath arms); the temporary git pin (ref: 15e9e7fa)
+  # is retired now that 5.0.1 is live (issue #211).
+  zorphy: ^5.0.1
   build_runner: ^2.17.2
   # The reusable workflow is a shipped artifact: the test parses it instead of
   # trusting that a YAML edit kept it valid.
@@ -39,7 +33,7 @@ dev_dependencies:
   # The standardized CI contract (issue #89): scripts/local_ci.sh and
   # scripts/zci_engine.sh wrap this engine, and ci.yml calls the reusable
   # workflow published by it.
-  zuraffa_ci: ^1.5.15
+  zuraffa_ci: ^1.5.16
   # The gate's own gate: the package that grades every other repository's
   # mutants is graded by the same engine it drives, so a mutant in the
   # partition, the scope resolver or the grader cannot ship silently.
